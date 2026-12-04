@@ -78,8 +78,13 @@ class Category(Base):
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
-    children: Mapped[list["Category"]] = relationship(back_populates="parent")
-    parent: Mapped[Optional["Category"]] = relationship(back_populates="children")
+    children: Mapped[list["Category"]] = relationship(
+        "Category", back_populates="parent",
+        cascade="all, delete-orphan",
+    )
+    parent: Mapped[Optional["Category"]] = relationship(
+        "Category", back_populates="children", remote_side=[id]
+    )
 
 
 class Product(Base):
