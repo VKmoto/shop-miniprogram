@@ -1,0 +1,63 @@
+import { RouterProvider, useRouter, matchRoute } from "./router";
+import { SessionProvider } from "./state/session";
+import { CartProvider } from "./state/cart";
+
+import { CatalogScreen } from "./screens/buyer/CatalogScreen";
+import { ProductScreen } from "./screens/buyer/ProductScreen";
+import { CartScreen } from "./screens/buyer/CartScreen";
+import { CheckoutScreen } from "./screens/buyer/CheckoutScreen";
+import { OrdersScreen } from "./screens/buyer/OrdersScreen";
+import { OrderDetailScreen } from "./screens/buyer/OrderDetailScreen";
+import { ProfileScreen } from "./screens/buyer/ProfileScreen";
+
+import { OwnerGate } from "./screens/owner/AdminShell";
+import { AdminDashboardScreen } from "./screens/owner/AdminDashboardScreen";
+import { AdminOrdersScreen } from "./screens/owner/AdminOrdersScreen";
+import { AdminOrderDetailScreen } from "./screens/owner/AdminOrderDetailScreen";
+import { AdminNewOrderScreen } from "./screens/owner/AdminNewOrderScreen";
+import { AdminProductsScreen } from "./screens/owner/AdminProductsScreen";
+import { AdminProductEditScreen } from "./screens/owner/AdminProductEditScreen";
+import { AdminCategoriesScreen } from "./screens/owner/AdminCategoriesScreen";
+import { AdminPaymentDetailsScreen } from "./screens/owner/AdminPaymentDetailsScreen";
+import { AdminSettingsScreen } from "./screens/owner/AdminSettingsScreen";
+
+function Routes() {
+  const { path } = useRouter();
+
+  let m: Record<string, string> | null;
+
+  // Owner routes first.
+  if (path === "/admin") return <OwnerGate><AdminDashboardScreen /></OwnerGate>;
+  if (path === "/admin/orders") return <OwnerGate><AdminOrdersScreen /></OwnerGate>;
+  if (path === "/admin/orders/new") return <OwnerGate><AdminNewOrderScreen /></OwnerGate>;
+  if ((m = matchRoute("/admin/order/:number", path))) return <OwnerGate><AdminOrderDetailScreen number={m.number} /></OwnerGate>;
+  if (path === "/admin/products") return <OwnerGate><AdminProductsScreen /></OwnerGate>;
+  if ((m = matchRoute("/admin/product/:id", path))) return <OwnerGate><AdminProductEditScreen id={m.id} /></OwnerGate>;
+  if (path === "/admin/categories") return <OwnerGate><AdminCategoriesScreen /></OwnerGate>;
+  if (path === "/admin/payment-details") return <OwnerGate><AdminPaymentDetailsScreen /></OwnerGate>;
+  if (path === "/admin/settings") return <OwnerGate><AdminSettingsScreen /></OwnerGate>;
+
+  // Buyer routes.
+  if ((m = matchRoute("/product/:id", path))) return <ProductScreen id={m.id} />;
+  if ((m = matchRoute("/order/:number", path))) return <OrderDetailScreen number={m.number} />;
+  if (path === "/cart") return <CartScreen />;
+  if (path === "/checkout") return <CheckoutScreen />;
+  if (path === "/orders") return <OrdersScreen />;
+  if (path === "/profile") return <ProfileScreen />;
+  if (path === "/catalog") return <CatalogScreen />;
+
+  // Default.
+  return <CatalogScreen />;
+}
+
+export default function App() {
+  return (
+    <RouterProvider initialPath="/catalog">
+      <SessionProvider>
+        <CartProvider>
+          <Routes />
+        </CartProvider>
+      </SessionProvider>
+    </RouterProvider>
+  );
+}

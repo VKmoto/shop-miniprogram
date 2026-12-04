@@ -1,0 +1,255 @@
+/* Typed REST client. Every call attaches the raw initData as X-Init-Data.
+   On non-2xx we parse {error:{code,message}} and throw an ApiRequestError carrying
+   the HTTP status (so callers can distinguish 401 "open from messenger" from a
+   transient network blip). */
+
+import { getInitData } from "./host";
+import type {
+  Cart,
+  Catalog,
+  Category,
+  CheckoutDelivery,
+  CheckoutResponse,
+  Delivery,
+  Me,
+  OrderStatus,
+  OrderTimeline,
+  OwnerOrderFull,
+  OwnerOrdersResponse,
+  OwnerProduct,
+  OwnerSettings,
+  OwnerStats,
+  PaymentDetail,
+  Product,
+} from "./types";
+
+export class ApiRequestError extends Error {
+  code: string;
+  status: number;
+  constructor(message: string, code: string, status: number) {
+    super(message);
+    this.name = "ApiRequestError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+): Promise<T> {
+  const headers = new Headers(options.headers ?? {});
+  const initData = getInitData();
+  if (initData) headers.set("X-Init-Data", initData);
+  if (options.body && !(options.body instanceof FormData)) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const response = await fetch(path, {
+    ...options,
+    headers,
+    credentials: "same-origin",
+  });
+
+  let data: unknown = null;
+  const text = await response.text();
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+
+  if (!response.ok) {
+    const errObj = (data as { error?: { code?: string; message?: string } })?.error;
+    const status = response.status;
+    const message =
+      errObj?.message ??
+      (status === 401
+        ? "Нужно открыть из мессенджера"
+        : "Не получилось. Попробуйте ещё раз");
+    throw new ApiRequestError(message, errObj?.code ?? "error", status);
+  }
+
+  return data as T;
+}
+
+function post<T>(path: string, body?: unknown): Promise<T> {
+  return request<T>(path, {
+    method: "POST",
+    body: body === undefined ? "{}" : JSON.stringify(body),
+  });
+}
+
+function patch<T>(path: string, body?: unknown): Promise<T> {
+  return request<T>(path, {
+    method: "PATCH",
+    body: body === undefined ? "{}" : JSON.stringify(body),
+  });
+}
+
+function del<T>(path: string): Promise<T> {
+  return request<T>(path, { method: "DELETE" });
+}
+
+/* ---------------- Buyer ---------------- */
+
+export const api = {
+  me: () => request<Me>("/api/me"),
+
+  catalog: () => request<Catalog>("/api/catalog"),
+
+  product: (id: string) => request<Product>(`/api/product/${encodeURIComponent(id)}`),
+
+  cart: () => request<Cart>("/api/cart"),
+  cartAdd: (product_id: string, qty: number) =>
+    post<Cart>("/api/cart/add", { product_id, qty }),
+  cartSet: (product_id: string, qty: number) =>
+    post<Cart>("/api/cart/set", { product_id, qty }),
+  cartRemove: (product_id: string) =>
+    post<Cart>("/api/cart/remove", { product_id }),
+
+  checkout: (
+    delivery: CheckoutDelivery,
+    consent_contact: boolean,
+    attempt_id: string,
+  ) =>
+    post<CheckoutResponse>("/api/orders/checkout", {
+      delivery,
+      consent_contact,
+      attempt_id,
+    }),
+
+  myOrders: () =>
+    request<{ orders: import("./types").OrderSummary[] }>("/api/orders/mine"),
+
+  orderTimeline: (number: string) =>
+    request<OrderTimeline>(`/api/orders/${encodeURIComponent(number)}/timeline`),
+
+  // Buyer-readable delivery options. Not in the core buyer contract, so the
+  // backend may not expose it; checkout degrades to "no picker" on any error.
+  deliveryOptions: () =>
+    request<import("./types").DeliveryOption[]>("/api/delivery-options"),
+
+  consentContact: (number: string, attempt_id: string) =>
+    post<{ ok: true }>(
+      `/api/orders/${encodeURIComponent(number)}/consent-contact`,
+      { attempt_id },
+    ),
+
+  /* ---------------- Owner ---------------- */
+
+  ownerStats: () => request<OwnerStats>("/api/owner/stats"),
+
+  ownerOrders: (status?: OrderStatus, q?: string) => {
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    if (q) params.set("q", q);
+    const qs = params.toString();
+    return request<OwnerOrdersResponse>(
+      `/api/owner/orders${qs ? `?${qs}` : ""}`,
+    );
+  },
+
+  ownerOrder: (number: string) =>
+    request<OwnerOrderFull>(`/api/owner/orders/${encodeURIComponent(number)}`),
+
+  ownerOrderStatus: (number: string, to_status: OrderStatus, note?: string) =>
+    post<{ ok: true }>(`/api/owner/orders/${encodeURIComponent(number)}/status`, {
+      to_status,
+      note,
+    }),
+
+  ownerOrderTracking: (number: string, tracking: string) =>
+    post<{ ok: true }>(`/api/owner/orders/${encodeURIComponent(number)}/tracking`, {
+      tracking,
+    }),
+
+  ownerChecklist: (number: string, item_id: string, done: boolean) =>
+    post<{ ok: true }>(
+      `/api/owner/orders/${encodeURIComponent(number)}/checklist/${encodeURIComponent(item_id)}`,
+      { done },
+    ),
+
+  ownerManualOrder: (payload: {
+    customer_name: string;
+    customer_phone: string;
+    platform: "other";
+    source: "phone" | "other";
+    items: { product_id: string; qty: number }[];
+    delivery: Delivery;
+  }) => post<{ order_number: string }>("/api/owner/orders/manual", payload),
+
+  ownerProducts: () => request<OwnerProduct[]>("/api/owner/products"),
+
+  ownerCreateProduct: (payload: {
+    title: string;
+    description: string;
+    price: string;
+    category_id: string;
+    stock: number | null;
+  }) => post<{ id: string }>("/api/owner/products", payload),
+
+  ownerPatchProduct: (
+    id: string,
+    payload: Partial<{
+      title: string;
+      description: string;
+      price: string;
+      category_id: string;
+      stock: number | null;
+      is_active: boolean;
+      position: number;
+    }>,
+  ) => patch<{ ok: true }>(`/api/owner/products/${encodeURIComponent(id)}`, payload),
+
+  ownerHideProduct: (id: string) =>
+    post<{ ok: true }>(`/api/owner/products/${encodeURIComponent(id)}/hide`, {}),
+  ownerShowProduct: (id: string) =>
+    post<{ ok: true }>(`/api/owner/products/${encodeURIComponent(id)}/show`, {}),
+  ownerDeleteProduct: (id: string) =>
+    del<{ ok: true }>(`/api/owner/products/${encodeURIComponent(id)}`),
+
+  ownerUploadMedia: (id: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<{ media_id: string }>(
+      `/api/owner/products/${encodeURIComponent(id)}/media`,
+      { method: "POST", body: form },
+    );
+  },
+  ownerDeleteMedia: (id: string) =>
+    del<{ ok: true }>(`/api/owner/media/${encodeURIComponent(id)}`),
+
+  ownerCategories: () => request<Category[]>("/api/owner/categories"),
+  ownerCreateCategory: (payload: {
+    name: string;
+    parent_id: string | null;
+    emoji: string;
+  }) => post<{ id: string }>("/api/owner/categories", payload),
+
+  ownerPaymentDetails: () =>
+    request<PaymentDetail[]>("/api/owner/payment-details"),
+  ownerCreatePaymentDetail: (payload: { label: string; value: string }) =>
+    post<{ id: string }>("/api/owner/payment-details", payload),
+  ownerPatchPaymentDetail: (
+    id: string,
+    payload: Partial<{ label: string; value: string; is_active: boolean }>,
+  ) =>
+    patch<{ ok: true }>(
+      `/api/owner/payment-details/${encodeURIComponent(id)}`,
+      payload,
+    ),
+  ownerDeletePaymentDetail: (id: string) =>
+    del<{ ok: true }>(`/api/owner/payment-details/${encodeURIComponent(id)}`),
+
+  ownerSettings: () => request<OwnerSettings>("/api/owner/settings"),
+  ownerPatchSettings: (
+    payload: Partial<{
+      n_days_reminder: number;
+      retention_days: number;
+      delivery_options: OwnerSettings["delivery_options"];
+    }>,
+  ) => patch<{ ok: true }>("/api/owner/settings", payload),
+};

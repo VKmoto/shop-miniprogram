@@ -1,0 +1,176 @@
+/* Design tokens (docs/DESIGN.md §1). Warm natural palette for a healthy-food shop.
+   --primary (honey) is a brand constant and is NOT overridden by the host theme.
+   Host theme params (bg/text/primary-contrast) are applied at runtime by lib/host.ts. */
+:root {
+  /* Core palette — light */
+  --bg: #faf7f2;
+  --surface: #ffffff;
+  --surface-2: #f1ebe0;
+  --text: #2a2119;
+  --text-muted: #6e6255;
+  --border: #e7decf;
+  --primary: #b45309; /* honey amber — all primary CTAs */
+  --primary-contrast: #ffffff;
+  --brand-leaf: #3f6212; /* brand/support color, not buttons */
+  --danger: #b42318;
+  --success: #15803d;
+
+  /* Status colors (DESIGN.md §1.2) — status pills / timeline */
+  --status-new-bg: #fef3c7;
+  --status-new-fg: #92400e;
+  --status-approved-bg: #dbeafe;
+  --status-approved-fg: #1e40af;
+  --status-assembling-bg: #ede9fe;
+  --status-assembling-fg: #5b21b6;
+  --status-shipped-bg: #cffafe;
+  --status-shipped-fg: #155e75;
+  --status-completed-bg: #dcfce7;
+  --status-completed-fg: #166534;
+  --status-cancelled-bg: #fee2e2;
+  --status-cancelled-fg: #991b1b;
+
+  /* Radii / spacing */
+  --radius-sm: 10px;
+  --radius: 14px;
+  --radius-lg: 20px;
+  --shadow-card: 0 1px 2px rgba(42, 33, 25, 0.06), 0 4px 14px rgba(42, 33, 25, 0.05);
+
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica,
+    Arial, "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
+}
+
+/* Dark scheme derived from the warm palette (kept independent of host theme;
+   host values still take precedence when present). */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme-override]) {
+    --bg: #191510;
+    --surface: #221d17;
+    --surface-2: #2c261e;
+    --text: #f3ece0;
+    --text-muted: #a99c8b;
+    --border: #3a3227;
+    --primary-contrast: #ffffff;
+
+    --status-new-bg: #3d2f10;
+    --status-new-fg: #fcd34d;
+    --status-approved-bg: #172554;
+    --status-approved-fg: #93c5fd;
+    --status-assembling-bg: #2e1065;
+    --status-assembling-fg: #c4b5fd;
+    --status-shipped-bg: #083344;
+    --status-shipped-fg: #67e8f9;
+    --status-completed-bg: #052e16;
+    --status-completed-fg: #86efac;
+    --status-cancelled-bg: #450a0a;
+    --status-cancelled-fg: #fca5a5;
+  }
+}
+
+/* Explicit light/dark classes for host-driven theme (host.ts sets data-theme). */
+:root[data-theme="dark"] {
+  --bg: #191510;
+  --surface: #221d17;
+  --surface-2: #2c261e;
+  --text: #f3ece0;
+  --text-muted: #a99c8b;
+  --border: #3a3227;
+  --primary-contrast: #ffffff;
+
+  --status-new-bg: #3d2f10;
+  --status-new-fg: #fcd34d;
+  --status-approved-bg: #172554;
+  --status-approved-fg: #93c5fd;
+  --status-assembling-bg: #2e1065;
+  --status-assembling-fg: #c4b5fd;
+  --status-shipped-bg: #083344;
+  --status-shipped-fg: #67e8f9;
+  --status-completed-bg: #052e16;
+  --status-completed-fg: #86efac;
+  --status-cancelled-bg: #450a0a;
+  --status-cancelled-fg: #fca5a5;
+}
+
+:root[data-theme="light"] {
+  --bg: #faf7f2;
+  --surface: #ffffff;
+  --surface-2: #f1ebe0;
+  --text: #2a2119;
+  --text-muted: #6e6255;
+  --border: #e7decf;
+  --primary-contrast: #ffffff;
+}
+
+/* Base resets aligned to the design contract (DESIGN.md §4). */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: contain;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+button {
+  touch-action: manipulation;
+  font-family: inherit;
+}
+
+input,
+textarea,
+select {
+  font-family: inherit;
+}
+
+.tap {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+/* Pressed feedback without layout shift (DESIGN.md §4). */
+.pressable {
+  transition: opacity 120ms ease, background-color 120ms ease,
+    transform 90ms ease;
+}
+.pressable:active {
+  opacity: 0.7;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Skeleton shimmer (disabled under reduced motion above). */
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--surface-2) 25%,
+    color-mix(in srgb, var(--surface-2) 60%, var(--border)) 37%,
+    var(--surface-2) 63%
+  );
+  background-size: 400% 100%;
+  animation: skeleton 1.4s ease infinite;
+  border-radius: var(--radius-sm);
+}
+
+@keyframes skeleton {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0 50%;
+  }
+}

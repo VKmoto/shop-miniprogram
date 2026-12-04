@@ -1,0 +1,177 @@
+import { useState } from "react";
+import { Check, Phone, Truck } from "@phosphor-icons/react";
+import { api, ApiRequestError } from "../../lib/api";
+import { useApi } from "../../hooks/useApi";
+import { formatMoney, formatDateTime } from "../../lib/format";
+import { hapticNotify } from "../../lib/host";
+import { AdminShell } from "./AdminShell";
+import { Button } from "../../components/Button";
+import { Field } from "../../components/Field";
+import { ScreenState } from "../../components/ScreenState";
+import { SkeletonText } from "../../components/Skeleton";
+import { OrderStatusPill } from "../../components/OrderStatusPill";
+import type { OrderStatus, OwnerOrderFull } from "../../lib/types";
+
+// Allowed transitions per DESIGN/flow.
+const TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
+  new: ["approved", "cancelled"],
+  approved: ["assembling", "cancelled"],
+  assembling: ["shipped", "cancelled"],
+  shipped: ["completed"],
+  completed: [],
+  cancelled: [],
+};
+
+const NEXT_LABEL: Record<OrderStatus, string> = {
+  new: "Принять",
+  approved: "Собрать",
+  assembling: "Отправить",
+  shipped: "Завершить",
+  completed: "Завершён",
+  cancelled: "Отменён",
+};
+
+export function AdminOrderDetailScreen({ number }: { number: string }) {
+  const { data, loading, error, reload } = useApi(
+    () => api.ownerOrder(number),
+    [number],
+  );
+
+  return (
+    <AdminShell title={`Заказ №${number}`} back>
+      <ScreenState
+        loading={loading}
+        error={error}
+        data={data}
+        reload={reload}
+        skeleton={<SkeletonText lines={8} />}
+        empty={() => <div className="muted">Заказ не найден</div>}
+        content={(order) => <Body order={order} onReload={reload} />}
+      />
+    </AdminShell>
+  );
+}
+
+function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [tracking, setTracking] = useState(order.tracking ?? "");
+
+  const changeStatus = async (to: OrderStatus) => {
+    setBusy(true);
+    try {
+      await api.ownerOrderStatus(order.number, to);
+      hapticNotify("success");
+      onReload();
+    } catch (e) {
+      hapticNotify("error");
+      if (e instanceof ApiRequestError && e.message) alert(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveTracking = async () => {
+    setBusy(true);
+    try {
+      await api.ownerOrderTracking(order.number, tracking.trim());
+      hapticNotify("success");
+      onReload();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleChecklist = async (itemId: string, done: boolean) => {
+    try {
+      await api.ownerChecklist(order.number, itemId, done);
+      onReload();
+    } catch {
+      /* ignore */
+    }
+  };
+
+  return (
+    <div className="stack" style={{ gap: 16 }}>
+      <div className="card" style={{ padding: 16 }}>
+        <div className="row row--between">
+          <OrderStatusPill status={order.status} label={order.status_label} />
+          <span className="price" style={{ fontSize: 20 }}>{formatMoney(order.total)}</span>
+        </div>
+        <div className="muted" style={{ fontSize: 13, marginTop: 8 }}>
+          Создан {formatDateTime(order.created_at)}
+        </div>
+      </div>
+
+      <div className="card stack" style={{ padding: 16, gap: 10 }}>
+        <div className="section-title" style={{ marginBottom: 0 }}>Клиент</div>
+        <div><b>{order.customer_name}</b></div>
+        {order.customer_phone ? (
+          <a href={`tel:${order.customer_phone}`} className="row" style={{ color: "var(--primary)", fontWeight: 600, textDecoration: "none", gap: 6 }}>
+            <Phone size={16} /> {order.customer_phone}
+          </a>
+        ) : null}
+      </div>
+
+      <div className="card stack" style={{ padding: 16, gap: 8 }}>
+        <div className="section-title" style={{ marginBottom: 0 }}>Доставка</div>
+        <div>{order.delivery.address}</div>
+        {order.delivery.comment ? <div className="muted" style={{ fontSize: 14 }}>«{order.delivery.comment}»</div> : null}
+      </div>
+
+      <div className="card stack" style={{ padding: 16, gap: 10 }}>
+        <div className="section-title" style={{ marginBottom: 0 }}>Состав</div>
+        {order.items.map((it) => (
+          <label key={it.id} className="row" style={{ gap: 10, alignItems: "flex-start", cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={it.checklist.done}
+              onChange={(e) => void toggleChecklist(it.id, e.target.checked)}
+              style={{ width: 22, height: 22, marginTop: 2, accentColor: "var(--primary)" }}
+            />
+            <div style={{ flex: 1 }}>
+              <div style={{ fontWeight: 600 }}>{it.title_snap}</div>
+              <div className="muted" style={{ fontSize: 13 }}>{it.qty} × {formatMoney(it.price_snap)}</div>
+            </div>
+          </label>
+        ))}
+      </div>
+
+      <div className="card stack" style={{ padding: 16, gap: 10 }}>
+        <div className="section-title" style={{ marginBottom: 0 }}>Трек-номер</div>
+        <Field label="Трек / номер отправления" value={tracking} onChange={setTracking} placeholder="например 1234567890" />
+        <Button variant="secondary" icon={<Truck size={18} />} disabled={busy} onClick={() => void saveTracking()}>
+          Сохранить трек
+        </Button>
+      </div>
+
+      {TRANSITIONS[order.status].length > 0 ? (
+        <div className="card stack" style={{ padding: 16, gap: 10 }}>
+          <div className="section-title" style={{ marginBottom: 0 }}>Действия</div>
+          {TRANSITIONS[order.status].map((to) => (
+            <Button
+              key={to}
+              variant={to === "cancelled" ? "danger" : "primary"}
+              block
+              disabled={busy}
+              icon={to === "completed" || to === "approved" ? <Check size={18} /> : undefined}
+              onClick={() => void changeStatus(to)}
+            >
+              {NEXT_LABEL[to]}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+
+      <div className="card stack" style={{ padding: 16, gap: 8 }}>
+        <div className="section-title" style={{ marginBottom: 0 }}>История</div>
+        {order.history.map((h, i) => (
+          <div key={i} style={{ fontSize: 14 }}>
+            <b>{h.from_status ?? "—"} → {h.to_status}</b>{" "}
+            <span className="muted">· {h.actor} · {formatDateTime(h.created_at)}</span>
+            {h.note ? <div className="muted">«{h.note}»</div> : null}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

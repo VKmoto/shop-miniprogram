@@ -1,0 +1,331 @@
+/* Host adapter: the SAME React code runs inside Telegram Mini Apps and MAX Front
+   Apps. We detect the host at init:
+     - window.Telegram?.WebApp present  -> Telegram
+     - window.WebApp present (MAX bridge)-> MAX
+     - otherwise                          -> dev fallback (?initData= / VITE_MOCK)
+   Telegram theme/back-button/haptics go through @telegram-apps/sdk when available;
+   we also keep the classic `window.Telegram.WebApp` / `window.WebApp` fallbacks so
+   the app never hard-crashes if a SDK primitive is missing in a given host. */
+
+// Imported as an untyped namespace: the SDK surface differs across versions and we
+// access it defensively (skipsLibCheck + `any` keeps the build green).
+import * as tgRaw from "@telegram-apps/sdk";
+
+const tg = tgRaw as any;
+
+export type HostKind = "telegram" | "max" | "web";
+
+export interface HostInfo {
+  kind: HostKind;
+  initData: string;
+  startParam: string;
+}
+
+interface MinimalWebApp {
+  initData?: string;
+  initDataUnsafe?: { start_param?: string; themeParams?: Record<string, string> };
+  platform?: string;
+  colorScheme?: "light" | "dark";
+  themeParams?: Record<string, string>;
+  BackButton?: {
+    show(): void;
+    hide(): void;
+    onClick(cb: () => void): void;
+    offClick(cb: () => void): void;
+    visible?: boolean;
+  };
+  HapticFeedback?: {
+    impactOccurred(style: string): void;
+    notificationOccurred(type: string): void;
+    selectionChanged(): void;
+  };
+  setHeaderColor?(color: string): void;
+  setBackgroundColor?(color: string): void;
+  openTelegramLink?(url: string): void;
+  openLink?(url: string): void;
+  ready?(): void;
+  expand?(): void;
+}
+
+function asWebApp(v: unknown): MinimalWebApp | null {
+  return (v as MinimalWebApp) ?? null;
+}
+
+function telegramWebApp(): MinimalWebApp | null {
+  const w = window as unknown as { Telegram?: { WebApp?: unknown } };
+  return asWebApp(w.Telegram?.WebApp);
+}
+
+function maxWebApp(): MinimalWebApp | null {
+  const w = window as unknown as { WebApp?: unknown };
+  // Telegram also uses window.Telegram.WebApp, not window.WebApp, so this is MAX.
+  return asWebApp(w.WebApp);
+}
+
+function queryInitData(): string {
+  const fromHashOrSearch = (s: string) => {
+    const m = /[?&]initData=([^&]*)/.exec(s) || /[?&]init_data=([^&]*)/.exec(s);
+    return m ? decodeURIComponent(m[1]) : "";
+  };
+  return fromHashOrSearch(window.location.search) || fromHashOrSearch(window.location.hash);
+}
+
+let cached: HostInfo | null = null;
+
+/** Detect host and read initData once; memoized. */
+export function detectHost(): HostInfo {
+  if (cached) return cached;
+  const tgApp = telegramWebApp();
+  const maxApp = maxWebApp();
+
+  let kind: HostKind = "web";
+  let initData = "";
+  let startParam = "";
+
+  if (tgApp) {
+    kind = "telegram";
+    initData = tgApp.initData ?? "";
+    startParam = tgApp.initDataUnsafe?.start_param ?? "";
+  } else if (maxApp) {
+    kind = "max";
+    initData = maxApp.initData ?? "";
+    startParam = maxApp.initDataUnsafe?.start_param ?? "";
+  }
+
+  if (!initData) initData = queryInitData();
+  if (!initData && import.meta.env.VITE_MOCK_INIT_DATA) {
+    initData = import.meta.env.VITE_MOCK_INIT_DATA;
+  }
+
+  cached = { kind, initData, startParam };
+  return cached;
+}
+
+/** Called by the API client for the X-Init-Data header on every request. */
+export function getInitData(): string {
+  return detectHost().initData;
+}
+
+/* ---------------- Theme ----------------
+   Read host theme params and override bg / text / primary-contrast. Surface /
+   surface-2 / border / text-muted are DERIVED by blending bg with text (DESIGN.md §2).
+   --primary (honey) stays a brand constant. */
+
+function hexToRgb(hex: string): [number, number, number] | null {
+  let h = hex.trim().replace(/^#/, "");
+  if (h.length === 3)
+    h = h
+      .split("")
+      .map((c) => c + c)
+      .join("");
+  if (h.length !== 6 || /[^0-9a-fA-F]/.test(h)) return null;
+  return [
+    parseInt(h.slice(0, 2), 16),
+    parseInt(h.slice(2, 4), 16),
+    parseInt(h.slice(4, 6), 16),
+  ];
+}
+
+function mix(a: [number, number, number], b: [number, number, number], t: number): string {
+  const c = a.map((v, i) => Math.round(v + (b[i] - v) * t));
+  return `#${c.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function luminance([r, g, b]: [number, number, number]): number {
+  const a = [r, g, b].map((v) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2];
+}
+
+function readThemeParams(): Record<string, string> {
+  const host = detectHost();
+  if (host.kind === "telegram") {
+    try {
+      const sdk = tg.themeParams;
+      const fromSdk = sdk?.state ?? (typeof sdk === "object" ? sdk : undefined);
+      if (fromSdk && typeof fromSdk === "object") return fromSdk as Record<string, string>;
+    } catch {
+      /* fall through */
+    }
+    return telegramWebApp()?.themeParams ?? telegramWebApp()?.initDataUnsafe?.themeParams ?? {};
+  }
+  if (host.kind === "max") {
+    return maxWebApp()?.themeParams ?? maxWebApp()?.initDataUnsafe?.themeParams ?? {};
+  }
+  return {};
+}
+
+export function applyHostTheme(): void {
+  const host = detectHost();
+  const root = document.documentElement;
+  const params = readThemeParams();
+
+  const bgColor = params.bg_color;
+  const textColor = params.text_color;
+
+  // Explicit light/dark signal.
+  const scheme =
+    (host.kind === "telegram" && telegramWebApp()?.colorScheme) ||
+    (host.kind === "max" && maxWebApp()?.colorScheme) ||
+    undefined;
+
+  if (bgColor && textColor) {
+    const bg = hexToRgb(bgColor);
+    const text = hexToRgb(textColor);
+    if (bg && text) {
+      root.setAttribute("data-theme-override", scheme ?? "custom");
+      root.style.setProperty("--bg", bgColor);
+      root.style.setProperty("--text", textColor);
+      root.style.setProperty(
+        "--primary-contrast",
+        luminance(bg) > 0.5 ? "#2A2119" : "#FFFFFF",
+      );
+      // Derive surfaces by blending bg toward text (DESIGN.md §2 algorithm).
+      root.style.setProperty("--surface", mix(bg, [255, 255, 255], luminance(bg) > 0.5 ? 0.9 : 0.06));
+      root.style.setProperty("--surface-2", mix(bg, text, 0.06));
+      root.style.setProperty("--border", mix(bg, text, 0.14));
+      root.style.setProperty("--text-muted", mix(bg, text, 0.45));
+
+      if (host.kind === "telegram") {
+        telegramWebApp()?.setBackgroundColor?.(bgColor);
+        telegramWebApp()?.setHeaderColor?.(bgColor);
+      }
+      return;
+    }
+  }
+
+  // No explicit params: let CSS media query drive it, but sync the messenger chrome.
+  if (scheme) {
+    root.setAttribute("data-theme", scheme);
+    if (host.kind === "telegram") {
+      telegramWebApp()?.setHeaderColor?.(scheme === "dark" ? "#191510" : "#FAF7F2");
+    }
+  }
+}
+
+/* ---------------- Back button ---------------- */
+export interface BackButton {
+  show(): void;
+  hide(): void;
+  onClick(cb: () => void): () => void;
+}
+
+export function getBackButton(): BackButton {
+  const host = detectHost();
+  const nofix = () => () => {};
+
+  if (host.kind === "telegram") {
+    // Prefer SDK, fall back to classic object.
+    try {
+      if (tg.backButton) {
+        return {
+          show: () => tg.backButton.show?.(),
+          hide: () => tg.backButton.hide?.(),
+          onClick: (cb: () => void) => {
+            tg.backButton.on?.("click", cb);
+            return () => tg.backButton.off?.("click", cb);
+          },
+        };
+      }
+    } catch {
+      /* fall through */
+    }
+    const app = telegramWebApp();
+    if (app?.BackButton) {
+      return {
+        show: () => app.BackButton!.show(),
+        hide: () => app.BackButton!.hide(),
+        onClick: (cb: () => void) => {
+          app.BackButton!.onClick(cb);
+          return () => app.BackButton!.offClick(cb);
+        },
+      };
+    }
+  } else if (host.kind === "max") {
+    const app = maxWebApp();
+    if (app?.BackButton) {
+      return {
+        show: () => app.BackButton!.show(),
+        hide: () => app.BackButton!.hide(),
+        onClick: (cb: () => void) => {
+          app.BackButton!.onClick(cb);
+          return () => app.BackButton!.offClick(cb);
+        },
+      };
+    }
+  }
+  return { show: nofix, hide: nofix, onClick: nofix };
+}
+
+/* ---------------- Haptics ---------------- */
+export type HapticStyle = "light" | "medium" | "heavy" | "rigid" | "soft";
+
+export function hapticImpact(style: HapticStyle = "light"): void {
+  const host = detectHost();
+  if (host.kind === "telegram") {
+    try {
+      if (tg.impactFeedback) {
+        tg.impactFeedback(style);
+        return;
+      }
+    } catch {
+      /* fall through */
+    }
+    telegramWebApp()?.HapticFeedback?.impactOccurred(style);
+  } else if (host.kind === "max") {
+    maxWebApp()?.HapticFeedback?.impactOccurred(style);
+  }
+}
+
+export function hapticNotify(type: "success" | "error" | "warning"): void {
+  const host = detectHost();
+  if (host.kind === "telegram") {
+    try {
+      if (tg.notificationFeedback) {
+        tg.notificationFeedback(type);
+        return;
+      }
+    } catch {
+      /* fall through */
+    }
+    telegramWebApp()?.HapticFeedback?.notificationOccurred(type);
+  } else if (host.kind === "max") {
+    maxWebApp()?.HapticFeedback?.notificationOccurred(type);
+  }
+}
+
+/* ---------------- External links ---------------- */
+export function openExternal(url: string): void {
+  const host = detectHost();
+  const absolute = /^https?:\/\//i.test(url)
+    ? url
+    : new URL(url, window.location.origin).toString();
+  if (host.kind === "telegram") {
+    if (url.startsWith("https://t.me/")) {
+      telegramWebApp()?.openTelegramLink?.(absolute);
+      return;
+    }
+    telegramWebApp()?.openLink?.(absolute);
+    window.open(absolute, "_blank");
+  } else if (host.kind === "max") {
+    maxWebApp()?.openLink?.(absolute);
+    window.open(absolute, "_blank");
+  } else {
+    window.open(absolute, "_blank");
+  }
+}
+
+/** Signal readiness to the host so the webview chrome appears. */
+export function markReady(): void {
+  const host = detectHost();
+  if (host.kind === "telegram") {
+    const app = telegramWebApp();
+    app?.ready?.();
+    app?.expand?.();
+  } else if (host.kind === "max") {
+    maxWebApp()?.ready?.();
+    maxWebApp()?.expand?.();
+  }
+}

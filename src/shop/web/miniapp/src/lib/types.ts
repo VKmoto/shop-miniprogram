@@ -1,0 +1,242 @@
+/* Types mirror the REST contract verbatim. Money is ALWAYS a decimal string like
+   "450.00" (backend Numeric(12,2)) — never parsed to float for arithmetic.
+   The frontend only renders these strings; totals come from the backend. */
+
+export type Role = "owner" | "buyer";
+
+export interface Me {
+  role: Role;
+  display_name: string;
+  contact_shared: boolean;
+}
+
+export interface MediaRef {
+  id: string;
+  kind: "photo" | "video";
+  thumbnail_url: string;
+}
+
+export interface MediaFull {
+  id: string;
+  kind: "photo" | "video";
+  url: string;
+}
+
+export interface Category {
+  id: string;
+  name: string;
+  emoji: string;
+  parent_id: string | null;
+  children: Category[];
+}
+
+export interface CatalogProduct {
+  id: string;
+  title: string;
+  price: string;
+  category_id: string;
+  media: MediaRef[];
+}
+
+export interface Catalog {
+  categories: Category[];
+  products: CatalogProduct[];
+}
+
+export interface Product {
+  id: string;
+  title: string;
+  description: string;
+  price: string;
+  stock: number | null;
+  category_id: string;
+  media: MediaFull[];
+}
+
+export interface CartItem {
+  product_id: string;
+  title: string;
+  price: string;
+  qty: number;
+}
+
+export interface Cart {
+  items: CartItem[];
+  items_count: number;
+  total: string;
+}
+
+export type OrderStatus =
+  | "new"
+  | "approved"
+  | "assembling"
+  | "shipped"
+  | "completed"
+  | "cancelled";
+
+export interface OrderLine {
+  title: string;
+  qty: number;
+  price: string;
+}
+
+export interface OrderSummary {
+  number: string;
+  status: OrderStatus;
+  status_label: string;
+  total: string;
+  created_at: string;
+  items: OrderLine[];
+  tracking?: string;
+  last_activity_at: string;
+}
+
+export interface MineOrdersResponse {
+  orders: OrderSummary[];
+}
+
+export interface TimelineEvent {
+  status: OrderStatus;
+  status_label: string;
+  at: string;
+}
+
+export interface OrderContact {
+  seller_link?: string;
+  seller_phone?: string;
+}
+
+export interface OrderTimeline {
+  number: string;
+  status: OrderStatus;
+  status_label: string;
+  timeline: TimelineEvent[];
+  tracking?: string;
+  contact: OrderContact | null;
+}
+
+export interface CheckoutDelivery {
+  name: string;
+  phone: string;
+  address: string;
+  comment: string;
+  option_id?: string;
+  tracking?: string;
+}
+
+export interface CheckoutResponse {
+  order_number: string;
+  total: string;
+  total_items: number;
+}
+
+/* ---------------- Owner ---------------- */
+
+export interface OwnerStats {
+  orders_by_status: Partial<Record<OrderStatus, number>> & Record<string, number>;
+  revenue_total: string;
+  revenue_period: string;
+  top_products: { title: string; qty: number; unit: string }[];
+  repeat_customers: number;
+  total_customers: number;
+  by_source: {
+    telegram: number;
+    max: number;
+    miniapp: number;
+    phone: number;
+    other: number;
+  };
+}
+
+export interface OwnerOrderSummary extends OrderSummary {
+  customer_name: string;
+  customer_phone: string;
+  platform: string;
+  source: string;
+  delivery: Delivery;
+  checklist_done: number;
+  checklist_total: number;
+}
+
+export interface OwnerOrdersResponse {
+  orders: OwnerOrderSummary[];
+}
+
+export interface Delivery {
+  name: string;
+  phone: string;
+  address: string;
+  comment: string;
+  option_id?: string;
+  tracking?: string;
+}
+
+export interface OrderItem {
+  id: string;
+  title_snap: string;
+  price_snap: string;
+  qty: number;
+  checklist: { done: boolean };
+}
+
+export interface OrderHistoryEntry {
+  from_status: OrderStatus | null;
+  to_status: OrderStatus;
+  actor: string;
+  note: string;
+  created_at: string;
+}
+
+export interface OwnerOrderFull {
+  number: string;
+  status: OrderStatus;
+  status_label: string;
+  total: string;
+  created_at: string;
+  last_activity_at: string;
+  items: OrderItem[];
+  history: OrderHistoryEntry[];
+  delivery: Delivery;
+  customer_phone: string;
+  customer_name: string;
+  tracking: string | null;
+}
+
+export interface OwnerProduct {
+  id: string;
+  title: string;
+  description: string;
+  price: string;
+  stock: number | null;
+  category_id: string;
+  is_active: boolean;
+  position: number;
+  media: MediaFull[];
+}
+
+export interface PaymentDetail {
+  id: string;
+  label: string;
+  value: string;
+  is_active: boolean;
+}
+
+export interface DeliveryOption {
+  id: string;
+  label: string;
+  approx_price: string;
+  note?: string;
+}
+
+export interface OwnerSettings {
+  n_days_reminder: number;
+  retention_days: number;
+  delivery_options: DeliveryOption[];
+}
+
+export interface ApiError {
+  error: {
+    code: string;
+    message: string;
+  };
+}
