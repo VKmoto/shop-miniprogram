@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from aiohttp import web
+from aiohttp.web import AppKey
 
 from shop import config
 from shop.api.dispatcher import Dispatcher, DISPATCHER_KEY
@@ -16,8 +17,12 @@ from shop.api.handlers import (
 )
 from shop.bot import setup_bot
 from shop.db.session import Database
+from shop.media.lazy import LazyTGDownload
+from shop.media.proxy import MediaDeps
 
 logger = config.logger
+
+MEDIA_DEPS_KEY: AppKey[MediaDeps] = AppKey("media_deps", MediaDeps)
 
 
 async def handle_health(request: web.Request) -> web.Response:
@@ -30,10 +35,32 @@ def create_app(dispatcher: Dispatcher | None = None,
     app.router.add_get("/", handle_health)
     app[DISPATCHER_KEY] = dispatcher or Dispatcher()
     app[DB_KEY] = database or Database()
+    # Прокси /media: ленивые сетевые клиенты (поднимаются при первом запросе),
+    # MAX-клиент общий с адаптером через MaxAPI (свой токен).
+    lazy_tg = LazyTGDownload()
+    app[MEDIA_DEPS_KEY] = MediaDeps(database=app[DB_KEY], tg_bot=lazy_tg,
+                                    max_client=None)
+
+    async def _on_startup(_app):
+        from shop.messengers.max_client import MaxAPI
+        if config.MAX_BOT_TOKEN:
+            _app[MEDIA_DEPS_KEY].max_client = MaxAPI(config.MAX_BOT_TOKEN)
+
+    async def _on_shutdown(_app):
+        # dispatcher.stop() синхронный (джойнит потоки воркеров) — не await!
+        _app[DISPATCHER_KEY].stop()
+        await lazy_tg.close()
+        mc = _app[MEDIA_DEPS_KEY].max_client
+        if mc is not None:
+            await mc.close()
+        await _app[DB_KEY].dispose()
+
+    app.on_startup.append(_on_startup)
+    app.on_shutdown.append(_on_shutdown)
     setup_bot(app[DISPATCHER_KEY], app[DB_KEY])
     setup_webhook_routes(app, app[DISPATCHER_KEY])
     setup_api_routes(app)
-    # /media (прокси фото/видео из мессенджеров) и /app (статика мини-аппа) — Этап 3
+    # /app (статика мини-аппа) — Этап 6/8
     return app
 
 
@@ -42,12 +69,7 @@ def main() -> None:
     app = create_app()
     dispatcher = app[DISPATCHER_KEY]
     dispatcher.start()
-
-    async def _on_shutdown(_app):
-        dispatcher.stop()
-        await _app[DB_KEY].dispose()
-
-    app.on_shutdown.append(_on_shutdown)
+    # Очистка (stop воркеров, клиенты /media, движок БД) — в on_shutdown у create_app.
     web.run_app(app, host="0.0.0.0", port=config.PORT)
 
 

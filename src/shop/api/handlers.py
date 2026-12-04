@@ -524,6 +524,76 @@ async def owner_delete_product(request: web.Request) -> web.Response:
         return web.json_response({"ok": True})
 
 
+# ---- media: прокси витрины и загрузка владельцем (Этап 3)
+async def media(request: web.Request) -> web.StreamResponse:
+    """GET /media/{id} — свежие байты (TG) или 302 на ссылку (MAX).
+
+    Без авторизации: <img src> в мини-аппе заголовок X-Init-Data не шлёт, а
+    сами идентификаторы не секретны (попасть в них можно только через каталог).
+    """
+    from shop.media.proxy import RedirectInfo, fetch_media_bytes
+
+    try:
+        media_id = int(request.match_info["id"])
+    except ValueError:
+        return web.Response(status=404, text="Медиа недоступно")
+    platform = request.query.get("platform", "telegram")
+    message_ids = request.query.getall("mid", None)
+    result = await fetch_media_bytes(
+        request.app, media_id, platform=platform, message_ids=message_ids)
+    if result is None:
+        return web.Response(status=404, text="Медиа недоступно")
+    if isinstance(result, RedirectInfo):
+        return web.HTTPFound(result.url)
+    data, content_type = result
+    return web.Response(
+        body=data, content_type=content_type,
+        headers={"Cache-Control": "public, max-age=300"})
+
+
+async def owner_upload_media(request: web.Request) -> web.Response:
+    """POST /api/owner/products/{id}/media?kind=photo|video (multipart: file).
+
+    Байты транзитом уходят в мессенджер, в БД — только идентификатор.
+    """
+    from shop.media.upload import MediaUploadError, save_product_media
+
+    a = await _require_owner(request)
+    pid = _int(request.match_info["id"])
+    kind = request.query.get("kind", "photo")
+    if kind not in ("photo", "video"):
+        return _err(400, "bad_request", "kind бывает photo или video")
+    reader = await request.multipart()
+    part = await reader.next()
+    if part is None:
+        return _err(400, "bad_request", "Ожидается multipart-файл")
+    data = await part.read(decode=False)
+    database = request.app[DB_KEY]
+    try:
+        info = await save_product_media(
+            database, product_id=pid, data=data,
+            filename=part.filename or "file", kind=kind, platform=a.platform,
+        )
+    except MediaUploadError as exc:
+        return _err(400, "media", str(exc))
+    except LookupError as exc:
+        return _err(404, "not_found", str(exc))
+    return web.json_response(info)
+
+
+async def owner_delete_media(request: web.Request) -> web.Response:
+    """DELETE /api/owner/media/{id} — убрать строку медиа из карточки."""
+    from shop.media.upload import delete_media
+
+    await _require_owner(request)
+    media_id = _int(request.match_info["id"])
+    database = request.app[DB_KEY]
+    ok = await delete_media(database, media_id=media_id)
+    if not ok:
+        return _err(404, "not_found", "Медиа не найдено")
+    return web.json_response({"ok": True})
+
+
 # ---- owner: categories
 async def owner_categories(request: web.Request) -> web.Response:
     await _require_owner(request)
@@ -676,6 +746,10 @@ def setup_api_routes(app: web.Application) -> None:
     add("DELETE", "/api/owner/payment-details/{id}", owner_payment_delete)
     add("GET", "/api/owner/settings", owner_get_settings)
     add("PATCH", "/api/owner/settings", owner_patch_settings)
+    # media
+    add("POST", "/api/owner/products/{id}/media", owner_upload_media)
+    add("DELETE", "/api/owner/media/{id}", owner_delete_media)
+    add("GET", "/media/{id}", media)
 
 
 def api_middleware_errorhandler_factory():

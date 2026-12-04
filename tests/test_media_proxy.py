@@ -1,0 +1,308 @@
+"""План источника + оркестратор прокси GET /media/{id} — без сети и без БД.
+
+plan_source — чистая функция (tg_file / max_token / missing);
+fetch_media_bytes — на ФЕЙКОВЫХ database и fetch-helpers: сеть не дёргается,
+Postgres не нужен.
+"""
+from __future__ import annotations
+
+import io
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+
+import pytest
+
+from shop.media.proxy import (
+    MediaDeps,
+    RedirectInfo,
+    clear_cache,
+    fetch_max_url,
+    fetch_media_bytes,
+    fetch_tg_bytes,
+    plan_source,
+)
+
+TG_ID = "AgACAgQAAxgC-test-file-id"
+MAX_TOK = "4mtwu/jlqwJwSz5uYMcpHMCcn/5fqR0="
+
+
+def media_row(**kw):
+    base = dict(id=1, kind="photo", tg_file_id=None, max_token=None, is_broken=False)
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+# ============================ plan_source (чистая) =====================
+
+def test_plan_source_tg_file():
+    plan = plan_source(media_row(tg_file_id=TG_ID), "telegram")
+    assert plan == {"mode": "tg_file", "file_id": TG_ID}
+
+
+def test_plan_source_max_token():
+    plan = plan_source(media_row(max_token=MAX_TOK), "max")
+    assert plan == {"mode": "max_token", "token": MAX_TOK}
+
+
+def test_plan_source_missing_when_no_ids():
+    assert plan_source(media_row(), "telegram") == {"mode": "missing"}
+    assert plan_source(media_row(), "max") == {"mode": "missing"}
+
+
+def test_plan_source_missing_when_broken():
+    m = media_row(tg_file_id=TG_ID, max_token=MAX_TOK, is_broken=True)
+    assert plan_source(m, "telegram") == {"mode": "missing"}
+    assert plan_source(m, "max") == {"mode": "missing"}
+
+
+def test_plan_source_prefers_native_platform():
+    m = media_row(tg_file_id=TG_ID, max_token=MAX_TOK)
+    assert plan_source(m, "telegram")["mode"] == "tg_file"
+    assert plan_source(m, "max")["mode"] == "max_token"
+
+
+def test_plan_source_falls_back_to_other_platform():
+    # товар загружен только в TG — покупателю в MAX тоже показываем TG-байты
+    m = media_row(tg_file_id=TG_ID)
+    assert plan_source(m, "max") == {"mode": "tg_file", "file_id": TG_ID}
+    m2 = media_row(max_token=MAX_TOK)
+    assert plan_source(m2, "telegram") == {"mode": "max_token", "token": MAX_TOK}
+
+
+def test_plan_source_accepts_dict():
+    assert plan_source({"tg_file_id": TG_ID, "is_broken": False}, "telegram") \
+        == {"mode": "tg_file", "file_id": TG_ID}
+    assert plan_source({"is_broken": True, "max_token": MAX_TOK}, "max") \
+        == {"mode": "missing"}
+
+
+# ==================== фейковая БД (без Postgres) =======================
+
+class FakeSession:
+    def __init__(self, db):
+        self.db = db
+
+    async def get(self, model, pk):
+        return self.db.rows.get(pk)
+
+    async def scalar(self, stmt):
+        return None
+
+
+class FakeDatabase:
+    """Минимум интерфейса shop.db.session.Database для тестов прокси."""
+
+    def __init__(self, rows: dict[int, object] | None = None):
+        self.rows = rows or {}
+
+    @asynccontextmanager
+    async def session(self):
+        yield FakeSession(self)
+
+
+JPEG_BYTES = b"\xff\xd8\xff\xe0" + b"\x11" * 100
+MP4_BYTES = b"\x00\x00\x00\x20" + b"ftyp" + b"mp42" + b"\x22" * 100
+
+
+@pytest.fixture(autouse=True)
+def _no_cross_test_cache():
+    clear_cache()
+    yield
+    clear_cache()
+
+
+# ============================ fetch_media_bytes ========================
+
+async def test_fetch_media_tg_returns_bytes_and_content_type():
+    db = FakeDatabase({1: media_row(id=1, tg_file_id=TG_ID)})
+    calls = []
+
+    async def fake_fetch_tg(bot, file_id):
+        calls.append((bot, file_id))
+        return JPEG_BYTES
+
+    deps = MediaDeps(database=db, tg_bot="BOT", fetch_tg=fake_fetch_tg)
+    result = await fetch_media_bytes(deps, 1, platform="telegram")
+    assert result == (JPEG_BYTES, "image/jpeg")
+    assert calls == [("BOT", TG_ID)]
+
+
+async def test_fetch_media_tg_cache_hit_skips_helper():
+    db = FakeDatabase({1: media_row(id=1, tg_file_id=TG_ID)})
+    hits = []
+
+    async def fake_fetch_tg(bot, file_id):
+        hits.append(file_id)
+        return JPEG_BYTES
+
+    deps = MediaDeps(database=db, tg_bot="BOT", fetch_tg=fake_fetch_tg, use_cache=True)
+    first = await fetch_media_bytes(deps, 1)
+    second = await fetch_media_bytes(deps, 1)
+    assert first == second == (JPEG_BYTES, "image/jpeg")
+    assert len(hits) == 1   # второй раз — из кэша
+
+
+async def test_fetch_media_max_returns_redirect():
+    db = FakeDatabase({2: media_row(id=2, kind="photo", max_token=MAX_TOK)})
+
+    async def fake_fetch_max(client, token, *, message_ids=None):
+        assert token == MAX_TOK
+        return "https://fs12.updatecdn.ru/mediafile/x.jpg?sign=abc"
+
+    deps = MediaDeps(database=db, max_client="CLIENT", fetch_max=fake_fetch_max)
+    result = await fetch_media_bytes(deps, 2, platform="max", message_ids=["m1"])
+    assert isinstance(result, RedirectInfo)
+    assert result.url.startswith("https://")
+
+
+async def test_fetch_media_not_found_returns_none():
+    db = FakeDatabase({})
+    deps = MediaDeps(database=db, tg_bot="BOT", max_client="CLIENT")
+    assert await fetch_media_bytes(deps, 999) is None
+
+
+async def test_fetch_media_broken_returns_none():
+    db = FakeDatabase({3: media_row(id=3, tg_file_id=TG_ID, is_broken=True)})
+    called = False
+
+    async def fake_fetch_tg(bot, file_id):
+        nonlocal called
+        called = True
+        return JPEG_BYTES
+
+    deps = MediaDeps(database=db, tg_bot="BOT", fetch_tg=fake_fetch_tg)
+    assert await fetch_media_bytes(deps, 3) is None
+    assert called is False
+
+
+async def test_fetch_media_missing_ids_returns_none():
+    db = FakeDatabase({4: media_row(id=4)})   # ни tg, ни max
+    deps = MediaDeps(database=db, tg_bot="BOT", max_client="CLIENT")
+    assert await fetch_media_bytes(deps, 4) is None
+
+
+async def test_fetch_media_tg_failure_marks_broken_and_returns_none():
+    """Файл протух в TG → helper кидает → self-heal is_broken=True + None."""
+    row = media_row(id=5, tg_file_id=TG_ID)
+    db = FakeDatabase({5: row})
+
+    async def boom(bot, file_id):
+        raise RuntimeError("404 file is not found")
+
+    async def fake_mark_broken(database, media_id, *, broken=True):
+        row.is_broken = broken   # имитируем UPDATE
+
+    import shop.media.upload as upload_mod
+    orig = upload_mod.mark_broken
+    upload_mod.mark_broken = fake_mark_broken
+    try:
+        deps = MediaDeps(database=db, tg_bot="BOT", fetch_tg=boom, use_cache=False)
+        assert await fetch_media_bytes(deps, 5) is None
+        assert row.is_broken is True
+    finally:
+        upload_mod.mark_broken = orig
+
+
+async def test_fetch_media_tg_without_bot_returns_none():
+    db = FakeDatabase({6: media_row(id=6, tg_file_id=TG_ID)})
+    deps = MediaDeps(database=db, tg_bot=None)
+    assert await fetch_media_bytes(deps, 6) is None
+
+
+async def test_fetch_media_max_url_none_returns_none():
+    db = FakeDatabase({7: media_row(id=7, max_token=MAX_TOK)})
+
+    async def no_url(client, token, *, message_ids=None):
+        return None
+
+    deps = MediaDeps(database=db, max_client="CLIENT", fetch_max=no_url)
+    assert await fetch_media_bytes(deps, 7, platform="max") is None
+
+
+async def test_deps_from_app_dict_like():
+    """aiohttp-приложение (dict) с app['media_deps'] тоже принимается."""
+    db = FakeDatabase({8: media_row(id=8, tg_file_id=TG_ID)})
+    deps = MediaDeps(database=db, tg_bot="BOT")
+
+    async def fake_fetch_tg(bot, file_id):
+        return MP4_BYTES
+
+    deps.fetch_tg = fake_fetch_tg
+    app = {"media_deps": deps}
+    result = await fetch_media_bytes(app, 8)
+    assert result == (MP4_BYTES, "video/mp4")
+
+
+# ==================== сетевые helpers: чистый разбор ===================
+
+async def test_fetch_tg_bytes_with_fake_bot():
+    """fetch_tg_bytes принимает ЛЮБОЙ объект get_file/download_file — фейк годится."""
+    class FakeBot:
+        def __init__(self):
+            self.got: list[str] = []
+
+        async def get_file(self, file_id):
+            self.got.append(file_id)
+            return SimpleNamespace(file_path="photos/file_1.jpg")
+
+        async def download_file(self, file_path):
+            assert file_path == "photos/file_1.jpg"
+            return io.BytesIO(JPEG_BYTES)
+
+    bot = FakeBot()
+    data = await fetch_tg_bytes(bot, TG_ID)
+    assert data == JPEG_BYTES
+    assert bot.got == [TG_ID]
+
+
+async def test_fetch_tg_bytes_no_file_path_raises():
+    class BadBot:
+        async def get_file(self, file_id):
+            return SimpleNamespace(file_path=None)
+
+    with pytest.raises(RuntimeError):
+        await fetch_tg_bytes(BadBot(), TG_ID)
+
+
+async def test_fetch_max_url_from_messages_payload():
+    """Реальный разбор GET /messages: ищем вложение с payload.token == token."""
+    class FakeClient:
+        async def get_messages(self, message_ids):
+            assert message_ids == ["m1", "m2"]
+            return [
+                {"body": {"mid": "m1", "attachments": [
+                    {"type": "inline_keyboard", "payload": {"buttons": []}},
+                ]}},
+                {"body": {"mid": "m2", "attachments": [
+                    {"type": "image", "payload": {
+                        "token": MAX_TOK,
+                        "url": "https://fs.updatecdn.ru/img/9.jpg?expires=123",
+                        "expires": 123,
+                    }},
+                ]}},
+            ]
+
+    url = await fetch_max_url(FakeClient(), MAX_TOK, message_ids=["m1", "m2"])
+    assert url == "https://fs.updatecdn.ru/img/9.jpg?expires=123"
+
+
+async def test_fetch_max_url_video_endpoint():
+    """Видео: GET /videos/{token} (через client._request) даёт прямую ссылку."""
+    class FakeClient:
+        async def _request(self, method, path):
+            assert method == "GET" and path == f"/videos/{MAX_TOK}"
+            return {"data": {"url": "https://v.updatecdn.ru/v.mp4?sig=1"}}
+
+    url = await fetch_max_url(FakeClient(), MAX_TOK)
+    assert url == "https://v.updatecdn.ru/v.mp4?sig=1"
+
+
+async def test_fetch_max_url_nothing_found_returns_none():
+    class EmptyClient:
+        async def _request(self, method, path):
+            return {"error": "not.found"}
+
+        async def get_messages(self, message_ids):
+            return []
+
+    assert await fetch_max_url(EmptyClient(), MAX_TOK, message_ids=["m"]) is None

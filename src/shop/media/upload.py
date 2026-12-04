@@ -1,0 +1,221 @@
+"""Загрузка медиа товара (Этап 3): байты → адаптер → MediaRef → строка ProductMedia.
+
+Медиа НЕ хранится у нас: байты уходят в мессенджер (Telegram send_photo/send_video
+или MAX POST /uploads), а в БД остаётся только идентификатор (tg_file_id /
+max_token). Поэтому путь один:
+
+    validate_* (лимиты)  →  adapter.upload_media(...)  →  MediaRef  →  add_media
+
+Инъектируемость для тестов: `adapter` — параметр. Если он None, создаём реальный
+TelegramAdapter/MaxAdapter по platform (и закрываем его после, потому что у
+каждого своя aiohttp-сессия). В тестах передаём фейковый адаптер — сети нет.
+
+`database.session()` сам коммитит на выходе (см. db/session.py), поэтому здесь
+только add/flush через media_repo и чтение через catalog_repo.
+"""
+from __future__ import annotations
+
+from typing import Any, Optional
+
+from shop.db import catalog_repo, media_repo
+from shop.media.limits import validate_photo, validate_video
+
+
+class MediaUploadError(ValueError):
+    """Понятная ошибка загрузки медиа (невалидный файл/нет идентификатора)."""
+
+
+def _validate(kind: str, data: bytes, filename: str) -> None:
+    """Прогнать файл через нужный валидатор; при вердикте-ошибке — MediaUploadError."""
+    if kind == "photo":
+        err = validate_photo(data, filename)
+    elif kind == "video":
+        err = validate_video(data, filename)
+    else:
+        raise MediaUploadError(f"неизвестный тип медиа: {kind!r}")
+    if err:
+        raise MediaUploadError(err)
+
+
+def _make_adapter(platform: str) -> Any:
+    """Создать адаптер по платформе (только когда он не пришёл параметром)."""
+    if platform == "max":
+        from shop.messengers.max import MaxAdapter
+        return MaxAdapter()
+    from shop.messengers.telegram import TelegramAdapter
+    return TelegramAdapter()
+
+
+async def save_product_media(
+    database: Any,
+    *,
+    product_id: int,
+    data: bytes,
+    filename: str,
+    kind: str,
+    platform: str,
+    owner_chat_id: Optional[str] = None,
+    adapter: Any = None,
+    sort_order: Optional[int] = None,
+) -> dict:
+    """Загрузить медиа в мессенджер и записать строку ProductMedia.
+
+    Возвращает простой dict {"id", "product_id", "kind", "sort_order",
+    "tg_file_id", "max_token"} — годится прямо в json_response.
+    Бросает MediaUploadError (файл/тип) или LookupError (товар не найден).
+    """
+    if kind not in ("photo", "video"):
+        raise MediaUploadError(f"неизвестный тип медиа: {kind!r}")
+    _validate(kind, data, filename)
+
+    if owner_chat_id is None:
+        from shop.bot.notify import owner_chat_id as _owner_chat_id
+        owner_chat_id = _owner_chat_id(platform)
+
+    owns_adapter = adapter is None
+    if adapter is None:
+        adapter = _make_adapter(platform)
+
+    try:
+        # 1) Загрузка в мессенджер (сеть — только здесь, закрываемся в finally).
+        try:
+            ref = await adapter.upload_media(data, filename, kind, owner_chat_id)
+        except NotImplementedError as exc:
+            raise MediaUploadError(f"эта платформа пока не умеет такой формат: {exc}") from exc
+        except MediaUploadError:
+            raise
+        except Exception as exc:  # адаптер/сеть: приводим к понятному русскому
+            raise MediaUploadError(f"не удалось загрузить медиа в {platform}: {exc}") from exc
+
+        tg_file_id = getattr(ref, "tg_file_id", None)
+        max_token = getattr(ref, "max_token", None)
+        if not tg_file_id and not max_token:
+            raise MediaUploadError("мессенджер не вернул идентификатор файла")
+
+        # 2) Проверка товара + запись строки в своей сессии (commit на выходе).
+        async with database.session() as session:
+            product = await catalog_repo.get_product(session, product_id)
+            if product is None:
+                raise LookupError(f"товар {product_id} не найден")
+            if sort_order is None:
+                sort_order = await media_repo.next_sort_order(session, product_id)
+            media = await media_repo.add_media(
+                session,
+                product_id,
+                kind,
+                tg_file_id=tg_file_id,
+                max_token=max_token,
+                sort_order=sort_order,
+            )
+            new_id = int(media.id)
+            used_kind = media.kind
+            used_sort = int(media.sort_order)
+    finally:
+        # Закрываем ТОЛЬКО созданный нами адаптер (чужой принадлежит владельцу).
+        if owns_adapter:
+            close = getattr(adapter, "close", None)
+            if callable(close):
+                await close()
+
+    return {
+        "id": new_id,
+        "product_id": int(product_id),
+        "kind": used_kind,
+        "sort_order": used_sort,
+        "tg_file_id": tg_file_id,
+        "max_token": max_token,
+    }
+
+
+async def replace_media(
+    database: Any,
+    *,
+    media_id: int,
+    data: bytes,
+    filename: str,
+    kind: Optional[str] = None,
+    platform: str = "telegram",
+    owner_chat_id: Optional[str] = None,
+    adapter: Any = None,
+) -> dict:
+    """Заменить байты существующей строки медиа (новый идентификатор поверх id).
+
+    Полезно, когда фото «протухло» в MAX: грузим заново и подменяем max_token,
+    id строки (и ссылки /media/{id}) не меняем.
+    """
+    # 1) Прочитать текущую строку, понять kind/платформу.
+    async with database.session() as session:
+        existing = await catalog_repo.get_media(session, media_id)
+        if existing is None:
+            raise LookupError(f"медиа {media_id} не найдено")
+        eff_kind = kind or existing.kind
+        eff_product_id = int(existing.product_id)
+        eff_sort = int(existing.sort_order or 0)
+
+    if owner_chat_id is None:
+        from shop.bot.notify import owner_chat_id as _owner_chat_id
+        owner_chat_id = _owner_chat_id(platform)
+
+    _validate(eff_kind, data, filename)
+
+    owns_adapter = adapter is None
+    if adapter is None:
+        adapter = _make_adapter(platform)
+    try:
+        try:
+            ref = await adapter.upload_media(data, filename, eff_kind, owner_chat_id)
+        except NotImplementedError as exc:
+            raise MediaUploadError(f"эта платформа пока не умеет такой формат: {exc}") from exc
+        except Exception as exc:
+            raise MediaUploadError(f"не удалось загрузить медиа в {platform}: {exc}") from exc
+
+        tg_file_id = getattr(ref, "tg_file_id", None)
+        max_token = getattr(ref, "max_token", None)
+        if not tg_file_id and not max_token:
+            raise MediaUploadError("мессенджер не вернул идентификатор файла")
+
+        async with database.session() as session:
+            ok = await media_repo.set_ids_for(
+                session, media_id,
+                tg_file_id=tg_file_id, max_token=max_token, is_broken=False,
+            )
+            if not ok:
+                raise LookupError(f"медиа {media_id} не найдено")
+    finally:
+        if owns_adapter:
+            close = getattr(adapter, "close", None)
+            if callable(close):
+                await close()
+
+    return {
+        "id": int(media_id),
+        "product_id": eff_product_id,
+        "kind": eff_kind,
+        "sort_order": eff_sort,
+        "tg_file_id": tg_file_id,
+        "max_token": max_token,
+    }
+
+
+async def delete_media(
+    database: Any,
+    *,
+    media_id: int,
+) -> bool:
+    """Удалить строку медиа из БД (сам файл в мессенджере не трогаем)."""
+    async with database.session() as session:
+        return await media_repo.delete_media(session, media_id)
+
+
+async def mark_broken(
+    database: Any,
+    media_id: int,
+    *,
+    broken: bool = True,
+) -> bool:
+    """Self-heal: пометить медиа битым (is_broken), чтобы serialize его скрыл.
+
+    Возвращает False, если строки нет.
+    """
+    async with database.session() as session:
+        return await media_repo.set_broken(session, media_id, broken)

@@ -1,0 +1,299 @@
+"""Прокси GET /media/{id} (Этап 3): свежие байты/ссылка по хранимому идентификатору.
+
+Проблема, которую решает слой: медиа физически в мессенджерах. Мини-апп просит
+`/media/{id}` (см. api/serialize.media_ref → thumbnail_url), а у нас в БД только
+tg_file_id / max_token. Значит на каждый запрос нужно:
+
+    ProductMedia из БД  →  plan_source (чистая функция)  →  выгрузка:
+        TG  — get_file → скачать file_path с сервера Telegram (байты);
+        MAX — ссылки протухают (expires), поэтому отдаём 302 на свежий URL.
+
+Разделение для тестов:
+- `plan_source` — ЧИСТАЯ: mode tg_file / max_token / missing, без сети;
+- `fetch_tg_bytes` / `fetch_max_url` — тонкие сетевые helpers: принимают объект
+  (bot / client) и вызываются через зависимости, поэтому в тестах подменяются
+  фейковыми колбэками — реальная сеть в unit-тестах не дёргается вообще;
+- `fetch_media_bytes` — оркестратор: своя сессия БД + план + helper + кэш.
+
+Хенддер aiohttp — ОДНА тонкая функция поверх fetch_media_bytes (пример сигнатуры
+в финальном отчёте; в handlers.py его вставляет владелец).
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from typing import Any, Callable, Optional, Union
+
+from shop.db import catalog_repo
+from shop.media.limits import detect_content_type
+
+# Кэш скачанных TG-байт: media_id -> (истёк_в, data, content_type).
+# TTL короткий: файл по file_id неизменен, но держать 10 МБ × N в памяти
+# подолгу не стоит; 5 минут сглаживают «карusel» одного товара.
+_TG_CACHE_TTL_S = 300.0
+_TG_CACHE_MAX = 64
+_tg_cache: dict[int, tuple[float, bytes, str]] = {}
+
+
+def clear_cache() -> None:
+    """Полностью очистить кэш TG-байт (для тестов и админ-перезагрузки)."""
+    _tg_cache.clear()
+
+
+@dataclass(frozen=True)
+class RedirectInfo:
+    """Для MAX: редирект на свежую (короткоживущую) ссылку мессенджера."""
+    url: str
+    content_type: str = ""
+
+
+# ------------------------------------------------------------------ план (чистая)
+def plan_source(media: Any, platform: str) -> dict:
+    """Куда идти за байтами для этой строки медиа. ЧИСТАЯ функция, без сети.
+
+    media — ORM-объект ProductMedia ИЛИ dict с ключами tg_file_id/max_token/
+    is_broken (прокси иногда получает уже «распарсенное»).
+    platform — платформа смотрящего ("telegram" | "max").
+
+    Возвращает:
+        {"mode": "tg_file",   "file_id": "..."}   — качаем с Telegram;
+        {"mode": "max_token", "token": "..."}     — редирект на свежий URL MAX;
+        {"mode": "missing"}                        — бито/нечего показывать.
+    Приоритет: родной источник платформы, затем любой доступный (например,
+    товар загружен только в TG — покупателю в MAX тоже покажем TG-байты).
+    """
+    def _get(key: str) -> Any:
+        if isinstance(media, dict):
+            return media.get(key)
+        return getattr(media, key, None)
+
+    if _get("is_broken"):
+        return {"mode": "missing"}
+
+    tg_file_id = _get("tg_file_id")
+    max_token = _get("max_token")
+
+    if platform == "max":
+        if max_token:
+            return {"mode": "max_token", "token": str(max_token)}
+        if tg_file_id:
+            return {"mode": "tg_file", "file_id": str(tg_file_id)}
+    else:  # telegram и всё остальное — считаем TG-родным
+        if tg_file_id:
+            return {"mode": "tg_file", "file_id": str(tg_file_id)}
+        if max_token:
+            return {"mode": "max_token", "token": str(max_token)}
+
+    return {"mode": "missing"}
+
+
+# ------------------------------------------------------------------ TG: байты
+async def fetch_tg_bytes(bot: Any, file_id: str) -> bytes:
+    """Скачать файл Telegram по file_id через aiogram Bot.
+
+    Путь aiogram 3: Bot.get_file(file_id) → File.file_path, затем
+    Bot.download_file(file_path) → BinaryIO (BytesIO). URL собирается сам
+    сессией бота (api.file_url(token, file_path)) — руками его не склеиваем.
+
+    bot — ЛЮБОЙ объект с методами get_file/download_file: в тестах подаём
+    фейк, сеть не дёргается.
+    """
+    tg_file = await bot.get_file(file_id)
+    file_path = getattr(tg_file, "file_path", None)
+    if not file_path:
+        raise RuntimeError("Telegram не вернул file_path для file_id")
+    stream = await bot.download_file(file_path)
+    if stream is None:
+        raise RuntimeError("download_file вернул пустой поток")
+    if hasattr(stream, "getvalue"):        # io.BytesIO — обычный путь
+        return stream.getvalue()
+    data = stream.read()                    # запасной: любой BinaryIO
+    if isinstance(data, str):
+        data = data.encode()
+    return data
+
+
+# ------------------------------------------------------------------ MAX: ссылка
+def _pick_video_url(resp: Any) -> Optional[str]:
+    """URL из ответа GET /videos/{token} (обёртки data/videos разных форм)."""
+    if not isinstance(resp, dict):
+        return None
+    for key in ("url", "videoUrl", "video_url"):
+        v = resp.get(key)
+        if isinstance(v, str) and v.startswith("http"):
+            return v
+    data = resp.get("data")
+    if isinstance(data, dict):
+        return _pick_video_url(data)
+    return None
+
+
+def _pick_attachment_url(messages: list[dict], token: str) -> Optional[str]:
+    """Из массива сообщений GET /messages найти вложение с нашим токеном.
+
+    Формат вложения image/video (см. docs-api GET /messages):
+        {"type":"image","payload":{"token":...,"url":...,"expires":...}}
+    Ссылка короткоживущая — именно поэтому отдаём 302, а не кэшируем URL.
+    """
+    for msg in messages or []:
+        if not isinstance(msg, dict):
+            continue
+        body = msg.get("body")
+        if not isinstance(body, dict):
+            continue
+        for att in body.get("attachments") or []:
+            if not isinstance(att, dict):
+                continue
+            payload = att.get("payload")
+            if isinstance(payload, dict) and payload.get("token") == token:
+                url = payload.get("url") or payload.get("downloadUrl")
+                if isinstance(url, str) and url.startswith("http"):
+                    return url
+    return None
+
+
+async def fetch_max_url(
+    client: Any,
+    token: str,
+    *,
+    message_ids: Optional[list[str]] = None,
+) -> Optional[str]:
+    """Свежая ссылка MAX по токену вложения. None — если получить не удалось.
+
+    Два источника (по возможности):
+    1) видео: GET /videos/{token} — прямая ссылка (у клиента есть _request);
+    2) фото/фолбэк: GET /messages по message_ids и поиск вложения с payload.token
+       == token (ссылка живёт до expires, поэтому только редирект).
+    client — ЛЮБОЙ объект с get_messages/_request: в тестах подаём фейк.
+    """
+    request = getattr(client, "_request", None)
+    if callable(request):
+        try:
+            resp = await request("GET", f"/videos/{token}")
+        except Exception:
+            resp = None
+        url = _pick_video_url(resp)
+        if url:
+            return url
+
+    getter = getattr(client, "get_messages", None)
+    if callable(getter) and message_ids:
+        try:
+            messages = await getter(message_ids)
+        except Exception:
+            messages = []
+        return _pick_attachment_url(messages or [], token)
+    return None
+
+
+# ------------------------------------------------------------------ оркестратор
+@dataclass
+class MediaDeps:
+    """Зависимости прокси. Поля-колбэки подменяются фейками в тестах."""
+    database: Any
+    tg_bot: Any = None                  # aiogram Bot (или фейк с get_file/download_file)
+    max_client: Any = None              # MaxAPI (или фейк с get_messages/_request)
+    fetch_tg: Callable[..., Any] = fetch_tg_bytes
+    fetch_max: Callable[..., Any] = fetch_max_url
+    use_cache: bool = True
+
+
+def _deps_from_app(app_or_deps: Any) -> MediaDeps:
+    """Принять и MediaDeps, и aiohttp-приложение.
+
+    В приложении MediaDeps ищется по любому значению нужного типа: app хранит
+    его под AppKey, а AppKey — это объект, а не строка, поэтому простой
+    app.get("media_deps") не сработает.
+    """
+    if isinstance(app_or_deps, MediaDeps):
+        return app_or_deps
+    get = getattr(app_or_deps, "get", None)
+    if callable(get):
+        try:
+            deps = get("media_deps", None)
+        except TypeError:   # aiohttp ругается на строковый ключ рядом с AppKey
+            deps = None
+        if isinstance(deps, MediaDeps):
+            return deps
+    # обход значений: aiohttp Application — dict-подобный, ключи могут быть AppKey
+    try:
+        for value in app_or_deps.values():
+            if isinstance(value, MediaDeps):
+                return value
+    except AttributeError:
+        pass
+    raise TypeError("нужен MediaDeps или приложение с MediaDeps в app")
+
+
+async def fetch_media_bytes(
+    app_or_deps: Any,
+    media_id: int,
+    *,
+    platform: str = "telegram",
+    message_ids: Optional[list[str]] = None,
+) -> Union[tuple[bytes, str], RedirectInfo, None]:
+    """Оркестратор GET /media/{id}.
+
+    Возвращает:
+        (bytes, content_type) — отдаём телом (путь Telegram);
+        RedirectInfo          — 302 на свежую ссылку MAX;
+        None                  — не найдено / is_broken / источник недоступен
+                                (хенддер отдаст 404 или заглушку).
+
+    Своя сессия БД (database.session()); сеть — только через deps.fetch_tg /
+    deps.fetch_max, которые в тестах — фейки.
+    """
+    deps = _deps_from_app(app_or_deps)
+
+    # 1) Строка медиа из БД.
+    async with deps.database.session() as session:
+        media = await catalog_repo.get_media(session, media_id)
+    if media is None or getattr(media, "is_broken", False):
+        return None
+
+    plan = plan_source(media, platform)
+    mode = plan.get("mode")
+
+    # 2) Telegram: байты (с коротким кэшем) + MIME по сигнатуре.
+    if mode == "tg_file":
+        file_id = plan["file_id"]
+        if deps.use_cache:
+            hit = _tg_cache.get(media_id)
+            if hit and hit[0] > time.monotonic():
+                return hit[1], hit[2]
+        if deps.tg_bot is None:
+            return None
+        try:
+            data = await deps.fetch_tg(deps.tg_bot, file_id)
+        except Exception:
+            # Файл мог протухнуть в Telegram — self-heal: гасим строку, чтобы
+            # serialize скрыл её, и 404.
+            try:
+                from shop.media.upload import mark_broken
+                await mark_broken(deps.database, media_id)
+            except Exception:
+                pass
+            return None
+        if not data:
+            return None
+        content_type = detect_content_type(data)
+        if deps.use_cache:
+            if len(_tg_cache) >= _TG_CACHE_MAX:
+                _tg_cache.clear()
+            _tg_cache[media_id] = (time.monotonic() + _TG_CACHE_TTL_S, data, content_type)
+        return data, content_type
+
+    # 3) MAX: только редирект на свежую ссылку (она протухает — кэш вреден).
+    if mode == "max_token":
+        token = plan["token"]
+        if deps.max_client is None:
+            return None
+        try:
+            url = await deps.fetch_max(deps.max_client, token, message_ids=message_ids)
+        except Exception:
+            url = None
+        if not url:
+            return None
+        return RedirectInfo(url=url)
+
+    return None
