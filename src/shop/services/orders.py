@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from shop.db import account_repo, cart_repo, catalog_repo
+from shop.services import chat as chat_svc
 from shop.db.models import (
     Cart,
     MiniAppAttempt,
@@ -207,7 +208,11 @@ async def checkout(
     await cart_repo.clear(session, account.id)
     await _finish_attempt(session, attempt_id, order.number)
     await session.flush()
-    return await get_order(session, order.number)
+    final = await get_order(session, order.number)
+    # заказ создаётся СРАЗУ с чатом: системная карточка — первое сообщение (владелица).
+    await chat_svc.create_order_card(session, final)
+    await session.flush()
+    return final
 
 
 async def create_manual_order(

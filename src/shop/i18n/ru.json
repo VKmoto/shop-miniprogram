@@ -36,6 +36,10 @@
   "notify.address": "📍 Адрес: {address}",
   "notify.comment": "💬 Комментарий: {comment}",
   "notify.source": "🏷 Источник: {source}",
+  "chat.card_title": "🧾 Заказ {number}",
+  "chat.payment_header": "💳 Реквизиты для оплаты",
+  "chat.owner_placeholder": "Владелица",
+  "chat.buyer_placeholder": "Покупатель",
 
   "buyer.contact_title": "Покупатель: {value}",
   "buyer.contact_title_bare": "Покупатель",

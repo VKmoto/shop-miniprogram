@@ -36,6 +36,10 @@
   "notify.address": "📍 Address: {address}",
   "notify.comment": "💬 Comment: {comment}",
   "notify.source": "🏷 Source: {source}",
+  "chat.card_title": "🧾 Order {number}",
+  "chat.payment_header": "💳 Payment details",
+  "chat.owner_placeholder": "Seller",
+  "chat.buyer_placeholder": "Buyer",
 
   "buyer.contact_title": "Buyer: {value}",
   "buyer.contact_title_bare": "Buyer",

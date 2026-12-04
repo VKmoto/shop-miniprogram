@@ -220,3 +220,97 @@ async def test_manual_order_via_api(client):
     full = await r.json()
     assert full["total"] == "270.00"
     assert full["customer_name"] == "Иван"
+
+
+# ---------------- чат заказа (продавец↔покупатель в мини-аппе)
+async def _mk_order(client, *, price="100.00", attempt="chat-att-1"):
+    """Товар → корзина → checkout. Возвращает номер заказа."""
+    pid = await _mk_product(client, price)
+    await client.post("/api/cart/add", json={"product_id": int(pid), "qty": 1}, headers=_hdr(BUYER))
+    r = await client.post("/api/orders/checkout", json={
+        "delivery": {"name": "Аня", "phone": "+7", "address": "Ленина 1", "comment": ""},
+        "consent_contact": False, "attempt_id": attempt,
+    }, headers=_hdr(BUYER))
+    assert r.status == 200, await r.text()
+    return (await r.json())["order_number"]
+
+
+async def test_checkout_creates_system_card_message(client):
+    """Решение владелицы: заказ создаётся СРАЗУ с чатом — первое сообщение карточка."""
+    number = await _mk_order(client)
+    r = await client.get(f"/api/orders/{urllib.parse.quote(number)}/messages", headers=_hdr(BUYER))
+    assert r.status == 200
+    msgs = (await r.json())["messages"]
+    assert len(msgs) == 1
+    assert msgs[0]["is_system"] is True
+    assert msgs[0]["author"] == "buyer"
+    assert number in msgs[0]["text"]           # карточка содержит номер заказа
+    assert "100.00" in msgs[0]["text"]          # и итог
+
+
+async def test_chat_buyer_and_owner_exchange(client):
+    number = await _mk_order(client, attempt="chat-att-2")
+    # покупатель пишет
+    r = await client.post(f"/api/orders/{urllib.parse.quote(number)}/messages",
+                          json={"text": "здравствуйте"}, headers=_hdr(BUYER))
+    assert r.status == 200, await r.text()
+    m = await r.json()
+    assert m["author"] == "buyer" and m["text"] == "здравствуйте" and m["is_system"] is False
+    # владелица отвечает
+    r = await client.post(f"/api/orders/{urllib.parse.quote(number)}/messages",
+                          json={"text": "добрый день"}, headers=_hdr(OWNER))
+    assert r.status == 200
+    assert (await r.json())["author"] == "owner"
+    # обе стороны видят всю переписку в порядке (карточка + 2 сообщения)
+    r = await client.get(f"/api/orders/{urllib.parse.quote(number)}/messages", headers=_hdr(OWNER))
+    authors = [x["author"] for x in (await r.json())["messages"]]
+    assert authors == ["buyer", "buyer", "owner"]   # системная карточка тоже author=buyer
+
+
+async def test_chat_empty_message_rejected(client):
+    number = await _mk_order(client, attempt="chat-att-3")
+    r = await client.post(f"/api/orders/{urllib.parse.quote(number)}/messages",
+                          json={"text": "   "}, headers=_hdr(BUYER))
+    assert r.status == 400
+    assert (await r.json())["error"]["code"] == "empty_message"
+
+
+async def test_chat_other_buyer_cannot_access(client):
+    """Чужой покупатель не должен видеть и писать в чат заказа (404, как и в timeline)."""
+    number = await _mk_order(client, attempt="chat-att-4")
+    OTHER = 999  # другой user_id, тоже покупатель
+    r = await client.get(f"/api/orders/{urllib.parse.quote(number)}/messages", headers=_hdr(OTHER))
+    assert r.status == 404
+    r = await client.post(f"/api/orders/{urllib.parse.quote(number)}/messages",
+                          json={"text": "влезь"}, headers=_hdr(OTHER))
+    assert r.status == 404
+
+
+async def test_owner_send_payment_details(client):
+    """Владелица отправляет актуальные реквизиты — они падают в чат сообщением."""
+    # настроим реквизит (создание делает его активным по умолчанию)
+    r = await client.post("/api/owner/payment-details",
+                          json={"label": "Карта", "value": "2202 **** 1234"}, headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+
+    number = await _mk_order(client, attempt="chat-att-pay")
+    r = await client.post(f"/api/owner/orders/{urllib.parse.quote(number)}/payment-details",
+                          json={}, headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+    m = await r.json()
+    assert m["author"] == "owner" and m["is_system"] is False
+    assert "2202 **** 1234" in m["text"]
+
+    # покупатель видит это сообщение в чате
+    r = await client.get(f"/api/orders/{urllib.parse.quote(number)}/messages", headers=_hdr(BUYER))
+    texts = [x["text"] for x in (await r.json())["messages"]]
+    assert any("2202 **** 1234" in t for t in texts)
+
+
+async def test_owner_send_payment_no_active_returns_400(client):
+    """Без актуального реквизита — аккуратная 400, а не 500."""
+    number = await _mk_order(client, attempt="chat-att-nopay")
+    r = await client.post(f"/api/owner/orders/{urllib.parse.quote(number)}/payment-details",
+                          json={}, headers=_hdr(OWNER))
+    assert r.status == 400
+    assert (await r.json())["error"]["code"] == "no_payment_details"

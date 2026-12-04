@@ -21,7 +21,7 @@ from aiohttp import web
 
 from shop import config
 from shop.bot import notify_owner
-from shop.db import account_repo, cart_repo, catalog_repo
+from shop.db import account_repo, cart_repo, catalog_repo, chat_repo
 from shop.db.models import Category, PaymentDetail, Product
 from shop.db.session import DBUnavailable
 from shop.domain.cart import CartError, CartLine, cart_totals
@@ -29,6 +29,7 @@ from shop.domain.orders import IllegalTransition
 from shop.kit.miniapp import MiniAppAuthError, validate_init_data
 from shop.api import serialize as S
 from shop.api.dispatcher import DISPATCHER_KEY
+from shop.services import chat as chat_svc
 from shop.services import orders as orders_svc
 
 logger = logging.getLogger("shop.api")
@@ -304,6 +305,64 @@ async def consent_contact(request: web.Request) -> web.Response:
             acc.contact_shared = True
             await session.flush()
     return web.json_response({"ok": True})
+
+
+# ------------------------------------------------------------------ buyer+owner: чат заказа
+async def order_messages_get(request: web.Request) -> web.Response:
+    """Список сообщений чата заказа (покупатель — свой, владелец — любой)."""
+    a = await _authenticate(request)
+    number = request.match_info["number"]
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        order = await orders_svc.get_order(session, number)
+        if order is None or (a.role != "owner" and order.account_id != a.account.id):
+            return _err(404, "not_found", "Заказ не найден")
+        msgs = await chat_repo.list_messages(session, order.id)
+        return web.json_response({"messages": [chat_svc.message_view(m) for m in msgs]})
+
+
+async def order_messages_post(request: web.Request) -> web.Response:
+    """Добавить сообщение в чат. Автор = роль (buyer|owner); покупатель — только свой заказ."""
+    a = await _authenticate(request)
+    number = request.match_info["number"]
+    body = await _json_body(request)
+    text = str(body.get("text") or "")
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        order = await orders_svc.get_order(session, number)
+        if order is None or (a.role != "owner" and order.account_id != a.account.id):
+            return _err(404, "not_found", "Заказ не найден")
+        author = "owner" if a.role == "owner" else "buyer"
+        try:
+            m = await chat_svc.add_user_message(
+                session, order, author=author, text=text, author_id=str(a.user_id),
+            )
+        except ValueError:
+            return _err(400, "empty_message", "Пустое сообщение")
+        await session.flush()
+        return web.json_response(chat_svc.message_view(m))
+
+
+async def owner_send_payment_details(request: web.Request) -> web.Response:
+    """Владелица отправляет покупателю актуальные реквизиты как сообщение чата."""
+    await _require_owner(request)
+    number = request.match_info["number"]
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        order = await orders_svc.get_order(session, number)
+        if order is None:
+            return _err(404, "not_found", "Заказ не найден")
+        # «актуальный» реквизит = активный, первый по sort_order (выбор владелицы в настройках)
+        from sqlalchemy import select as _select
+        payment = (await session.scalars(
+            _select(PaymentDetail).where(PaymentDetail.is_active.is_(True))
+            .order_by(PaymentDetail.sort_order).limit(1)
+        )).first()
+        if payment is None:
+            return _err(400, "no_payment_details", "Нет актуальных реквизитов — добавьте в настройках")
+        m = await chat_svc.send_payment_details(session, order, payment, author_id="")
+        await session.flush()
+        return web.json_response(chat_svc.message_view(m))
 
 
 # ------------------------------------------------------------------ owner
@@ -755,6 +814,9 @@ def setup_api_routes(app: web.Application) -> None:
     add("GET", "/api/orders/mine", my_orders)
     add("GET", "/api/orders/{number}/timeline", order_timeline)
     add("POST", "/api/orders/{number}/consent-contact", consent_contact)
+    # чат заказа (покупатель видит свой, владелец — любой): GET список + POST сообщение
+    add("GET", "/api/orders/{number}/messages", order_messages_get)
+    add("POST", "/api/orders/{number}/messages", order_messages_post)
     # owner
     add("GET", "/api/owner/stats", owner_stats)
     add("GET", "/api/owner/orders", owner_orders)
@@ -762,6 +824,7 @@ def setup_api_routes(app: web.Application) -> None:
     add("POST", "/api/owner/orders/manual", owner_manual_order)
     add("POST", "/api/owner/orders/{number}/status", owner_order_status)
     add("POST", "/api/owner/orders/{number}/tracking", owner_order_tracking)
+    add("POST", "/api/owner/orders/{number}/payment-details", owner_send_payment_details)
     add("POST", "/api/owner/orders/{number}/checklist/{item_id}", owner_checklist)
     add("GET", "/api/owner/products", owner_products)
     add("POST", "/api/owner/products", owner_create_product)
