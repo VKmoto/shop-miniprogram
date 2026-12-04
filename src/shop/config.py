@@ -113,6 +113,8 @@ CDEK_CLIENT_SECRET = (os.getenv("CDEK_CLIENT_SECRET") or "").strip()
 # === Сети (для локальной разработки в РФ) ===
 # ТСПУ иногда ломает TLS 1.3 к MAX; на Amvera переменную не задавать.
 TLS_MAX_VERSION = (os.getenv("TLS_MAX_VERSION") or "").strip()
+# socks5://127.0.0.1:1080 — локально Telegramreach только через туннель; на Amvera пусто.
+TELEGRAM_PROXY = (os.getenv("TELEGRAM_PROXY") or "").strip()
 
 logging.basicConfig(
     level=LOG_LEVEL,

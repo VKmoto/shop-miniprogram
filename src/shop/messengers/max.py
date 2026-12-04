@@ -1,0 +1,207 @@
+"""MAX-адаптер поверх MaxAPI (SPEC §4).
+
+Особенности MAX, зашитые здесь:
+- message_id сообщения = `message.body.mid` (extract_message_id — паттерн референса);
+- кнопки — inline_keyboard с типами callback/link/open_app/request_contact;
+- медиа — по токену (не URL: ссылки MAX протухают, см. get_messages);
+- вебхуки — только подписка POST /subscriptions + секретный заголовок.
+"""
+from __future__ import annotations
+
+import json
+from typing import Optional
+
+from shop.config import MAX_BOT_TOKEN, MAX_OWNER_ID
+from shop.messengers.base import (
+    ButtonSpec,
+    MediaRef,
+    MessengerAdapter,
+    NormalizedUpdate,
+    validate_rows,
+)
+from shop.messengers.max_client import MaxAPI
+
+
+def extract_message_id(resp) -> Optional[str]:
+    """mid из ответа API: {'message': {'body': {'mid': ...}}} и фолбэки (референс)."""
+    if not isinstance(resp, dict):
+        return None
+    msg = resp.get("message")
+    if isinstance(msg, dict):
+        body = msg.get("body")
+        if isinstance(body, dict) and body.get("mid"):
+            return str(body["mid"])
+        if msg.get("mid"):
+            return str(msg["mid"])
+        if msg.get("message_id"):
+            return str(msg["message_id"])
+    if resp.get("mid"):
+        return str(resp["mid"])
+    return None
+
+
+def _attachment_for(rows: list[list[ButtonSpec]]) -> dict:
+    """ButtonSpec → inline_keyboard-вложение MAX."""
+    buttons: list[list[dict]] = []
+    for row in rows:
+        line: list[dict] = []
+        for b in row:
+            if b.kind == "callback":
+                line.append({"type": "callback", "text": b.text,
+                             "payload": b.callback_payload_str()})
+            elif b.kind == "link":
+                line.append({"type": "link", "text": b.text, "url": b.url})
+            elif b.kind == "web_app":
+                entry: dict = {"type": "open_app", "text": b.text}
+                if b.url:
+                    entry["link"] = b.url
+                if b.payload.get("bot"):
+                    entry["bot"] = b.payload["bot"]
+                if b.payload.get("bot_id"):
+                    entry["bot_id"] = b.payload["bot_id"]
+                line.append(entry)
+            elif b.kind == "request_contact":
+                line.append({"type": "request_contact", "text": b.text})
+        buttons.append(line)
+    return {"type": "inline_keyboard", "payload": {"buttons": buttons}}
+
+
+def _route(chat_id: str) -> dict:
+    """chat_id или user_id в params: чаты — числа, пользователи — тоже id;
+    вызывающий код передаёт 'u:<id>' для личных диалогов."""
+    if chat_id.startswith("u:"):
+        return {"user_id": chat_id[2:]}
+    return {"chat_id": chat_id}
+
+
+class MaxAdapter:
+    platform = "max"
+
+    def __init__(self) -> None:
+        self.client = MaxAPI(MAX_BOT_TOKEN)
+
+    # --- кнопки ---
+    def _kb(self, buttons: Optional[list[list[ButtonSpec]]]) -> Optional[dict]:
+        if not buttons:
+            return None
+        validate_rows(buttons)
+        return _attachment_for(buttons)
+
+    async def _send(self, chat_id: str, text: str, attachments: Optional[list[dict]] = None) -> str:
+        resp = await self.client.send_message(
+            **_route(chat_id), text=text, attachments=attachments)
+        mid = extract_message_id(resp)
+        return mid or ""
+
+    # --- исходящие ---
+    async def send_text(self, chat_id: str, text: str,
+                        buttons: Optional[list[list[ButtonSpec]]] = None) -> str:
+        kb = self._kb(buttons)
+        return await self._send(chat_id, text, [kb] if kb else None)
+
+    async def edit_text(self, chat_id: str, message_id: str, text: str,
+                        buttons: Optional[list[list[ButtonSpec]]] = None) -> bool:
+        kb = self._kb(buttons)
+        return await self.client.update_message(
+            message_id, text, attachments=[kb] if kb else None)
+
+    async def send_media(self, chat_id: str, media: MediaRef, caption: str = "",
+                         buttons: Optional[list[list[ButtonSpec]]] = None) -> str:
+        attachments: list[dict] = []
+        if media.max_token:
+            att_type = "image" if media.kind == "photo" else "video"
+            attachments.append({"type": att_type, "payload": {"token": media.max_token}})
+        kb = self._kb(buttons)
+        if kb:
+            attachments.append(kb)
+        return await self._send(chat_id, caption, attachments or None)
+
+    async def upload_media(self, data: bytes, filename: str, kind: str,
+                           owner_chat_id: str) -> MediaRef:
+        if kind != "photo":
+            raise NotImplementedError("видео-загрузка MAX (/uploads?type=video) — Этап 3")
+        payload = await self.client.upload_image(filename, data)
+        if not payload:
+            raise RuntimeError("MAX не вернул токен фото")
+        return MediaRef(kind="photo", max_token=payload["token"])
+
+    async def answer_callback(self, callback_id: str, text: Optional[str] = None,
+                              notification: Optional[str] = None,
+                              buttons: Optional[list[list[ButtonSpec]]] = None) -> bool:
+        kb = self._kb(buttons)
+        return await self.client.answer_callback(
+            callback_id, text=text, keyboard=kb, notification=notification)
+
+    async def pin(self, chat_id: str, message_id: str) -> bool:
+        resp = await self.client.pin_message(int(chat_id), message_id)
+        return not (isinstance(resp, dict) and resp.get("error"))
+
+    async def unpin(self, chat_id: str) -> bool:
+        resp = await self.client.unpin_message(int(chat_id))
+        return not (isinstance(resp, dict) and resp.get("error"))
+
+    # --- входящие ---
+    def normalize_update(self, raw: dict) -> Optional[NormalizedUpdate]:
+        ev = raw.get("event_type") or raw.get("event") or ""
+        if ev == "message_created":
+            msg = raw.get("message", {}) or {}
+            body = msg.get("body", {}) or {}
+            sender = (msg.get("sender") or {}).get("user", {}) or {}
+            user_id = str(sender.get("user_id") or "")
+            chat_id = str(msg.get("chat_id") or "")
+            # Личный диалог с ботом: chat_id совпадает с user_id (паттерн MAX)
+            chat_ref = chat_id if chat_id and chat_id != user_id else f"u:{user_id}"
+            return NormalizedUpdate(
+                kind="message", platform="max", chat_id=chat_ref, user_id=user_id,
+                text=body.get("text", "") or "", message_id=str(body.get("mid") or ""),
+                is_owner=bool(user_id) and user_id == str(MAX_OWNER_ID),
+            )
+        if ev == "message_callback":
+            cb = raw.get("callback", {}) or {}
+            payload = cb.get("payload") or "{}"
+            try:
+                data = json.loads(payload) if isinstance(payload, str) else dict(payload)
+            except ValueError:
+                data = {"raw": payload}
+            user_id = str(cb.get("user_id") or "")
+            return NormalizedUpdate(
+                kind="callback", platform="max",
+                chat_id=str(cb.get("chat_id") or f"u:{user_id}"), user_id=user_id,
+                data=data, callback_id=str(cb.get("callback_id") or ""),
+                message_id=str(cb.get("mid") or ""),
+                is_owner=bool(user_id) and user_id == str(MAX_OWNER_ID),
+            )
+        if ev in ("bot_started", "bot_added"):
+            user = raw.get("user", {}) or {}
+            user_id = str(user.get("user_id") or raw.get("user_id") or "")
+            return NormalizedUpdate(
+                kind="started", platform="max",
+                chat_id=f"u:{user_id}", user_id=user_id,
+                is_owner=bool(user_id) and user_id == str(MAX_OWNER_ID),
+            )
+        return None
+
+    # --- служебное ---
+    async def register_webhook(self, url: str, secret: str) -> bool:
+        return await self.client.set_webhook(url, secret)
+
+    async def delete_webhook(self) -> bool:
+        await self.client.delete_webhook()
+        return True
+
+    async def get_me(self) -> tuple[str, str]:
+        me = await self.client.get_me() or {}
+        data = me.get("data") if isinstance(me.get("data"), dict) else me
+        return str(data.get("user_id") or ""), str(data.get("username") or "")
+
+    def profile_link(self, username: str) -> str:
+        return f"https://max.ru/{username.lstrip('@')}"
+
+
+def _check_contract() -> None:
+    # Линия защиты: MaxAdapter обязан реализовывать MessengerAdapter.
+    if not isinstance(MaxAdapter.__new__(MaxAdapter), MessengerAdapter):
+        raise TypeError("MaxAdapter не соответствует MessengerAdapter")
+
+
+_check_contract()

@@ -1,5 +1,6 @@
 aiohttp>=3.10,<4
 aiogram>=3.22,<4
+aiohttp-socks>=0.10      # SOCKS5-туннель для Telegram в локальной разработке
 asyncpg>=0.30
 SQLAlchemy[asyncio]>=2.0.36
 alembic>=1.14
