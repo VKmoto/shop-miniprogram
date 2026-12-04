@@ -113,32 +113,109 @@ def _params(args: ast.arguments) -> set[str]:
 
 
 def _check_loads(node, known: set[str], problems: list, path: Path, scope: str) -> None:
-    """Проверяет загрузки имён, не заходя во вложенные области (функции, классы)."""
-    stack = [node]
-    while stack:
-        current = stack.pop()
-        for child in ast.iter_child_nodes(current):
-            if isinstance(child, NESTED_SCOPES):
-                continue  # тело вложенной функции/класса проверяется отдельно
-            if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Load):
-                if child.id not in known:
-                    problems.append((path, child.lineno, child.id, scope))
-            stack.append(child)
+    """Проверить загрузку имён в поддереве (выражение или оператор), не заходя в
+    тела вложенных def/class. Lambda — своя область (параметры + тело), её дефолты
+    проверяем в ТЕКУЩЕЙ области."""
+    if node is None:
+        return
+    if isinstance(node, ast.Lambda):
+        for d in list(node.args.defaults) + [x for x in node.args.kw_defaults if x]:
+            _check_loads(d, known, problems, path, scope)
+        _check_loads(node.body, known | _params(node.args), problems, path, scope)
+        return
+    if isinstance(node, NESTED_SCOPES):
+        return  # тело def/class — отдельный проход
+    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+        if node.id not in known:
+            problems.append((path, node.lineno, node.id, scope))
+    for child in ast.iter_child_nodes(node):
+        _check_loads(child, known, problems, path, scope)
+
+
+def _check_signature(node, known: set[str], problems: list, path: Path, scope: str) -> None:
+    """Загрузки, вычисляемые в РОДИТЕЛЬСКОЙ области def/class: декораторы,
+    аннотации, дефолты параметров, базовые классы. Тело — не трогаем."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        argnodes = (list(node.args.posonlyargs) + list(node.args.args) +
+                    list(node.args.kwonlyargs))
+        if node.args.vararg:
+            argnodes.append(node.args.vararg)
+        if node.args.kwarg:
+            argnodes.append(node.args.kwarg)
+        defaults = list(node.args.defaults) + [d for d in node.args.kw_defaults if d]
+        for ann in ([a.annotation for a in argnodes] + [node.returns] +
+                    list(node.decorator_list) + defaults):
+            _check_loads(ann, known, problems, path, scope)
+    elif isinstance(node, ast.ClassDef):
+        for base in list(node.bases) + list(node.keywords):
+            _check_loads(base, known, problems, path, scope)
+        for dec in node.decorator_list:
+            _check_loads(dec, known, problems, path, scope)
+
+
+def _func_def_blocks(stmt):
+    """Функции-операторы, где надо открыть новую область, None для обычных."""
+    return isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
+
+
+def _walk_body(stmts, local: set[str], module_names: set[str], problems: list,
+               path: Path, scope: str) -> None:
+    """Обойти блок операторов в области local.
+
+    Лексические области: вложенный def/class получает областью local родителя +
+    свои параметры/свои присваивания. Составные операторы (if/for/while/try/with)
+    новой области НЕ создают — их ветки обходим рекурсивно в ТОЙ ЖЕ local, иначе
+    def внутри if/for выпал бы из проверки (регресс покрытия)."""
+    known = local | module_names | BUILTINS
+    for stmt in stmts:
+        if _func_def_blocks(stmt):
+            _check_signature(stmt, known, problems, path, scope)
+            child_local = local | _params(stmt.args) | _collect_statements(stmt.body)
+            _walk_body(stmt.body, child_local, module_names, problems, path, stmt.name)
+        elif isinstance(stmt, ast.ClassDef):
+            _check_signature(stmt, known, problems, path, scope)
+            _walk_class(stmt, module_names | local, problems, path)
+        elif isinstance(stmt, (ast.If, ast.While)):
+            _check_loads(stmt.test, known, problems, path, scope)
+            _walk_body(stmt.body, local, module_names, problems, path, scope)
+            _walk_body(stmt.orelse, local, module_names, problems, path, scope)
+        elif isinstance(stmt, (ast.For, ast.AsyncFor)):
+            _check_loads(stmt.iter, known, problems, path, scope)
+            _walk_body(stmt.body, local, module_names, problems, path, scope)
+            _walk_body(stmt.orelse, local, module_names, problems, path, scope)
+        elif isinstance(stmt, ast.Try):
+            _walk_body(stmt.body, local, module_names, problems, path, scope)
+            for h in stmt.handlers:
+                _check_loads(h.type, known, problems, path, scope)
+                _walk_body(h.body, local, module_names, problems, path, scope)
+            _walk_body(stmt.orelse, local, module_names, problems, path, scope)
+            _walk_body(stmt.finalbody, local, module_names, problems, path, scope)
+        elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+            for item in stmt.items:
+                _check_loads(item.context_expr, known, problems, path, scope)
+            _walk_body(stmt.body, local, module_names, problems, path, scope)
+        else:
+            # обычный оператор (Assign/Return/Expr/...): все загрузки, вкл. лямбды
+            _check_loads(stmt, known, problems, path, scope)
 
 
 def _walk_function(func, outer: set[str], module_names: set[str], problems: list,
                    path: Path) -> None:
+    """Проверить тело функции, сохраняя ЛЕКСИЧЕСКУЮ вложенность областей.
+
+    Каждая вложенная def/lambda наследует область непосредственного родителя.
+    Раньше рекурсия шла через ast.walk(func) и «перепаривала» двойные замыкания
+    (def _fn внутри def _make_fn внутри цикла) областью деда → ссылки _fn на
+    параметры _make_fn ошибочно считались неопределёнными (ложняк на CI,
+    промо-сервис)."""
     local = set(outer) | _params(func.args) | _collect_statements(func.body)
-    known = local | module_names | BUILTINS
-    _check_loads(func, known, problems, path, func.name)
-    for nested in ast.walk(func):
-        if isinstance(nested, (ast.FunctionDef, ast.AsyncFunctionDef)) and nested is not func:
-            _walk_function(nested, local, module_names, problems, path)
+    _walk_body(func.body, local, module_names, problems, path, func.name)
 
 
 def _walk_class(cls, module_names: set[str], problems: list, path: Path) -> None:
-    """Класс: методы проверяем как функции, остальные операторы — в области класса."""
-    class_names = module_names | _collect_statements(cls.body) | set()
+    """Класс: методы проверяем как функции (видят имена модуля), остальные
+    операторы — в области класса."""
+    class_names = module_names | _collect_statements(cls.body)
     for item in cls.body:
         if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
             _walk_function(item, set(), class_names, problems, path)
