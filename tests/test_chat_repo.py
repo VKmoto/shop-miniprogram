@@ -12,8 +12,8 @@ from decimal import Decimal
 import pytest
 import pytest_asyncio
 
-from shop.db.models import Base, Category, Product
-from shop.db import account_repo, cart_repo, chat_repo
+from shop.db.models import Base, Order
+from shop.db import account_repo, chat_repo
 from shop.db.session import Database
 from shop.services import orders as orders_svc
 
@@ -35,30 +35,26 @@ async def db():
 
 
 async def _mk_order(database):
-    """Каталог → корзина → checkout. Возвращает (order_number, order_id)."""
-    from shop.db.models import PlatformAccount  # noqa: F401  (импорт для ясности)
-    async with database.session() as s:
-        cat = Category(name="Мёд", sort_order=1)
-        s.add(cat)
-        await s.flush()
-        p1 = Product(category_id=cat.id, title="Мёд гречишный", price=Decimal("120.00"))
-        s.add(p1)
-        await s.flush()
-        pid = p1.id
+    """Создать заказ ПРЯМОЙ записью (без checkout) → чат пуст. Возвращает (number, id).
+
+    Намеренно НЕ идём через orders_svc.checkout: оформление кладёт в чат системную
+    карточку (проверяется отдельно в test_api_integration), а тестам chat_repo нужен
+    чистый лист.
+    """
     async with database.session() as s:
         acc = await account_repo.upsert_account(
             s, platform="telegram", external_id="42", display_name="Аня"
         )
-        await cart_repo.add_item(s, acc.id, pid, 1)
-    async with database.session() as s:
-        acc = await account_repo.upsert_account(
-            s, platform="telegram", external_id="42", display_name="Аня"
+        order = Order(
+            number="tmp", person_id=acc.person_id, account_id=acc.id,
+            platform="telegram", source="test", status="new",
+            customer_name="Аня", customer_phone="+700", delivery={}, comment="",
+            total=Decimal("0.00"), checkout_token="tok-chat",
         )
-        order = await orders_svc.checkout(
-            s, account=acc,
-            delivery={"name": "Аня", "phone": "+700", "address": "Ленина 1"},
-            consent_contact=False, attempt_id="attempt-chat-1",
-        )
+        s.add(order)
+        await s.flush()
+        order.number = f"#2026-{order.id:06d}"
+        await s.flush()
         return order.number, order.id
 
 
