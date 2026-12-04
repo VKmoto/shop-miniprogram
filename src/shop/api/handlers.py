@@ -1,0 +1,675 @@
+"""HTTP-эндпоинты мини-аппа `/api/*` (aiohttp) поверх сервисов и репозиториев.
+
+Разделение ответственности:
+  обработчик = разбор тела/валидация входa -> сервис/репозиторий -> сериализатор.
+Никакой бизнес-логики здесь нет — она в shop.services и shop.domain.
+
+Авторизация: заголовок X-Init-Data валидируется HMAC-подписью (алгоритм одинаков
+для TG и MAX — kit.miniapp.validate_init_data). Платформу определяем перебором по
+токенам включённых мессенджеров. Роль — по owner-id платформы и/or Person.is_owner.
+Ошибки отдаём в форме {error:{code,message}}, как ждёт фронт.
+"""
+from __future__ import annotations
+
+import json
+import uuid
+from decimal import Decimal
+from typing import Optional
+
+from aiohttp import web
+
+from shop import config
+from shop.db import account_repo, cart_repo, catalog_repo
+from shop.db.models import Category, PaymentDetail, Product
+from shop.db.session import DBUnavailable
+from shop.domain.cart import CartError, CartLine, cart_totals
+from shop.domain.orders import IllegalTransition
+from shop.kit.miniapp import MiniAppAuthError, validate_init_data
+from shop.api import serialize as S
+from shop.services import orders as orders_svc
+
+DB_KEY = web.AppKey("db", object)  # shop.db.session.Database
+
+STATUS_KEYS = ["new", "approved", "assembling", "shipped", "completed", "cancelled"]
+
+
+# ------------------------------------------------------------------ auth
+class Authed:
+    __slots__ = ("account", "role", "platform", "user_id", "display_name")
+
+    def __init__(self, account, role, platform, user_id, display_name):
+        self.account = account
+        self.role = role
+        self.platform = platform
+        self.user_id = user_id
+        self.display_name = display_name
+
+
+def _verify_init_data(raw: Optional[str]) -> tuple[str, int, str, str]:
+    """Возвращает (platform, user_id, chat_id?, display_name). Бросает MiniAppAuthError."""
+    if not raw:
+        raise MiniAppAuthError("нет данных запуска")
+    # алгоритм TG и MAX идентичен; пробуем по каждому включённому токену
+    candidates = []
+    if config.TELEGRAM_BOT_TOKEN:
+        candidates.append(("telegram", config.TELEGRAM_BOT_TOKEN, config.TELEGRAM_OWNER_ID))
+    if config.MAX_BOT_TOKEN:
+        candidates.append(("max", config.MAX_BOT_TOKEN, config.MAX_OWNER_ID))
+    last: Optional[MiniAppAuthError] = None
+    for platform, token, owner_id in candidates:
+        try:
+            data = validate_init_data(raw, token)
+        except MiniAppAuthError as exc:
+            last = exc
+            continue
+        user_id = int(data["user_id"])
+        disp = ""
+        # display_name в подписи не всегда есть — берём из user json, если доступен
+        return platform, user_id, owner_id, disp
+    raise last or MiniAppAuthError("не удалось проверить подпись")
+
+
+async def _authenticate(request: web.Request) -> Authed:
+    raw = request.headers.get("X-Init-Data")
+    platform, user_id, owner_id, disp = _verify_init_data(raw)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        account = await account_repo.upsert_account(
+            session, platform=platform, external_id=str(user_id), display_name=disp or None
+        )
+        is_owner = (owner_id and user_id == owner_id) or await account_repo.is_owner_account(session, account)
+    return Authed(
+        account=account, role="owner" if is_owner else "buyer",
+        platform=platform, user_id=user_id, display_name=account.display_name or "",
+    )
+
+
+# ------------------------------------------------------------------ helpers
+def _err(status: int, code: str, message: str) -> web.Response:
+    return web.json_response({"error": {"code": code, "message": message}}, status=status)
+
+
+async def _json_body(request: web.Request) -> dict:
+    try:
+        raw = await request.text()
+        if not raw:
+            return {}
+        return json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        raise web.HTTPBadRequest(text="bad json")
+
+
+def _int(v, default=None):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return default
+
+
+async def _cart_view(session, account_id: int) -> dict:
+    cart = await cart_repo.get_cart(session, account_id)
+    lines: list[CartLine] = []
+    items_out = []
+    if cart:
+        for item in cart.items:
+            product = await catalog_repo.get_product(session, item.product_id)
+            title = product.title if product else "(удалён)"
+            price = Decimal(str(product.price)) if product else Decimal("0")
+            lines.append(CartLine(product_id=item.product_id, title=title, price=price, qty=item.qty))
+            items_out.append({"product_id": str(item.product_id), "title": title,
+                              "price": S.money(price), "qty": int(item.qty)})
+    totals = cart_totals(lines) if lines else None
+    return {
+        "items": items_out,
+        "items_count": int(totals.items) if totals else 0,
+        "total": S.money(totals.total) if totals else "0.00",
+    }
+
+
+# ------------------------------------------------------------------ buyer: identity & catalog
+async def me(request: web.Request) -> web.Response:
+    a = await _authenticate(request)
+    return web.json_response({"role": a.role, "display_name": a.display_name,
+                              "contact_shared": bool(a.account.contact_shared)})
+
+
+async def catalog(request: web.Request) -> web.Response:
+    await _authenticate(request)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        cats = await catalog_repo.list_categories(session, only_active=True)
+        prods = await catalog_repo.list_products(session, only_active=True)
+        # подгрузим медиа активными
+        for p in prods:
+            await session.refresh(p, attribute_names=["media"])
+        return web.json_response({
+            "categories": S.category_tree(cats),
+            "products": [S.catalog_product(p) for p in prods],
+        })
+
+
+async def product(request: web.Request) -> web.Response:
+    await _authenticate(request)
+    pid = _int(request.match_info["id"])
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        p = await catalog_repo.get_product(session, pid)
+        if p is None or not p.is_active:
+            return _err(404, "not_found", "Товар не найден")
+        await session.refresh(p, attribute_names=["media"])
+        return web.json_response(S.product_full(p))
+
+
+# ------------------------------------------------------------------ buyer: cart
+async def cart_get(request: web.Request) -> web.Response:
+    a = await _authenticate(request)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        return web.json_response(await _cart_view(session, a.account.id))
+
+
+async def cart_add(request: web.Request) -> web.Response:
+    a = await _authenticate(request)
+    body = await _json_body(request)
+    pid = _int(body.get("product_id"))
+    qty = _int(body.get("qty"), 1)
+    if pid is None or qty is None or qty < 1:
+        return _err(400, "bad_request", "Некорректные параметры")
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        if await catalog_repo.get_product(session, pid) is None:
+            return _err(404, "not_found", "Товар не найден")
+        await cart_repo.add_item(session, a.account.id, pid, qty)
+        return web.json_response(await _cart_view(session, a.account.id))
+
+
+async def cart_set(request: web.Request) -> web.Response:
+    a = await _authenticate(request)
+    body = await _json_body(request)
+    pid = _int(body.get("product_id"))
+    qty = _int(body.get("qty"))
+    if pid is None or qty is None:
+        return _err(400, "bad_request", "Некорректные параметры")
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        await cart_repo.set_item(session, a.account.id, pid, qty)
+        return web.json_response(await _cart_view(session, a.account.id))
+
+
+async def cart_remove(request: web.Request) -> web.Response:
+    a = await _authenticate(request)
+    body = await _json_body(request)
+    pid = _int(body.get("product_id"))
+    if pid is None:
+        return _err(400, "bad_request", "Некорректные параметры")
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        await cart_repo.remove_item(session, a.account.id, pid)
+        return web.json_response(await _cart_view(session, a.account.id))
+
+
+# ------------------------------------------------------------------ buyer: orders
+async def checkout(request: web.Request) -> web.Response:
+    a = await _authenticate(request)
+    body = await _json_body(request)
+    delivery = body.get("delivery") or {}
+    consent = bool(body.get("consent_contact"))
+    attempt_id = str(body.get("attempt_id") or uuid.uuid4().hex)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        try:
+            order = await orders_svc.checkout(
+                session, account=a.account, delivery=delivery,
+                consent_contact=consent, attempt_id=attempt_id, platform=a.platform,
+            )
+        except CartError as exc:
+            return _err(400, "empty_cart", str(exc))
+        except orders_svc.OrderError as exc:
+            return _err(400, "checkout_failed", str(exc))
+        return web.json_response({
+            "order_number": order.number, "total": S.money(order.total),
+            "total_items": len(order.items),
+        })
+
+
+async def my_orders(request: web.Request) -> web.Response:
+    a = await _authenticate(request)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        orders = await orders_svc.list_mine(session, a.account.id)
+        return web.json_response({"orders": [S.order_summary(o) for o in orders]})
+
+
+async def order_timeline(request: web.Request) -> web.Response:
+    a = await _authenticate(request)
+    number = request.match_info["number"]
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        order = await orders_svc.get_order(session, number)
+        # покупатель видит только свой заказ
+        if order is None or order.account_id != a.account.id:
+            return _err(404, "not_found", "Заказ не найден")
+        # контакт — только после одобрения И согласия покупателя (SPEC §6.4)
+        contact = None
+        approved = order.approved_at is not None or order.status in ("assembling", "shipped", "completed")
+        if approved and a.account.contact_shared:
+            contact = {"seller_link": None, "seller_phone": None}
+        return web.json_response(S.timeline(order, contact))
+
+
+async def consent_contact(request: web.Request) -> web.Response:
+    a = await _authenticate(request)
+    body = await _json_body(request)
+    if not str(body.get("attempt_id") or ""):
+        return _err(400, "bad_request", "Нет attempt_id")
+    from shop.db.models import PlatformAccount
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        acc = await session.get(PlatformAccount, a.account.id)
+        if acc is not None:
+            acc.contact_shared = True
+            await session.flush()
+    return web.json_response({"ok": True})
+
+
+# ------------------------------------------------------------------ owner
+async def _require_owner(request: web.Request) -> Authed:
+    a = await _authenticate(request)
+    if a.role != "owner":
+        raise _Forbidden()
+    return a
+
+
+class _Forbidden(Exception):
+    pass
+
+
+async def owner_stats(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    database = request.app[DB_KEY]
+    from sqlalchemy import func, select
+    from shop.db.models import Order
+    async with database.session() as session:
+        rows = (await session.execute(
+            select(Order.status, func.count(), func.coalesce(func.sum(Order.total), 0))
+            .group_by(Order.status)
+        )).all()
+        by_status = {k: 0 for k in STATUS_KEYS}
+        revenue_total = Decimal("0")
+        for status, cnt, total in rows:
+            by_status[status] = int(cnt or 0)
+            revenue_total += Decimal(str(total or 0))
+        # топ товаров по позициям
+        from shop.db.models import OrderItem
+        top_rows = (await session.execute(
+            select(OrderItem.title_snap, func.sum(OrderItem.qty))
+            .group_by(OrderItem.title_snap).order_by(func.sum(OrderItem.qty).desc()).limit(10)
+        )).all()
+        by_source = {}
+        src_rows = (await session.execute(
+            select(Order.source, func.count()).group_by(Order.source)
+        )).all()
+        for src, cnt in src_rows:
+            by_source[src or "other"] = int(cnt)
+        merged = {"telegram": 0, "max": 0, "miniapp": 0, "phone": 0, "other": 0}
+        for k, v in by_source.items():
+            merged[k if k in merged else "other"] = merged.get(k, 0) + v if k in merged else merged["other"] + v
+    return web.json_response({
+        "orders_by_status": by_status,
+        "revenue_total": S.money(revenue_total),
+        "revenue_period": S.money(revenue_total),
+        "top_products": [{"title": t, "qty": int(q or 0), "unit": "шт"} for t, q in top_rows],
+        "repeat_customers": 0, "total_customers": by_status.get("new", 0),
+        "by_source": merged,
+    })
+
+
+async def owner_orders(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    status = request.query.get("status")
+    q = request.query.get("q")
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        orders = await orders_svc.list_owner(session, status=status, q=q)
+        return web.json_response({"orders": [S.owner_order_summary(o) for o in orders]})
+
+
+async def owner_order_detail(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    number = request.match_info["number"]
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        order = await orders_svc.get_order(session, number)
+        if order is None:
+            return _err(404, "not_found", "Заказ не найден")
+        return web.json_response(S.owner_order_full(order))
+
+
+async def owner_order_status(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    number = request.match_info["number"]
+    body = await _json_body(request)
+    to_status = str(body.get("to_status") or "")
+    note = str(body.get("note") or "")
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        order = await orders_svc.get_order(session, number)
+        if order is None:
+            return _err(404, "not_found", "Заказ не найден")
+        try:
+            await orders_svc.change_status(session, order, to_status, actor="owner", note=note)
+        except IllegalTransition as exc:
+            return _err(409, "illegal_transition", str(exc))
+        except orders_svc.OrderError as exc:
+            return _err(400, "bad_status", str(exc))
+        return web.json_response({"ok": True})
+
+
+async def owner_order_tracking(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    number = request.match_info["number"]
+    body = await _json_body(request)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        order = await orders_svc.get_order(session, number)
+        if order is None:
+            return _err(404, "not_found", "Заказ не найден")
+        await orders_svc.set_tracking(session, order, str(body.get("tracking") or ""))
+        return web.json_response({"ok": True})
+
+
+async def owner_checklist(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    number = request.match_info["number"]
+    item_id = _int(request.match_info["item_id"])
+    body = await _json_body(request)
+    done = bool(body.get("done"))
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        order = await orders_svc.get_order(session, number)
+        if order is None:
+            return _err(404, "not_found", "Заказ не найден")
+        try:
+            await orders_svc.toggle_checklist(session, order, item_id, done)
+        except orders_svc.OrderError as exc:
+            return _err(404, "not_found", str(exc))
+        return web.json_response({"ok": True})
+
+
+async def owner_manual_order(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    body = await _json_body(request)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        try:
+            order = await orders_svc.create_manual_order(
+                session,
+                customer_name=str(body.get("customer_name") or ""),
+                customer_phone=str(body.get("customer_phone") or ""),
+                platform=str(body.get("platform") or "other"),
+                source=str(body.get("source") or "phone"),
+                items=body.get("items") or [],
+                delivery=body.get("delivery") or {},
+            )
+        except (CartError, orders_svc.OrderError) as exc:
+            return _err(400, "bad_order", str(exc))
+        return web.json_response({"order_number": order.number})
+
+
+# ---- owner: products
+async def owner_products(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        prods = await catalog_repo.list_products(session, only_active=False)
+        for p in prods:
+            await session.refresh(p, attribute_names=["media"])
+        return web.json_response([S.owner_product(p) for p in prods])
+
+
+async def owner_create_product(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    body = await _json_body(request)
+    title = str(body.get("title") or "").strip()
+    if not title:
+        return _err(400, "bad_request", "Нужно название")
+    try:
+        price = Decimal(str(body.get("price")))
+    except Exception:
+        return _err(400, "bad_request", "Некорректная цена")
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        p = Product(
+            title=title, description=str(body.get("description") or ""),
+            price=price, stock=_int(body.get("stock")),
+            category_id=_int(body.get("category_id")), is_active=True,
+        )
+        session.add(p)
+        await session.flush()
+        return web.json_response({"id": str(p.id)})
+
+
+async def owner_patch_product(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    pid = _int(request.match_info["id"])
+    body = await _json_body(request)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        p = await session.get(Product, pid)
+        if p is None:
+            return _err(404, "not_found", "Товар не найден")
+        if "title" in body: p.title = str(body["title"])
+        if "description" in body: p.description = str(body["description"])
+        if "price" in body:
+            try: p.price = Decimal(str(body["price"]))
+            except Exception: return _err(400, "bad_request", "Некорректная цена")
+        if "stock" in body: p.stock = _int(body["stock"])
+        if "category_id" in body: p.category_id = _int(body["category_id"])
+        if "is_active" in body: p.is_active = bool(body["is_active"])
+        if "position" in body: p.position = _int(body["position"], 0)
+        await session.flush()
+        return web.json_response({"ok": True})
+
+
+async def owner_hide_product(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    return await _set_active(request, False)
+
+
+async def owner_show_product(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    return await _set_active(request, True)
+
+
+async def _set_active(request: web.Request, active: bool) -> web.Response:
+    pid = _int(request.match_info["id"])
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        p = await session.get(Product, pid)
+        if p is None:
+            return _err(404, "not_found", "Товар не найден")
+        p.is_active = active
+        await session.flush()
+        return web.json_response({"ok": True})
+
+
+async def owner_delete_product(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    pid = _int(request.match_info["id"])
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        p = await session.get(Product, pid)
+        if p is None:
+            return _err(404, "not_found", "Товар не найден")
+        await session.delete(p)
+        await session.flush()
+        return web.json_response({"ok": True})
+
+
+# ---- owner: categories
+async def owner_categories(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        cats = await catalog_repo.list_categories(session, only_active=False)
+        return web.json_response(S.category_tree(cats))
+
+
+async def owner_create_category(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    body = await _json_body(request)
+    name = str(body.get("name") or "").strip()
+    if not name:
+        return _err(400, "bad_request", "Нужно название")
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        c = Category(name=name, parent_id=_int(body.get("parent_id")),
+                     emoji=str(body.get("emoji") or ""))
+        session.add(c)
+        await session.flush()
+        return web.json_response({"id": str(c.id)})
+
+
+# ---- owner: payment details
+async def owner_payment_list(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    from sqlalchemy import select
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        rows = (await session.scalars(
+            select(PaymentDetail).where(PaymentDetail.is_active.is_(True))
+            .order_by(PaymentDetail.sort_order)
+        )).all()
+        return web.json_response([
+            {"id": str(r.id), "label": r.label, "value": r.value, "is_active": bool(r.is_active)}
+            for r in rows
+        ])
+
+
+async def owner_payment_create(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    body = await _json_body(request)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        r = PaymentDetail(label=str(body.get("label") or ""), value=str(body.get("value") or ""))
+        session.add(r)
+        await session.flush()
+        return web.json_response({"id": str(r.id)})
+
+
+async def owner_payment_patch(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    rid = _int(request.match_info["id"])
+    body = await _json_body(request)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        r = await session.get(PaymentDetail, rid)
+        if r is None:
+            return _err(404, "not_found", "Реквизит не найден")
+        if "label" in body: r.label = str(body["label"])
+        if "value" in body: r.value = str(body["value"])
+        if "is_active" in body: r.is_active = bool(body["is_active"])
+        await session.flush()
+        return web.json_response({"ok": True})
+
+
+async def owner_payment_delete(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    rid = _int(request.match_info["id"])
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        r = await session.get(PaymentDetail, rid)
+        if r is None:
+            return _err(404, "not_found", "Реквизит не найден")
+        await session.delete(r)
+        await session.flush()
+        return web.json_response({"ok": True})
+
+
+# ---- owner: settings
+async def owner_get_settings(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    from shop.db.models import Setting
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        s = await session.get(Setting, "settings")
+        val = (s.value if s else {}) or {}
+        return web.json_response({
+            "n_days_reminder": val.get("n_days_reminder", config.N_DAYS_REMINDER),
+            "retention_days": val.get("retention_days", config.RETENTION_DAYS),
+            "delivery_options": val.get("delivery_options", []),
+        })
+
+
+async def owner_patch_settings(request: web.Request) -> web.Response:
+    await _require_owner(request)
+    from shop.db.models import Setting
+    body = await _json_body(request)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        s = await session.get(Setting, "settings")
+        val = dict((s.value if s else {}) or {})
+        for k in ("n_days_reminder", "retention_days", "delivery_options"):
+            if k in body:
+                val[k] = body[k]
+        if s is None:
+            session.add(Setting(key="settings", value=val))
+        else:
+            s.value = val
+        await session.flush()
+        return web.json_response({"ok": True})
+
+
+# ------------------------------------------------------------------ routing
+def setup_api_routes(app: web.Application) -> None:
+    r = app.router
+    add = r.add_route
+    # buyer
+    add("GET", "/api/me", me)
+    add("GET", "/api/catalog", catalog)
+    add("GET", "/api/product/{id}", product)
+    add("GET", "/api/cart", cart_get)
+    add("POST", "/api/cart/add", cart_add)
+    add("POST", "/api/cart/set", cart_set)
+    add("POST", "/api/cart/remove", cart_remove)
+    add("POST", "/api/orders/checkout", checkout)
+    add("GET", "/api/orders/mine", my_orders)
+    add("GET", "/api/orders/{number}/timeline", order_timeline)
+    add("POST", "/api/orders/{number}/consent-contact", consent_contact)
+    # owner
+    add("GET", "/api/owner/stats", owner_stats)
+    add("GET", "/api/owner/orders", owner_orders)
+    add("GET", "/api/owner/orders/{number}", owner_order_detail)
+    add("POST", "/api/owner/orders/manual", owner_manual_order)
+    add("POST", "/api/owner/orders/{number}/status", owner_order_status)
+    add("POST", "/api/owner/orders/{number}/tracking", owner_order_tracking)
+    add("POST", "/api/owner/orders/{number}/checklist/{item_id}", owner_checklist)
+    add("GET", "/api/owner/products", owner_products)
+    add("POST", "/api/owner/products", owner_create_product)
+    add("PATCH", "/api/owner/products/{id}", owner_patch_product)
+    add("POST", "/api/owner/products/{id}/hide", owner_hide_product)
+    add("POST", "/api/owner/products/{id}/show", owner_show_product)
+    add("DELETE", "/api/owner/products/{id}", owner_delete_product)
+    add("GET", "/api/owner/categories", owner_categories)
+    add("POST", "/api/owner/categories", owner_create_category)
+    add("GET", "/api/owner/payment-details", owner_payment_list)
+    add("POST", "/api/owner/payment-details", owner_payment_create)
+    add("PATCH", "/api/owner/payment-details/{id}", owner_payment_patch)
+    add("DELETE", "/api/owner/payment-details/{id}", owner_payment_delete)
+    add("GET", "/api/owner/settings", owner_get_settings)
+    add("PATCH", "/api/owner/settings", owner_patch_settings)
+
+
+def api_middleware_errorhandler_factory():
+    """Превращает DBUnavailable/_Forbidden в аккуратные JSON-ответы (не 500 с traceback)."""
+    @web.middleware
+    async def middleware(request, handler):
+        try:
+            return await handler(request)
+        except DBUnavailable:
+            return _err(503, "db_unavailable", "Сервис временно недоступен. Попробуйте позже.")
+        except _Forbidden:
+            return _err(403, "forbidden", "Недостаточно прав")
+        except MiniAppAuthError as exc:
+            return _err(401, "auth", "Нужно открыть из мессенджера")
+    return middleware

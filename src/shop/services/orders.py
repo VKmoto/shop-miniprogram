@@ -30,6 +30,7 @@ from shop.db.models import (
     OrderItem,
     OrderItemChecklist,
     OrderStatusHistory,
+    PlatformAccount,
     Product,
 )
 from shop.domain.cart import CartLine, cart_totals
@@ -196,8 +197,13 @@ async def checkout(
         actor="buyer", note="",
     ))
 
-    # контакт: фиксируем согласие сразу (152-ФЗ: только с согласия + после одобрения)
-    account.contact_shared = bool(consent_contact) or account.contact_shared
+    # контакт: фиксируем согласие сразу (152-ФЗ: только с согласия + после одобрения).
+    # ВАЖНО: account может быть detached (пришёл из другой сессии) — правим запись,
+    # загруженную В ЭТОЙ сессии, иначе изменение не попадёт в БД.
+    if consent_contact:
+        acc = await session.get(PlatformAccount, account.id)
+        if acc is not None and not acc.contact_shared:
+            acc.contact_shared = True
 
     await cart_repo.clear(session, account.id)
     await _finish_attempt(session, attempt_id, order.number)
