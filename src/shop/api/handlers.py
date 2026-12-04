@@ -700,6 +700,8 @@ async def owner_get_settings(request: web.Request) -> web.Response:
         val = (s.value if s else {}) or {}
         return web.json_response({
             "n_days_reminder": val.get("n_days_reminder", config.N_DAYS_REMINDER),
+            "reminder_value": val.get("reminder_value", config.REMINDER_HOURS),
+            "reminder_unit": val.get("reminder_unit", "hours"),
             "retention_days": val.get("retention_days", config.RETENTION_DAYS),
             "delivery_options": val.get("delivery_options", []),
         })
@@ -713,6 +715,19 @@ async def owner_patch_settings(request: web.Request) -> web.Response:
     async with database.session() as session:
         s = await session.get(Setting, "settings")
         val = dict((s.value if s else {}) or {})
+        if "reminder_unit" in body:
+            unit = str(body["reminder_unit"] or "").strip().lower()
+            if unit not in ("hours", "days"):
+                return _err(400, "bad_request", "reminder_unit должен быть hours или days")
+            val["reminder_unit"] = unit
+        if "reminder_value" in body:
+            try:
+                rv = int(body["reminder_value"])
+            except (TypeError, ValueError):
+                return _err(400, "bad_request", "reminder_value должен быть целым числом")
+            if rv < 1:
+                return _err(400, "bad_request", "reminder_value должен быть 1 или больше")
+            val["reminder_value"] = rv
         for k in ("n_days_reminder", "retention_days", "delivery_options"):
             if k in body:
                 val[k] = body[k]

@@ -43,14 +43,18 @@
   "buyer.contact_not_found": "Buyer contacts not found",
   "buyer.contact_shown": "Buyer contacts",
 
-  "reminder.title": "⏳ Order is not being assembled",
-  "reminder.since": "⌛ Since the last action: {days} {unit}",
+  "reminder.title": "⏳ You have not replied to the order",
+  "reminder.since": "⌛ Since the last message: {days} {unit}",
+  "reminder.since_hours": "⌛ Since the buyer's last message: {hours} {unit}",
   "reminder.delete_button": "🗑 Delete",
   "reminder.message_button": "✉️ Message the buyer",
   "reminder.profile_button": "👤 Buyer profile",
   "unit.day.one": "day",
   "unit.day.few": "days",
   "unit.day.many": "days",
+  "unit.hour.one": "hour",
+  "unit.hour.few": "hours",
+  "unit.hour.many": "hours",
 
   "promo.default_text": "🍯 Take a look at our healthy-food shop!\nHoney, dried herbs, pastila and chocolate of our own production — press the button below and place an order."
 }

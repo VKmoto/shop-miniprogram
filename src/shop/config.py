@@ -99,6 +99,11 @@ if WEBHOOK_URL and not WEBHOOK_URL.startswith("https://"):
 N_DAYS_REMINDER = _env_int("N_DAYS_REMINDER", 3)
 if N_DAYS_REMINDER < 1:
     raise RuntimeError(f"N_DAYS_REMINDER должен быть 1 или больше, а сейчас {N_DAYS_REMINDER}")
+# Порог напоминания «владелица не ответила в чате» (часы). Дефолт для env;
+# переопределяется владелицей в настройках (Setting "settings" → reminder_hours).
+REMINDER_HOURS = _env_int("REMINDER_HOURS", 4)
+if REMINDER_HOURS < 1:
+    raise RuntimeError(f"REMINDER_HOURS должен быть 1 или больше, а сейчас {REMINDER_HOURS}")
 RETENTION_DAYS = _env_int("RETENTION_DAYS", 180)
 if RETENTION_DAYS < 1:
     raise RuntimeError(f"RETENTION_DAYS должен быть 1 или больше, а сейчас {RETENTION_DAYS}")

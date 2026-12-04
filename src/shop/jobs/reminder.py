@@ -1,9 +1,17 @@
-"""Напоминания владелице: «заказ не собирается N дней».
+"""Напоминания владелице: «вы не ответили в чате заказа N часов».
 
-Логика (SPEC §3, domain.orders.REMINDER_STATUSES): заказы в статусе APPROVED,
-у которых `last_activity_at` старше N_DAYS_REMINDER дней, «зависли» — владелице
-шлём напоминание с кнопками «Удалить» / «Написать покупателю» (и ссылкой на
-профиль покупателя, если у него есть username).
+Логика (решение владелицы): заказ создаётся сразу с чатом и ждёт ответа.
+Таймер напоминания ведём НЕ по «зависанию статуса», а по ЧАТУ:
+
+  • якорь = время последнего ВХОДЯЩЕГО сообщения покупателя (author=buyer);
+    если покупатель ещё не писал — время создания заказа;
+  • напоминание нужно, пока владелица не ответила ПОЗЖЕ этого якоря
+    (последнее сообщение author=owner не новее якоря, либо его вовсе нет);
+  • срабатывает, когда якорь старше now − REMINDER_HOURS (настройка в часах).
+
+Заказы только в REMINDER_STATUSES = {NEW, APPROVED}: исполненные (COMPLETED) и
+отменённые (CANCELLED), а также взятые в сборку/доставку (ASSEMBLING, SHIPPED)
+напоминаний НЕ получают.
 
 Разделение для тестов (как в bot.notify):
 - `build_reminder_text` / `build_reminder_buttons` — ЧИСТЫЕ функции (без сети,
@@ -20,14 +28,14 @@ import logging
 from datetime import datetime, timedelta, timezone as dt_timezone
 from typing import Any, Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shop import config
 from shop.bot.notify import owner_chat_id
-from shop.db.models import Order, PlatformAccount
+from shop.db.models import Order, OrderMessage, PlatformAccount, Setting
 from shop.domain.orders import REMINDER_STATUSES
-from shop.kit.i18n import days_unit, status_label, t
+from shop.kit.i18n import days_unit, hours_unit, status_label, t
 from shop.messengers.base import ButtonSpec
 
 logger = logging.getLogger("shop.jobs.reminder")
@@ -44,19 +52,26 @@ def _bare(number: str) -> str:
     return number[1:] if number.startswith("#") else number
 
 
-def _days_since(value: Optional[datetime], now: datetime) -> int:
-    """Целое число дней с момента `value` (наивное время считаем UTC, как в БД)."""
+def _since(value: Optional[datetime], now: datetime, unit: str) -> int:
+    """Целое число `unit` (hours|days) с момента `value` (наивное время — как UTC)."""
     if value is None:
         return 0
     if value.tzinfo is None:
         value = value.replace(tzinfo=dt_timezone.utc)
     delta = now - value
-    return max(delta.days, 0)
+    if unit == "days":
+        return max(delta.days, 0)
+    return max(int(delta.total_seconds() // 3600), 0)
 
 
-def _decline_days(days: int) -> str:
-    """Склонение «день/дня/дней» — через i18n-словарь (unit.day.*)."""
-    return days_unit(days)
+def _decline(n: int, unit: str) -> str:
+    """Склонение счётной единицы через i18n-словарь (unit.hour.* / unit.day.*)."""
+    return days_unit(n) if unit == "days" else hours_unit(n)
+
+
+def _since_to_hours(n: int, unit: str) -> int:
+    """Перевести порог (n в unit) в часы — для SQL-дедлайна (хранится в часах)."""
+    return n * 24 if unit == "days" else n
 
 
 def _profile_link(platform: str, username: str) -> str:
@@ -74,12 +89,13 @@ def _status_label(status: str) -> str:
 
 
 # ------------------------------------------------------------------ builder текста
-def build_reminder_text(snapshot: dict, days: int) -> str:
+def build_reminder_text(snapshot: dict, n: int, unit: str = "hours") -> str:
     """Русский текст напоминания владелице из ГОТОВОГО snapshot'а (чисто, без сети).
 
     snapshot ждёт простые поля: number, customer_name, customer_phone, total,
-    status, platform. Дней показывает столько, сколько реально прошло с
-    `last_activity_at`.
+    status, platform. `n`+`unit` (hours|days) — сколько реально прошло с якоря
+    чата (последнее сообщение покупателя / создание заказа). Единицу выбирает
+    владелица в настройках — reminder может быть и в часах, и в днях.
     """
     snap = snapshot or {}
     number = snap.get("number", "") or ""
@@ -96,8 +112,11 @@ def build_reminder_text(snapshot: dict, days: int) -> str:
     if head:
         lines.append(head)
 
-    if days > 0:
-        lines.append(t("reminder.since", days=days, unit=_decline_days(days)))
+    if n > 0:
+        if unit == "days":
+            lines.append(t("reminder.since", days=n, unit=_decline(n, "days")))
+        else:
+            lines.append(t("reminder.since_hours", hours=n, unit=_decline(n, "hours")))
 
     buyer = " · ".join(x for x in (name, phone) if x)
     if buyer:
@@ -153,13 +172,13 @@ def _snapshot_from_row(order: Any, username: Optional[str]) -> dict:
     }
 
 
-def _notify(dispatcher: Any, snapshot: dict, days: int) -> bool:
+def _notify(dispatcher: Any, snapshot: dict, n: int, unit: str) -> bool:
     """Собрать text+buttons и поставить отправку в loop воркера платформы."""
     raw_platform = snapshot.get("platform") or ""
     # Уведомление уходит владелице; «ручной» заказ (platform=manual/None) шлём в TG.
     notify_platform = raw_platform if raw_platform in ("telegram", "max") else "telegram"
 
-    text = build_reminder_text(snapshot, days)
+    text = build_reminder_text(snapshot, n, unit)
     buttons = build_reminder_buttons(
         snapshot.get("number", ""),
         username=snapshot.get("username", ""),
@@ -179,21 +198,71 @@ def _notify(dispatcher: Any, snapshot: dict, days: int) -> bool:
     return bool(submit(notify_platform, _fn))
 
 
-# ------------------------------------------------------------------ запрос «зависших»
-async def fetch_stale_orders(session: AsyncSession, *, n_days: int,
-                             now: Optional[datetime] = None) -> list[Order]:
-    """Заказы REMINDER_STATUSES с last_activity_at старше now−n_days.
+# ------------------------------------------------------------------ настройки интервала
+# Единицу напоминания выбирает владелица: 'hours' или 'days'. Значение + единица
+# хранятся в Setting "settings" (reminder_value, reminder_unit); дефолт — из config.
+REMINDER_UNITS = ("hours", "days")
 
-    Простой `select(Order, username)` с outerjoin на аккаунт (нужен username для
-    deep link) и where по статусу + дедлайну. Сортировка — самые старые вперёд.
+
+async def get_reminder_interval(session: AsyncSession) -> tuple[int, str]:
+    """Порог напоминания (значение, единица) из настроек владелицы.
+
+    Единицу НЕ выбираем за неё: 'hours' или 'days' как она указала. Если настройка
+    не задана — дефолт REMINDER_HOURS в часах (или N_DAYS_REMINDER, если unit=days).
     """
-    cutoff = (now or datetime.now(dt_timezone.utc)) - timedelta(days=n_days)
+    unit = "hours"
+    n: Optional[int] = None
+    setting = await session.get(Setting, "settings")
+    val = (setting.value if setting else {}) or {}
+    raw_unit = str(val.get("reminder_unit") or "").strip().lower()
+    if raw_unit in REMINDER_UNITS:
+        unit = raw_unit
+    raw_n = val.get("reminder_value")
+    if isinstance(raw_n, (int, float)) and raw_n >= 1:
+        n = int(raw_n)
+    if n is None:
+        n = config.N_DAYS_REMINDER if unit == "days" else config.REMINDER_HOURS
+    return max(n, 1), unit
+
+
+# ------------------------------------------------------------------ запрос «ожидающих ответа»
+async def fetch_stale_orders(session: AsyncSession, *,
+                             hours_threshold: int,
+                             now: Optional[datetime] = None) -> list[tuple]:
+    """Заказы REMINDER_STATUSES, где владелица не ответила в чате `hours_threshold` ч.
+
+    Чат-якорь = время последнего ВХОДЯЩЕГО сообщения покупателя (author=buyer);
+    если покупатель не писал — время создания заказа (created_at). Напоминание
+    нужно, пока последний ответ владелицы (author=owner, не системное) отсутствует
+    либо СТАРШЕ якоря. Сортировка — самые старые вперёд.
+
+    Реализация — один запрос с коррелированными подзапросами (совместимо с фейком
+    в unit-тестах: там важен compile(), а не реальные строки).
+    """
+    now = now or datetime.now(dt_timezone.utc)
+    cutoff = now - timedelta(hours=hours_threshold)
+
+    last_buyer = (
+        select(func.max(OrderMessage.created_at))
+        .where(OrderMessage.order_id == Order.id, OrderMessage.author == "buyer")
+        .correlate(Order).scalar_subquery()
+    )
+    last_owner = (
+        select(func.max(OrderMessage.created_at))
+        .where(OrderMessage.order_id == Order.id,
+               OrderMessage.author == "owner",
+               OrderMessage.is_system.is_(False))
+        .correlate(Order).scalar_subquery()
+    )
+    anchor = func.coalesce(last_buyer, Order.created_at).label("anchor")
+
     stmt = (
-        select(Order, PlatformAccount.username)
+        select(Order, PlatformAccount.username, anchor)
         .outerjoin(PlatformAccount, Order.account_id == PlatformAccount.id)
         .where(Order.status.in_([s.value for s in REMINDER_STATUSES]))
-        .where(Order.last_activity_at < cutoff)
-        .order_by(Order.last_activity_at.asc())
+        .where(anchor < cutoff)
+        .where(or_(last_owner.is_(None), last_owner < anchor))
+        .order_by(anchor.asc())
     )
     rows = (await session.execute(stmt)).all()
     return list(rows)
@@ -201,24 +270,36 @@ async def fetch_stale_orders(session: AsyncSession, *, n_days: int,
 
 # ------------------------------------------------------------------ оркестратор
 async def run_reminders(dispatcher: Any, database: Any, *,
-                        n_days: Optional[int] = None) -> int:
-    """Разослать владелице напоминания о зависших заказах. Возвращает число отправленных.
+                        value: Optional[int] = None,
+                        unit: Optional[str] = None) -> int:
+    """Разослать владелице напоминания «не ответили в чате». Число отправленных.
+
+    Интервал (значение + единица) берётся из настроек (см. get_reminder_interval);
+    параметры value/unit — явное переопределение (для тестов/админки).
 
     Отправка — ТОЛЬКО через `dispatcher.submit_notify` (loop воркера): фоновый job
     живёт в event loop планировщика, а адаптер мессенджера — в loop воркера,
     поэтому прямой send_text из этого loop недопустим.
     """
-    days = int(n_days if n_days is not None else config.N_DAYS_REMINDER)
     now = datetime.now(dt_timezone.utc)
     sent = 0
     async with database.session() as session:
-        rows = await fetch_stale_orders(session, n_days=days, now=now)
+        # Значение и единицу берём из настроек, только если вызывающий не задал оба.
+        if value is not None and unit is not None:
+            n, u = int(value), (unit if unit in REMINDER_UNITS else "hours")
+        else:
+            n, u = await get_reminder_interval(session)
+            if value is not None:
+                n = int(value)
+            if unit is not None and unit in REMINDER_UNITS:
+                u = unit
+        rows = await fetch_stale_orders(session, hours_threshold=_since_to_hours(n, u), now=now)
         for row in rows:
             order, username = row[0], row[1]
             snapshot = _snapshot_from_row(order, username)
-            since_days = _days_since(getattr(order, "last_activity_at", None), now)
-            if _notify(dispatcher, snapshot, since_days):
+            since = _since(getattr(order, "created_at", None), now, u)
+            if _notify(dispatcher, snapshot, since, u):
                 sent += 1
     if sent:
-        logger.info("напоминаний отправлено: %d (порог %d дн.)", sent, days)
+        logger.info("напоминаний отправлено: %d (порог %d %s)", sent, n, u)
     return sent

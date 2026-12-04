@@ -43,14 +43,18 @@
   "buyer.contact_not_found": "Контакты покупателя не найдены",
   "buyer.contact_shown": "Контакты покупателя",
 
-  "reminder.title": "⏳ Заказ не собирается",
-  "reminder.since": "⌛ С последнего действия: {days} {unit}",
+  "reminder.title": "⏳ Вы не ответили на заказ",
+  "reminder.since": "⌛ С последнего сообщения: {days} {unit}",
+  "reminder.since_hours": "⌛ С последнего сообщения покупателя: {hours} {unit}",
   "reminder.delete_button": "🗑 Удалить",
   "reminder.message_button": "✉️ Написать покупателю",
   "reminder.profile_button": "👤 Профиль покупателя",
   "unit.day.one": "день",
   "unit.day.few": "дня",
   "unit.day.many": "дней",
+  "unit.hour.one": "час",
+  "unit.hour.few": "часа",
+  "unit.hour.many": "часов",
 
   "promo.default_text": "🍯 Загляните в лавку здоровой еды!\nМёд, сушёные травы, пастила и шоколад собственного производства — жмём кнопку ниже и оформляем заказ."
 }

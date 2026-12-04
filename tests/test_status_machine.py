@@ -63,9 +63,18 @@ def test_cancelled_cannot_revive():
     assert not can_transition(S.CANCELLED, S.APPROVED)
 
 
-def test_reminder_statuses_only_approved():
-    # напоминание «не собирается N дней» — только по одобренным
-    assert REMINDER_STATUSES == frozenset({S.APPROVED})
+def test_reminder_statuses_new_and_approved():
+    # напоминание «не ответили в чате» — по новым и одобренным, но ещё не взятым
+    # в сборку (решение владелицы: одобрение не блокирует общение).
+    assert REMINDER_STATUSES == frozenset({S.NEW, S.APPROVED})
+
+
+def test_reminder_statuses_exclude_final_and_in_progress():
+    # исполненные и отменённые напоминаний НЕ получают; взятые в сборку/доставку — тоже.
+    assert S.COMPLETED not in REMINDER_STATUSES
+    assert S.CANCELLED not in REMINDER_STATUSES
+    assert S.ASSEMBLING not in REMINDER_STATUSES
+    assert S.SHIPPED not in REMINDER_STATUSES
 
 
 def test_active_statuses_exclude_final():

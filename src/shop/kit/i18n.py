@@ -77,13 +77,21 @@ def t(key: str, **params: Any) -> str:
 
 
 # ---- склонение дней (для напоминаний): 1 день / 2-4 дня / 5+ дней
-def days_unit(n: int) -> str:
+def _plural(n: int, one: str, few: str, many: str) -> str:
     mod10, mod100 = n % 10, n % 100
     if mod10 == 1 and mod100 != 11:
-        return t("unit.day.one")
+        return t(one)
     if 2 <= mod10 <= 4 and not (12 <= mod100 <= 14):
-        return t("unit.day.few")
-    return t("unit.day.many")
+        return t(few)
+    return t(many)
+
+
+def days_unit(n: int) -> str:
+    return _plural(n, "unit.day.one", "unit.day.few", "unit.day.many")
+
+
+def hours_unit(n: int) -> str:
+    return _plural(n, "unit.hour.one", "unit.hour.few", "unit.hour.many")
 
 
 # ---- лейбл статуса заказа (DoD: переключение локали — без правок кода)

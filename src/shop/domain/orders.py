@@ -46,8 +46,12 @@ TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
 ACTIVE_STATUSES: frozenset[OrderStatus] = frozenset(
     {OrderStatus.NEW, OrderStatus.APPROVED, OrderStatus.ASSEMBLING, OrderStatus.SHIPPED}
 )
-# Заказы в этих статусах не должны напоминать о себе «не собирается N дней».
-REMINDER_STATUSES: frozenset[OrderStatus] = frozenset({OrderStatus.APPROVED})
+# Ждут ответа владелицы в чате: новый заказ (сразу с чатом) и одобренный, но ещё
+# не взятый в сборку. Именно по ним работает напоминание «не ответили N часов»
+# (решение владелицы: одобрение не блокирует общение, таймер — по чату).
+REMINDER_STATUSES: frozenset[OrderStatus] = frozenset(
+    {OrderStatus.NEW, OrderStatus.APPROVED}
+)
 
 
 class IllegalTransition(Exception):
