@@ -151,6 +151,8 @@ async def test_status_machine_on_real_rows(db):
     p1, _ = await _mk_catalog(db)
     buyer = await _mk_buyer(db)
     async with db.session() as s:
+        await cart_repo.add_item(s, buyer.id, p1, 1)
+    async with db.session() as s:
         order = await orders_svc.checkout(
             s, account=buyer, delivery={"name": "Аня", "phone": "+700"},
             consent_contact=False, attempt_id="st-1",
@@ -203,6 +205,8 @@ async def test_manual_order_without_account(db):
 async def test_checklist_toggle_and_tracking(db):
     p1, _ = await _mk_catalog(db)
     buyer = await _mk_buyer(db)
+    async with db.session() as s:
+        await cart_repo.add_item(s, buyer.id, p1, 1)
     async with db.session() as s:
         order = await orders_svc.checkout(
             s, account=buyer, delivery={"name": "Аня", "phone": "+700"},
