@@ -1,0 +1,56 @@
+{
+  "app.shop_button": "🛍 Open shop",
+  "app.my_orders_button": "📦 My orders",
+
+  "greeting.text": "🍯 Welcome to the healthy-food shop!\nHoney, dried herbs, pastila and chocolate of our own production.\nOpen the shop to choose and place an order.",
+
+  "orders.none": "You have no orders yet. Take a look at the shop 🍯",
+  "orders.list_header": "📦 Your orders:",
+  "orders.list_line": "• {number} — {label} — {total} ₽",
+  "orders.unknown_command": "No such command",
+
+  "status.new": "New",
+  "status.approved": "Approved",
+  "status.assembling": "Assembling",
+  "status.shipped": "Shipped",
+  "status.completed": "Completed",
+  "status.cancelled": "Cancelled",
+
+  "owner.approve_button": "✅ Approve",
+  "owner.reject_button": "❌ Reject",
+  "owner.notif_approved": "Order approved",
+  "owner.notif_rejected": "Order cancelled",
+  "owner.notif_status": "Status: {label}",
+  "owner.status_line": "Order {number} · status: {label}",
+  "owner.only_seller": "This action is available to the seller only",
+  "owner.unknown_action": "Unknown action",
+  "owner.order_not_found": "Order not found",
+  "owner.illegal_transition": "Not allowed: {reason}",
+  "owner.error": "Error: {reason}",
+
+  "notify.new_order": "🆕 New order {number}",
+  "notify.buyer_line": "👤 {value}",
+  "notify.composition": "🧺 Items:",
+  "notify.item_line": "  • {title} ×{qty} — {price} ₽",
+  "notify.total": "💰 Total: {total} ₽",
+  "notify.address": "📍 Address: {address}",
+  "notify.comment": "💬 Comment: {comment}",
+  "notify.source": "🏷 Source: {source}",
+
+  "buyer.contact_title": "Buyer: {value}",
+  "buyer.contact_title_bare": "Buyer",
+  "buyer.profile_line": "Profile: {link}",
+  "buyer.contact_not_found": "Buyer contacts not found",
+  "buyer.contact_shown": "Buyer contacts",
+
+  "reminder.title": "⏳ Order is not being assembled",
+  "reminder.since": "⌛ Since the last action: {days} {unit}",
+  "reminder.delete_button": "🗑 Delete",
+  "reminder.message_button": "✉️ Message the buyer",
+  "reminder.profile_button": "👤 Buyer profile",
+  "unit.day.one": "day",
+  "unit.day.few": "days",
+  "unit.day.many": "days",
+
+  "promo.default_text": "🍯 Take a look at our healthy-food shop!\nHoney, dried herbs, pastila and chocolate of our own production — press the button below and place an order."
+}

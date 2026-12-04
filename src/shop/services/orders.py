@@ -36,7 +36,6 @@ from shop.db.models import (
 from shop.domain.cart import CartLine, cart_totals
 from shop.domain.orders import (
     OrderStatus,
-    STATUS_LABELS,
     apply_transition,
 )
 

@@ -24,16 +24,11 @@ from shop.bot.notify import (
     _full_number,
     order_snapshot_from_order,
 )
-from shop.domain.orders import STATUS_LABELS, IllegalTransition, OrderStatus
-
-# Уведомления-тосты по действиям (короткие, по-русски).
-_NOTIF = {
-    ACTION_APPROVE: "Заказ одобрен",
-    ACTION_REJECT: "Заказ отменён",
-}
+from shop.domain.orders import IllegalTransition, OrderStatus
+from shop.kit.i18n import status_label, t
 
 # Кнопки напоминаний из фоновых job'ов (создаёт jobs.reminder.build_reminder_buttons).
-# Строки — часть wire-контракта payload'а, поэтому повторяем здесь литералами.
+# Строки payload'а — wire-контракт, поэтому это идентификаторы, не переводимые строки.
 ACTION_JOB_DEL = "job_del"
 ACTION_JOB_MSG = "job_msg"
 
@@ -55,11 +50,7 @@ def _target_status(action: str, data: dict) -> Optional[str]:
 
 
 def _status_text(number: str, status: str) -> str:
-    try:
-        label = STATUS_LABELS[OrderStatus(status)]
-    except ValueError:
-        label = status
-    return f"Заказ {number} · статус: {label}"
+    return t("owner.status_line", number=number, label=status_label(status))
 
 
 async def _show_buyer_contact(api, upd, database, number: str) -> None:
@@ -75,7 +66,7 @@ async def _show_buyer_contact(api, upd, database, number: str) -> None:
     async with database.session() as session:
         order = await orders_svc.get_order(session, number)
         if order is None:
-            await api.answer_callback(upd.callback_id, notification="Заказ не найден")
+            await api.answer_callback(upd.callback_id, notification=t("owner.order_not_found"))
             return
         parts = []
         if order.customer_name:
@@ -92,18 +83,21 @@ async def _show_buyer_contact(api, upd, database, number: str) -> None:
                 username = acc.username
         if not parts and not username:
             await api.answer_callback(
-                upd.callback_id, notification="Контакты покупателя не найдены")
+                upd.callback_id, notification=t("buyer.contact_not_found"))
             return
         # Профиль-ссылка, если есть username.
-        text = "Покупатель: " + " · ".join(parts) if parts else "Покупатель"
+        text = (
+            t("buyer.contact_title", value=" · ".join(parts))
+            if parts else t("buyer.contact_title_bare")
+        )
         link = ""
         if username:
             u = username.lstrip("@")
             host = "max.ru" if (order.platform == "max") else "t.me"
             link = f"https://{host}/{u}"
-            text += f"\nПрофиль: {link}"
+            text += "\n" + t("buyer.profile_line", link=link)
 
-    await api.answer_callback(upd.callback_id, notification="Контакты покупателя")
+    await api.answer_callback(upd.callback_id, notification=t("buyer.contact_shown"))
     if upd.chat_id and upd.message_id:
         await api.edit_text(upd.chat_id, upd.message_id, text)
 
@@ -117,7 +111,7 @@ async def handle_owner_callback(api, upd, *, database) -> None:
     # Защита: чужая рука не должна двигать статусы.
     if not upd.is_owner:
         await api.answer_callback(
-            callback_id, notification="Это действие доступно только продавцу"
+            callback_id, notification=t("owner.only_seller")
         )
         return
 
@@ -129,7 +123,7 @@ async def handle_owner_callback(api, upd, *, database) -> None:
 
     target = _target_status(action, data)
     if target is None:
-        await api.answer_callback(callback_id, notification="Неизвестное действие")
+        await api.answer_callback(callback_id, notification=t("owner.unknown_action"))
         return
 
     number = _full_number(str(data.get("n") or ""))
@@ -140,20 +134,24 @@ async def handle_owner_callback(api, upd, *, database) -> None:
         async with database.session() as session:
             order = await orders_svc.get_order(session, number)
             if order is None:
-                await api.answer_callback(callback_id, notification="Заказ не найден")
+                await api.answer_callback(callback_id, notification=t("owner.order_not_found"))
                 return
             # order загружен в ЭТОЙ сессии — change_status принимает ORM-объект.
             await orders_svc.change_status(session, order, target, actor="owner")
             snapshot = order_snapshot_from_order(order)
     except IllegalTransition as exc:
-        await api.answer_callback(callback_id, notification=f"Нельзя: {exc}")
+        await api.answer_callback(callback_id, notification=t("owner.illegal_transition", reason=str(exc)))
         return
     except orders_svc.OrderError as exc:
-        await api.answer_callback(callback_id, notification=f"Ошибка: {exc}")
+        await api.answer_callback(callback_id, notification=t("owner.error", reason=str(exc)))
         return
 
     # Успех: тост + обновить текст сообщения (кнопки-действия убираем — заказ двинут).
-    notification = _NOTIF.get(action) or f"Статус: {snapshot['status_label']}"
+    _notif_key = {ACTION_APPROVE: "owner.notif_approved", ACTION_REJECT: "owner.notif_rejected"}
+    notification = (
+        t(_notif_key[action]) if action in _notif_key
+        else t("owner.notif_status", label=snapshot["status_label"])
+    )
     await api.answer_callback(callback_id, notification=notification)
 
     new_text = _status_text(snapshot.get("number", number), snapshot["status"])

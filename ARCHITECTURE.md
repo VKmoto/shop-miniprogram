@@ -72,7 +72,7 @@
 | Медиа | `src/shop/media/` | загрузка в мессенджер, валидация по сигнатурам, прокси `/media/{id}`, self-heal | db, messengers | 🟢 |
 | Фоновые задачи | `src/shop/jobs/` | напоминания, очистка истории, webhook-watchdog, APScheduler-сборка | db, bot, messengers | 🟡 (в работе) |
 | Мини-апп | `src/shop/web/miniapp/` | React SPA (покупатель + владелец), роутер, экраны | `/api/*` | 🟡 (код написан; сборка/typecheck — Этап 6) |
-| Каркас (kit) | `src/shop/kit/` | worker-пул, FSM, rate-limiter, валидация initData, TLS-НУЦ, money, timefmt, validation, search_parser, audit | config | 🟢 перенесён из референса |
+| Каркас (kit) | `src/shop/kit/` | worker-пул, FSM, rate-limiter, валидация initData, TLS-НУЦ, money, timefmt, validation, search_parser, audit, i18n (`kit/i18n.py` + словари `src/shop/i18n/<locale>.json`) | config | 🟢 перенесён из референса |
 
 Точка входа: корневая `main.py` (Amvera) → `shop.main.create_app()`; локально
 `python -m shop.main` (с PYTHONPATH=src). Health-check `GET /` = `ok`. CI: pytest + `tools/check_names.py`.
@@ -307,6 +307,7 @@ pytest: статус-машина, корзина, адаптеры/вебхук
 | 2026-12-04 | `dispatcher.stop()` синхронный (джойнит потоки `UpdateWorkers`) — в `on_shutdown` вызывается без `await` | ранний `await dispatcher.stop()` давал `TypeError: NoneType can't be used in 'await'` (stop ничего не возвращает) — сломал 7 webhook-тестов, поймано локальным прогоном |
 | 2026-12-04 | Промо-роуты регистрируются отдельным `setup_promo_routes(app)` в `create_app`, `handlers.py` не тронут; промо-CRUD в `promo_repo`, сборка/отправка в `services.promo` | изоляция Этапа 8 от основного API-слоя (тонкий слой, бизнес-логика вне handlers); unit-тесты промо собирают свой `web.Application` и не зависят от подключения в main |
 | 2026-12-04 | Атрибуция промо: `start_param` читается из подписанного initData на сервере (`_verify_init_data` возвращает 5-й элемент, `Authed.start_param`), резолвится `resolve_promo_source_from_db` в `Order.source`; фронт его НЕ шлёт | deep-link-код не должен приходить недоверенным из тела запроса (его можно подделать); в initData `start_param` входит в HMAC — фальшь отсекается подписью; резолв только АКТИВНОГО промо не даёт «приписать» заказ мёртвой рассылке из кэша клиента |
+| 2026-12-04 | Локализация — свой лёгкий механизм `kit/i18n.py` (плоский JSON `i18n/<locale>.json` + `str.format`), а не gettext/babel; `STATUS_LABELS` удалён, лейблы статусов резолвятся в момент вызова (`status_label()`); локаль из env (`config.LOCALE`→`set_locale` в `create_app`) | gettext тащит компиляцию .po и лишние зависимости при одном языке; формат-плейсхолдеры дают «переключил локаль — тексты поменялись, код не тронут» (DoD Этапа 10); отсутствие ключа → сам ключ, не падение; `en.json` — задел, наборы ключей сверяются тестом |
 
 ---
 

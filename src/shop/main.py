@@ -32,6 +32,11 @@ async def handle_health(request: web.Request) -> web.Response:
 
 def create_app(dispatcher: Dispatcher | None = None,
                database: Database | None = None) -> web.Application:
+    # Локаль интерфейса бота берём из env (config.LOCALE) — переключение без правок
+    # кода (DoD Этапа 10): поменять LOCALE=en в окружении Amvera, не трогая Python.
+    from shop.kit.i18n import set_locale
+    set_locale(config.LOCALE)
+
     app = web.Application(middlewares=[api_middleware_errorhandler_factory()])
     app.router.add_get("/", handle_health)
     app[DISPATCHER_KEY] = dispatcher or Dispatcher()

@@ -25,6 +25,7 @@ from typing import Any, Optional
 from shop import config
 from shop.bot.notify import owner_chat_id
 from shop.db import catalog_repo, promo_repo
+from shop.kit.i18n import t
 from shop.messengers.base import ButtonSpec, MediaRef, validate_rows
 
 # Ленивый кэш (id, username) по платформе — get_me() не дёргаем на каждую сборку
@@ -38,15 +39,9 @@ PROMO_SOURCE_PREFIX = "promo_"
 # и с кастомным кодом, который может ввести владелица.
 _CODE_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
-# Кнопка «Открыть магазин» — крупная, одна (SPEC §6.6).
-SHOP_BUTTON_TEXT = "🛍 Открыть магазин"
+# Кнопка «Открыть магазин» — крупная, одна (SPEC §6.6). Текст — в i18n-словаре.
 
-# Дефолтный текст, если владелица оставила поле пустым.
-_DEFAULT_TEXT = (
-    "🍯 Зазгляните в лавку здоровой еды!\n"
-    "Мёд, сушёные травы, пастила и шоколад собственного производства — "
-    "жмём кнопку ниже и оформляем заказ."
-)
+# Дефолтный текст, если владелица оставила поле пустым, — в i18n (promo.default_text).
 
 
 # ------------------------------------------------------------------ нормализация кода
@@ -120,7 +115,7 @@ def build_promo_text(text: str) -> str:
     внутренние переносы строк владелицы сохраняем — она сама верстает абзацы.
     """
     body = (text or "").strip()
-    return body if body else _DEFAULT_TEXT
+    return body if body else t("promo.default_text")
 
 
 # ------------------------------------------------------------------ кнопка (нужен get_me)
@@ -156,11 +151,11 @@ async def build_promo_buttons(api, code: str) -> list[list[ButtonSpec]]:
         payload: dict[str, Any] = {}
         if uname:
             payload["bot"] = uname
-        btn = ButtonSpec(kind="web_app", text=SHOP_BUTTON_TEXT, url=link, payload=payload)
+        btn = ButtonSpec(kind="web_app", text=t("app.shop_button"), url=link, payload=payload)
     else:
         base = (config.WEBHOOK_URL or "").rstrip("/")
         url = f"{base}/app?startapp={sp}" if base else ""
-        btn = ButtonSpec(kind="web_app", text=SHOP_BUTTON_TEXT, url=url)
+        btn = ButtonSpec(kind="web_app", text=t("app.shop_button"), url=url)
     rows = [[btn]]
     # Прогоняем лимиты MAX заранее (web_app — «интерактивная», лимит ≤3 в ряду).
     validate_rows(rows)

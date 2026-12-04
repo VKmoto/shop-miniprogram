@@ -1,0 +1,56 @@
+{
+  "app.shop_button": "🛍 Открыть магазин",
+  "app.my_orders_button": "📦 Мои заказы",
+
+  "greeting.text": "🍯 Добро пожаловать в лавку здоровой еды!\nМёд, сушёные травы, пастила и шоколад собственного производства.\nОткройте магазин, чтобы выбрать и оформить заказ.",
+
+  "orders.none": "У вас пока нет заказов. Загляните в магазин 🍯",
+  "orders.list_header": "📦 Ваши заказы:",
+  "orders.list_line": "• {number} — {label} — {total} ₽",
+  "orders.unknown_command": "Нет такой команды",
+
+  "status.new": "Новый",
+  "status.approved": "Одобрен",
+  "status.assembling": "Собирается",
+  "status.shipped": "Отправлен",
+  "status.completed": "Выполнен",
+  "status.cancelled": "Отменён",
+
+  "owner.approve_button": "✅ Одобрить",
+  "owner.reject_button": "❌ Отклонить",
+  "owner.notif_approved": "Заказ одобрен",
+  "owner.notif_rejected": "Заказ отменён",
+  "owner.notif_status": "Статус: {label}",
+  "owner.status_line": "Заказ {number} · статус: {label}",
+  "owner.only_seller": "Это действие доступно только продавцу",
+  "owner.unknown_action": "Неизвестное действие",
+  "owner.order_not_found": "Заказ не найден",
+  "owner.illegal_transition": "Нельзя: {reason}",
+  "owner.error": "Ошибка: {reason}",
+
+  "notify.new_order": "🆕 Новый заказ {number}",
+  "notify.buyer_line": "👤 {value}",
+  "notify.composition": "🧺 Состав:",
+  "notify.item_line": "  • {title} ×{qty} — {price} ₽",
+  "notify.total": "💰 Итого: {total} ₽",
+  "notify.address": "📍 Адрес: {address}",
+  "notify.comment": "💬 Комментарий: {comment}",
+  "notify.source": "🏷 Источник: {source}",
+
+  "buyer.contact_title": "Покупатель: {value}",
+  "buyer.contact_title_bare": "Покупатель",
+  "buyer.profile_line": "Профиль: {link}",
+  "buyer.contact_not_found": "Контакты покупателя не найдены",
+  "buyer.contact_shown": "Контакты покупателя",
+
+  "reminder.title": "⏳ Заказ не собирается",
+  "reminder.since": "⌛ С последнего действия: {days} {unit}",
+  "reminder.delete_button": "🗑 Удалить",
+  "reminder.message_button": "✉️ Написать покупателю",
+  "reminder.profile_button": "👤 Профиль покупателя",
+  "unit.day.one": "день",
+  "unit.day.few": "дня",
+  "unit.day.many": "дней",
+
+  "promo.default_text": "🍯 Загляните в лавку здоровой еды!\nМёд, сушёные травы, пастила и шоколад собственного производства — жмём кнопку ниже и оформляем заказ."
+}

@@ -25,7 +25,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 from shop import config
 from shop.api.serialize import money
-from shop.domain.orders import STATUS_LABELS, OrderStatus
+from shop.kit.i18n import status_label as _status_label, t
 from shop.messengers.base import ButtonSpec
 
 # Короткие ключи payload'а, чтобы TG callback_data уложился в 64 байта.
@@ -59,17 +59,14 @@ def order_snapshot_from_order(order: Any) -> dict:
             "qty": int(getattr(it, "qty", 0) or 0),
         })
     status = getattr(order, "status", "") or ""
-    try:
-        status_label = STATUS_LABELS[OrderStatus(status)]
-    except ValueError:
-        status_label = status
+    label = _status_label(status)
     delivery = getattr(order, "delivery", None) or {}
     if not isinstance(delivery, dict):
         delivery = {}
     return {
         "number": getattr(order, "number", "") or "",
         "status": status,
-        "status_label": status_label,
+        "status_label": label,
         "customer_name": getattr(order, "customer_name", "") or "",
         "customer_phone": getattr(order, "customer_phone", "") or "",
         "total": money(getattr(order, "total", 0)),
@@ -90,35 +87,35 @@ def build_owner_order_text(order_snapshot: dict) -> str:
     name = snap.get("customer_name", "") or ""
     phone = snap.get("customer_phone", "") or ""
 
-    lines: list[str] = [f"🆕 Новый заказ {number}".strip()]
+    lines: list[str] = [t("notify.new_order", number=number).strip()]
 
     buyer = " · ".join(x for x in (name, phone) if x)
     if buyer:
-        lines.append(f"👤 {buyer}")
+        lines.append(t("notify.buyer_line", value=buyer))
 
     items = snap.get("items") or []
     if items:
-        lines.append("🧺 Состав:")
+        lines.append(t("notify.composition"))
         for it in items:
             title = it.get("title_snap", "") or "—"
             qty = int(it.get("qty", 0) or 0)
             price = it.get("price_snap", "0.00")
-            lines.append(f"  • {title} ×{qty} — {price} ₽")
+            lines.append(t("notify.item_line", title=title, qty=qty, price=price))
 
-    lines.append(f"💰 Итого: {snap.get('total', '0.00')} ₽")
+    lines.append(t("notify.total", total=snap.get("total", "0.00")))
 
     delivery = snap.get("delivery") or {}
     address = delivery.get("address") if isinstance(delivery, dict) else None
     if address:
-        lines.append(f"📍 Адрес: {address}")
+        lines.append(t("notify.address", address=address))
     dcomment = delivery.get("comment") if isinstance(delivery, dict) else None
     comment = snap.get("comment") or dcomment or ""
     if comment:
-        lines.append(f"💬 Комментарий: {comment}")
+        lines.append(t("notify.comment", comment=comment))
 
     source = snap.get("source")
     if source:
-        lines.append(f"🏷 Источник: {source}")
+        lines.append(t("notify.source", source=source))
 
     return "\n".join(lines)
 
@@ -132,8 +129,8 @@ def build_owner_order_buttons(order_number: str) -> list[list[ButtonSpec]]:
     """
     n = _bare(order_number or "")
     return [[
-        ButtonSpec(kind="callback", text="✅ Одобрить", payload={"a": ACTION_APPROVE, "n": n}),
-        ButtonSpec(kind="callback", text="❌ Отклонить", payload={"a": ACTION_REJECT, "n": n}),
+        ButtonSpec(kind="callback", text=t("owner.approve_button"), payload={"a": ACTION_APPROVE, "n": n}),
+        ButtonSpec(kind="callback", text=t("owner.reject_button"), payload={"a": ACTION_REJECT, "n": n}),
     ]]
 
 

@@ -26,7 +26,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from shop import config
 from shop.bot.notify import owner_chat_id
 from shop.db.models import Order, PlatformAccount
-from shop.domain.orders import REMINDER_STATUSES, STATUS_LABELS, OrderStatus
+from shop.domain.orders import REMINDER_STATUSES
+from shop.kit.i18n import days_unit, status_label, t
 from shop.messengers.base import ButtonSpec
 
 logger = logging.getLogger("shop.jobs.reminder")
@@ -54,13 +55,8 @@ def _days_since(value: Optional[datetime], now: datetime) -> int:
 
 
 def _decline_days(days: int) -> str:
-    """Склонение «день/дня/дней» для X."""
-    mod10, mod100 = days % 10, days % 100
-    if mod10 == 1 and mod100 != 11:
-        return "день"
-    if 2 <= mod10 <= 4 and not (12 <= mod100 <= 14):
-        return "дня"
-    return "дней"
+    """Склонение «день/дня/дней» — через i18n-словарь (unit.day.*)."""
+    return days_unit(days)
 
 
 def _profile_link(platform: str, username: str) -> str:
@@ -74,10 +70,7 @@ def _profile_link(platform: str, username: str) -> str:
 
 
 def _status_label(status: str) -> str:
-    try:
-        return STATUS_LABELS[OrderStatus(status)]
-    except (ValueError, KeyError):
-        return status or ""
+    return status_label(status)
 
 
 # ------------------------------------------------------------------ builder текста
@@ -95,7 +88,7 @@ def build_reminder_text(snapshot: dict, days: int) -> str:
     total = snap.get("total", "") or ""
     label = snap.get("status_label") or _status_label(snap.get("status", ""))
 
-    lines: list[str] = ["⏳ Заказ не собирается"]
+    lines: list[str] = [t("reminder.title")]
 
     head = number
     if label:
@@ -104,14 +97,14 @@ def build_reminder_text(snapshot: dict, days: int) -> str:
         lines.append(head)
 
     if days > 0:
-        lines.append(f"⌛ С последнего действия: {days} {_decline_days(days)}")
+        lines.append(t("reminder.since", days=days, unit=_decline_days(days)))
 
     buyer = " · ".join(x for x in (name, phone) if x)
     if buyer:
-        lines.append(f"👤 {buyer}")
+        lines.append(t("notify.buyer_line", value=buyer))
 
     if total:
-        lines.append(f"💰 Итого: {total}")
+        lines.append(t("notify.total", total=total))
 
     return "\n".join(lines)
 
@@ -129,13 +122,13 @@ def build_reminder_buttons(
     """
     n = _bare(order_number or "")
     rows: list[list[ButtonSpec]] = [[
-        ButtonSpec(kind="callback", text="🗑 Удалить", payload={"a": ACTION_DEL, "n": n}),
-        ButtonSpec(kind="callback", text="✉️ Написать покупателю",
+        ButtonSpec(kind="callback", text=t("reminder.delete_button"), payload={"a": ACTION_DEL, "n": n}),
+        ButtonSpec(kind="callback", text=t("reminder.message_button"),
                    payload={"a": ACTION_MSG, "n": n}),
     ]]
     link = _profile_link(platform, username)
     if link:
-        rows.append([ButtonSpec(kind="link", text="👤 Профиль покупателя", url=link)])
+        rows.append([ButtonSpec(kind="link", text=t("reminder.profile_button"), url=link)])
     return rows
 
 

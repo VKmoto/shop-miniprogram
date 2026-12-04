@@ -16,6 +16,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
+from shop.kit.i18n import status_label
+
 
 class OrderStatus(str, Enum):
     NEW = "new"
@@ -26,15 +28,9 @@ class OrderStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
-# Человекочитаемые лейблы для UI (SPEC §13: лейблы согласованы).
-STATUS_LABELS: dict[OrderStatus, str] = {
-    OrderStatus.NEW: "Новый",
-    OrderStatus.APPROVED: "Одобрен",
-    OrderStatus.ASSEMBLING: "Собирается",
-    OrderStatus.SHIPPED: "Отправлен",
-    OrderStatus.COMPLETED: "Выполнен",
-    OrderStatus.CANCELLED: "Отменён",
-}
+# Лейблы статусов живут в i18n-словарях (src/shop/i18n/<locale>.json, ключи
+# status.<код>) и резолвятся через status_label() в момент вызова — поэтому
+# переключение локали НЕ требует правок кода (DoD Этапа 10).
 
 # Разрешённые переходы. Выход в cancelled — из любого «живого» статуса.
 TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
@@ -81,6 +77,6 @@ def apply_transition(src: OrderStatus, dst: OrderStatus) -> TransitionResult:
         return TransitionResult(changed=False, from_status=src, to_status=dst)
     if not can_transition(src, dst):
         raise IllegalTransition(
-            f"переход «{STATUS_LABELS[src]}» → «{STATUS_LABELS[dst]}» запрещён"
+            f"переход «{status_label(src)}» → «{status_label(dst)}» запрещён"
         )
     return TransitionResult(changed=True, from_status=src, to_status=dst)

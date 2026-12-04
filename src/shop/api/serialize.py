@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Any, Optional
 
 from shop.db.models import Order, OrderItem, Product, ProductMedia
-from shop.domain.orders import STATUS_LABELS, OrderStatus
+from shop.kit.i18n import status_label
 
 
 def _s(value: Any) -> str:
@@ -30,10 +30,7 @@ def iso(dt: Optional[datetime]) -> str:
 
 
 def _label(status: str) -> str:
-    try:
-        return STATUS_LABELS[OrderStatus(status)]
-    except ValueError:
-        return status
+    return status_label(status)
 
 
 def media_ref(m: ProductMedia) -> dict:
