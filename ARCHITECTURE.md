@@ -61,7 +61,7 @@
 
 | Слой | Каталог | Ответственность | Зависимости | Статус |
 |---|---|---|---|---|
-| API/транспорт | `src/shop/api/` | aiohttp-роуты: вебхуки, `/api/*`, `/media`, `/legal` | handlers, services | 🔵 |
+| API/транспорт | `src/shop/api/` | aiohttp-роуты: вебхуки, `/api/*`, `/media`, `/legal` | handlers, services | 🟡 (вебхуки 🟢) |
 | Сценарии | `src/shop/handlers/` | пользовательские сценарии (каталог, заказ, промо) поверх адаптеров | domain, messengers | 🔵 |
 | Домен | `src/shop/domain/` | чистые правила: статус-машина, корзина, расчёт сумм, валидация | без внешних | 🔵 |
 | Мессенджеры | `src/shop/messengers/` | абстракция двух мессенджеров | Telegram SDK / aiohttp→MAX | 🟡 |
@@ -191,21 +191,21 @@ hash       = HEX(HMAC_SHA256(secret_key, sorted "k=v" joined "\n"))   # без h
 
 ## 8. HTTP-эндпоинты 🔵
 
-| Метод/путь | Кто | Что |
-|---|---|---|
-| `POST /webhooks/telegram` | TG | апдейты (проверка секретa; обработка в пуле воркеров) |
-| `POST /webhooks/max` | MAX | апдейты (заголовок `X-Max-Bot-Api-Secret`) |
-| `GET /` | health | `ok` (проверка, что контейнер поднялся) |
-| `GET /media/{id}` | мини-апп | прокси фото |
-| `GET /api/catalog`, `/api/product/{id}` | покупатель | каталог (X-Init-Data) |
-| `POST /api/cart/*` | покупатель | корзина |
-| `POST /api/orders` | покупатель | создать заказ (checkout_token, attempt_id) |
-| `GET /api/orders/mine` | покупатель | свои заказы |
-| `GET /api/owner/*` | владелец | статистика, заказы, товары, реквизиты, настройки, промо |
-| `POST /api/owner/products/*` | владелец | CRUD товара, загрузка медиа |
-| `POST /api/owner/orders/manual` | владелец | ручной заказ |
-| `GET /legal`, `/legal/{doc}` | все | юридические документы (белый список) |
-| `GET /app/*` | все | статика мини-аппа |
+| Метод/путь | Кто | Что | Статус |
+|---|---|---|---|
+| `POST /webhooks/telegram` | TG | апдейты (секрет `X-Telegram-Bot-Api-Secret-Token`; обработка в пуле воркеров) | 🟢 |
+| `POST /webhooks/max` | MAX | апдейты (заголовок `X-Max-Bot-Api-Secret`) | 🟢 |
+| `GET /` | health | `ok` (проверка, что контейнер поднялся) | 🟢 |
+| `GET /media/{id}` | мини-апп | прокси фото | 🔵 |
+| `GET /api/catalog`, `/api/product/{id}` | покупатель | каталог (X-Init-Data) | 🔵 |
+| `POST /api/cart/*` | покупатель | корзина | 🔵 |
+| `POST /api/orders` | покупатель | создать заказ (checkout_token, attempt_id) | 🔵 |
+| `GET /api/orders/mine` | покупатель | свои заказы | 🔵 |
+| `GET /api/owner/*` | владелец | статистика, заказы, товары, реквизиты, настройки, промо | 🔵 |
+| `POST /api/owner/products/*` | владелец | CRUD товара, загрузка медиа | 🔵 |
+| `POST /api/owner/orders/manual` | владелец | ручной заказ | 🔵 |
+| `GET /legal`, `/legal/{doc}` | все | юридические документы (белый список) | 🔵 |
+| `GET /app/*` | все | статика мини-аппа | 🔵 |
 
 ---
 
