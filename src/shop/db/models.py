@@ -1,0 +1,295 @@
+"""Модели SQLAlchemy 2 (асинхронные). Схема — SPEC.md §2.
+
+Почему PostgreSQL и не SQLite: эфемерная ФС Amvera теряет файл БД; плюс нужны
+JSONB (атрибуты доставки), NUMERIC (деньги) и pg_trgm (поиск товаров).
+Время храним в UTC (timezone=True); показываем через kit.timefmt по TIMEZONE.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone as dt_timezone
+from decimal import Decimal
+from typing import Any, Optional
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+def utcnow() -> datetime:
+    return datetime.now(dt_timezone.utc)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+# ------------------------------------------------------------------ аккаунты
+class PlatformAccount(Base):
+    """Аккаунт человека в конкретном мессенджере (TG и MAX — разные аккаунты)."""
+
+    __tablename__ = "platform_accounts"
+    __table_args__ = (UniqueConstraint("platform", "external_id", name="uq_account_platform_ext"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    platform: Mapped[str] = mapped_column(String(16))          # telegram | max
+    external_id: Mapped[str] = mapped_column(String(64))       # id в мессенджере (TEXT под обе)
+    display_name: Mapped[Optional[str]] = mapped_column(String(255))
+    username: Mapped[Optional[str]] = mapped_column(String(64))
+    photo_url: Mapped[Optional[str]] = mapped_column(Text)
+    phone: Mapped[Optional[str]] = mapped_column(String(32))
+    profile_link: Mapped[Optional[str]] = mapped_column(Text)
+    contact_shared: Mapped[bool] = mapped_column(Boolean, default=False)
+    person_id: Mapped[Optional[int]] = mapped_column(ForeignKey("people.id"))
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class Person(Base):
+    """Человек: агрегат аккаунтов + признак владельца."""
+
+    __tablename__ = "people"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    is_owner: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ------------------------------------------------------------------ каталог
+class Category(Base):
+    __tablename__ = "categories"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    parent_id: Mapped[Optional[int]] = mapped_column(ForeignKey("categories.id"))
+    name: Mapped[str] = mapped_column(String(120))
+    emoji: Mapped[Optional[str]] = mapped_column(String(8))
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    children: Mapped[list["Category"]] = relationship(back_populates="parent")
+    parent: Mapped[Optional["Category"]] = relationship(back_populates="children")
+
+
+class Product(Base):
+    __tablename__ = "products"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    category_id: Mapped[Optional[int]] = mapped_column(ForeignKey("categories.id"))
+    title: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str] = mapped_column(Text, default="")
+    price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    stock: Mapped[Optional[int]] = mapped_column(Integer)      # NULL = учёт не ведём
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    hidden_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+    media: Mapped[list["ProductMedia"]] = relationship(
+        back_populates="product", cascade="all, delete-orphan", order_by="ProductMedia.sort_order"
+    )
+
+
+class ProductMedia(Base):
+    """Медиа живёт в мессенджерах; в базе только идентификаторы (SPEC §2.5)."""
+
+    __tablename__ = "product_media"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(8))               # photo | video
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    tg_file_id: Mapped[Optional[str]] = mapped_column(Text)
+    tg_file_unique_id: Mapped[Optional[str]] = mapped_column(String(64))
+    max_token: Mapped[Optional[str]] = mapped_column(Text)
+    width: Mapped[Optional[int]] = mapped_column(Integer)
+    height: Mapped[Optional[int]] = mapped_column(Integer)
+    duration: Mapped[Optional[int]] = mapped_column(Integer)
+    is_broken: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    product: Mapped["Product"] = relationship(back_populates="media")
+
+
+# ------------------------------------------------------------------ заказы
+class Order(Base):
+    __tablename__ = "orders"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    number: Mapped[str] = mapped_column(String(24), unique=True)   # #2026-000123
+    person_id: Mapped[Optional[int]] = mapped_column(ForeignKey("people.id"))
+    account_id: Mapped[Optional[int]] = mapped_column(ForeignKey("platform_accounts.id"))
+    platform: Mapped[Optional[str]] = mapped_column(String(16))     # telegram|max|manual
+    source: Mapped[str] = mapped_column(String(32), default="miniapp")  # + phone|other|promo_код
+    status: Mapped[str] = mapped_column(String(16), default="new", index=True)
+    customer_name: Mapped[str] = mapped_column(String(255), default="")
+    customer_phone: Mapped[str] = mapped_column(String(32), default="")
+    delivery: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)  # ФИО/адрес/вариант
+    comment: Mapped[str] = mapped_column(Text, default="")
+    total: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
+    checkout_token: Mapped[Optional[str]] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    last_activity_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )  # таймер «не собирается N дней»
+
+    items: Mapped[list["OrderItem"]] = relationship(
+        back_populates="order", cascade="all, delete-orphan"
+    )
+    history: Mapped[list["OrderStatusHistory"]] = relationship(
+        back_populates="order", cascade="all, delete-orphan", order_by="OrderStatusHistory.created_at"
+    )
+
+
+class OrderItem(Base):
+    """Позиция: снапшоты цены/названия на момент заказа (SPEC §2.7)."""
+
+    __tablename__ = "order_items"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
+    product_id: Mapped[Optional[int]] = mapped_column(ForeignKey("products.id", ondelete="SET NULL"))
+    title_snap: Mapped[str] = mapped_column(String(255))
+    price_snap: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    qty: Mapped[int] = mapped_column(Integer, default=1)
+
+    order: Mapped["Order"] = relationship(back_populates="items")
+    checklist: Mapped[list["OrderItemChecklist"]] = relationship(
+        back_populates="item", cascade="all, delete-orphan"
+    )
+
+
+class OrderStatusHistory(Base):
+    __tablename__ = "order_status_history"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
+    from_status: Mapped[str] = mapped_column(String(16))
+    to_status: Mapped[str] = mapped_column(String(16))
+    actor: Mapped[str] = mapped_column(String(16), default="owner")  # owner|buyer|system
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    order: Mapped["Order"] = relationship(back_populates="history")
+
+
+class OrderItemChecklist(Base):
+    """Чек-лист сборки: отметка «упаковано» на каждую позицию."""
+
+    __tablename__ = "order_items_checklist"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    order_item_id: Mapped[int] = mapped_column(
+        ForeignKey("order_items.id", ondelete="CASCADE"), index=True
+    )
+    done: Mapped[bool] = mapped_column(Boolean, default=False)
+    done_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+    item: Mapped["OrderItem"] = relationship(back_populates="checklist")
+
+
+# ------------------------------------------------------------------ корзина
+class Cart(Base):
+    __tablename__ = "carts"
+    __table_args__ = (UniqueConstraint("account_id", name="uq_cart_account"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("platform_accounts.id"), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    items: Mapped[list["CartItem"]] = relationship(cascade="all, delete-orphan")
+
+
+class CartItem(Base):
+    __tablename__ = "cart_items"
+    __table_args__ = (UniqueConstraint("cart_id", "product_id", name="uq_cart_product"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    cart_id: Mapped[int] = mapped_column(ForeignKey("carts.id", ondelete="CASCADE"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    qty: Mapped[int] = mapped_column(Integer, default=1)
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ------------------------------------------------------------------ служебное
+class PaymentDetail(Base):
+    """Реквизиты оплаты — редактируются владелицей (SPEC §2.11)."""
+
+    __tablename__ = "payment_details"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    label: Mapped[str] = mapped_column(String(120))
+    value: Mapped[str] = mapped_column(Text)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Setting(Base):
+    __tablename__ = "settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[Any] = mapped_column(JSONB)
+
+
+class ContactGrant(Base):
+    """Согласие покупателя поделиться контактом (152-ФЗ, SPEC §2.13)."""
+
+    __tablename__ = "contact_grants"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("platform_accounts.id"), index=True)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class OrderContact(Base):
+    """История открытия контактов (кто/что/когда увидел)."""
+
+    __tablename__ = "order_contacts"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
+    channel: Mapped[str] = mapped_column(String(16))   # telegram | max | phone
+    value: Mapped[str] = mapped_column(Text)
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PromoMessage(Base):
+    """Промо-материал и цели для MAX-постинга (SPEC §6.6)."""
+
+    __tablename__ = "promo_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String(32), unique=True)   # атрибуция start_param
+    text: Mapped[str] = mapped_column(Text)
+    cover_media_id: Mapped[Optional[int]] = mapped_column(ForeignKey("product_media.id"))
+    targets: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    # targets: [{"platform":"max","chat_id":"...","message_id":...,"pinned":true}]
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class MiniAppAttempt(Base):
+    """Идемпотентность сабмитов без Redis (перенос паттерна референса)."""
+
+    __tablename__ = "miniapp_attempts"
+
+    attempt_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    order_number: Mapped[Optional[str]] = mapped_column(String(24))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+def new_attempt_key() -> str:
+    return uuid.uuid4().hex

@@ -132,7 +132,7 @@ class MessengerAdapter(Protocol):
 
 ---
 
-## 5. Статус-машина заказа 🔵
+## 5. Статус-машина заказа 🟢
 
 ```
 new → approved → assembling → shipped → completed
@@ -196,6 +196,21 @@ hash       = HEX(HMAC_SHA256(secret_key, sorted "k=v" joined "\n"))   # без h
 | `POST /api/owner/orders/manual` | владелец | ручной заказ |
 | `GET /legal`, `/legal/{doc}` | все | юридические документы (белый список) |
 | `GET /app/*` | все | статика мини-аппа |
+
+---
+
+## 8a. Доставка 🔵 (v1) / ⚪ (коннектор v1.5)
+
+Исследование 2026-12-04 ([docs/DELIVERY.md](docs/DELIVERY.md)): публичных API-тарификаторов
+нет ни у кого (СДЭК/Почта/Яндекс — авторизация договорного клиента).
+
+- **v1:** варианты доставки и матрица «≈250–450 ₽» редактируются владелицей
+  (`settings.delivery_options`), выбор на оформлении → `orders.delivery` JSONB;
+  виджет ПВЗ СДЭК (`widget.cdek.ru`, открыт) на фронте; трек-номер — поле
+  `delivery.tracking`, пишет владелица при переходе в `shipped`, покупатель видит
+  в мини-аппе + ссылка отслеживания службы.
+- **v1.5:** `services/delivery.py::DeliveryProvider { get_rates, create_order }`;
+  реализации `manual` (v1) / `cdek` / `pochta` по env `DELIVERY_PROVIDER` после договора.
 
 ---
 
