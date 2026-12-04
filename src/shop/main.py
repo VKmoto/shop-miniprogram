@@ -69,6 +69,24 @@ def main() -> None:
     app = create_app()
     dispatcher = app[DISPATCHER_KEY]
     dispatcher.start()
+
+    # Фоновые job'ы (напоминания/очистка/сторож). Стартуем в on_startup — там
+    # event loop уже запущен (web.run_app его создаёт), и планировщик поймает
+    # именно главный loop aiohttp. create_app остаётся чистым для TestClient.
+    from shop.jobs import setup_jobs
+    scheduler = setup_jobs(dispatcher, app[DB_KEY])
+
+    async def _start_scheduler(_app):
+        scheduler.start()
+
+    async def _stop_scheduler(_app):
+        # ждём активно, чтобы фоновая задача не осталась висящей; но не дольше
+        # завершения shutdown. Останавливаем ПЕРЕД dispatcher.stop()/dispose().
+        scheduler.shutdown(wait=False)
+
+    app.on_startup.append(_start_scheduler)
+    app.on_shutdown.insert(0, _stop_scheduler)  # раньше очистки диспетчера/БД
+
     # Очистка (stop воркеров, клиенты /media, движок БД) — в on_shutdown у create_app.
     web.run_app(app, host="0.0.0.0", port=config.PORT)
 

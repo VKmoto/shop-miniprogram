@@ -4,7 +4,8 @@
 >
 > Статусы раздела: 🔵 спроектировано · 🟡 в работе · 🟢 реализовано · ⚪ отложено.
 
-Последнее обновление: 2026-12-04 (Этап 0 завершён: каркас + перенесённые модули).
+Последнее обновление: 2026-12-04 (реализованы backend-слои: API, домен, БД, адаптеры,
+бот-слой, HTTP /api/*, медиа-конвейер; мини-апп React написан; фоновые сервисы — в работе).
 
 ---
 
@@ -53,7 +54,7 @@
 
 Один контейнер на Amvera: вебхук-сервер aiohttp + aiogram + APScheduler + раздача статики мини-аппа. Postgres — отдельный аддон.
 
-**Статус: 🔵** (реализация — Этапы 0–11 в [PLAN.md](PLAN.md)).
+**Статус: 🟡** (бэкенд-слои реализованы и покрыты тестами; остаются раздача статики `/app`, юридические `/legal/*`, промо и деплой — Этапы 6–11 в [PLAN.md](PLAN.md)).
 
 ---
 
@@ -61,13 +62,16 @@
 
 | Слой | Каталог | Ответственность | Зависимости | Статус |
 |---|---|---|---|---|
-| API/транспорт | `src/shop/api/` | aiohttp-роуты: вебхуки, `/api/*`, `/media`, `/legal` | handlers, services | 🟡 (вебхуки 🟢) |
-| Сценарии | `src/shop/handlers/` | пользовательские сценарии (каталог, заказ, промо) поверх адаптеров | domain, messengers | 🔵 |
-| Домен | `src/shop/domain/` | чистые правила: статус-машина, корзина, расчёт сумм, валидация | без внешних | 🔵 |
-| Мессенджеры | `src/shop/messengers/` | абстракция двух мессенджеров | Telegram SDK / aiohttp→MAX | 🟡 |
-| Данные | `src/shop/db/` | модели SQLAlchemy, репозитории | asyncpg | 🔵 |
-| Сервисы | `src/shop/services/` | фоновые задачи, уведомления, медиа, промо | db, messengers | 🔵 |
-| Мини-апп | `src/shop/web/miniapp/` | React SPA (покупатель + владелец) | `/api/*` | 🔵 (дизайн-контракт 🟢 [docs/DESIGN.md](docs/DESIGN.md)) |
+| API/транспорт | `src/shop/api/` | aiohttp-роуты: вебхуки, `/api/*`, `/media`; диспетчер апдейтов; JSON-сериализация | handlers, services, db, bot | 🟢 |
+| Сценарии HTTP | `src/shop/api/handlers.py` | пользовательские сценарии (каталог, корзина, заказ, админка) поверх репозиториев/сервисов | domain, services, db, media | 🟢 |
+| Сценарии бота | `src/shop/bot/` | приветствие-витрина, «мои заказы», кнопки одобрения владелице, уведомление о заказе | domain, services, messengers | 🟢 |
+| Домен | `src/shop/domain/` | чистые правила: статус-машина, корзина, расчёт сумм, валидация | без внешних | 🟢 |
+| Мессенджеры | `src/shop/messengers/` | абстракция двух мессенджеров (base + telegram/max + max_client) | Telegram SDK / aiohttp→MAX | 🟢 |
+| Данные | `src/shop/db/` | модели SQLAlchemy, сессия/Database, репозитории (catalog/account/cart/media) | asyncpg | 🟢 |
+| Сервисы | `src/shop/services/orders.py` | сценарии заказов поверх репозиториев: checkout, статус-машина, ручной заказ | db, domain | 🟢 |
+| Медиа | `src/shop/media/` | загрузка в мессенджер, валидация по сигнатурам, прокси `/media/{id}`, self-heal | db, messengers | 🟢 |
+| Фоновые задачи | `src/shop/jobs/` | напоминания, очистка истории, webhook-watchdog, APScheduler-сборка | db, bot, messengers | 🟡 (в работе) |
+| Мини-апп | `src/shop/web/miniapp/` | React SPA (покупатель + владелец), роутер, экраны | `/api/*` | 🟡 (код написан; сборка/typecheck — Этап 6) |
 | Каркас (kit) | `src/shop/kit/` | worker-пул, FSM, rate-limiter, валидация initData, TLS-НУЦ, money, timefmt, validation, search_parser, audit | config | 🟢 перенесён из референса |
 
 Точка входа: корневая `main.py` (Amvera) → `shop.main.create_app()`; локально
@@ -77,7 +81,7 @@
 
 ---
 
-## 3. Слой адаптеров мессенджеров (ключевой) 🟡 (реализован, вебхук-роутинг — Этап 4)
+## 3. Слой адаптеров мессенджеров (ключевой) 🟢
 
 Цель: домен и сценарии пишутся один раз, платформа — деталь.
 Реализовано в `messengers/base.py` (контракт + `ButtonSpec` + `validate_rows` +
@@ -115,7 +119,7 @@ class MessengerAdapter(Protocol):
 
 ---
 
-## 4. Модель данных (PostgreSQL) 🟡 (модели готовы, репозитории — далее)
+## 4. Модель данных (PostgreSQL) 🟢 (модели + Alembic 0001 + репозитории готовы)
 
 Обозначения: PK — первичный ключ, FK — внешний ключ. Полные поля — в [SPEC.md](SPEC.md) §2.
 
@@ -153,29 +157,30 @@ new → approved → assembling → shipped → completed
 
 ---
 
-## 6. Медиа-конвейер 🔵
+## 6. Медиа-конвейер 🟢 (`src/shop/media/`)
 
 ```
-Владелица (мини-апп) --multipart--> POST /api/owner/products/media
-   → байты в памяти (не пишем на диск)
-   ├─ Telegram: sendPhoto/sendVideo  → tg_file_id, tg_file_unique_id
-   └─ MAX:      POST /uploads?type=  → загрузка → max_token
-   → строка product_media
+Владелица (мини-апп) --multipart--> POST /api/owner/products/{id}/media?kind=photo|video
+   → байты в памяти (не пишем на диск) → validate_photo/video (сигнатуры байт + размер)
+   ├─ Telegram: sendPhoto/sendVideo  → tg_file_id
+   └─ MAX:      upload_image/видео   → max_token
+   → строка product_media (media_repo.add_media)
 
 Показ:
-   TG-бот   → tg_file_id (sendMediaGroup ≤10)
-   MAX-бот  → max_token (переотправляем токеном, НЕ url)
-   мини-апп → GET /media/{id}: сервер тянет свежий getFile(TG)/GET /messages(MAX)
-              и отдаёт байты; фото коротко кэшируется in-memory
-   видео    → временная ссылка с автообновлением по expires
+   мини-апп → GET /media/{id} (прокси, без авторизации):
+       plan_source(media, platform) → режим выгрузки
+       ├─ tg_file   → LazyTGDownload.get_file/download_file → байты + Cache-Control:300 + in-memory кэш (TTL 300с, 64)
+       └─ max_token → fetch_max_url → 302 на свежую (короткоживущую) ссылку MAX
+   клиенты (aiogram Bot / MaxAPI) ленивы: поднимаются при первом запросе медиа
+   (конструктор aiogram валидирует токен — в тестах/без TG не роняет старт)
 
-Self-heal: getFile 404 / битый token → is_broken=true → просим перезалить.
-Лимиты загрузки: фото ≤10 МБ (JPEG/PNG, w+h≤10000, ratio≤20), видео ≤20 МБ MP4/H.264.
+Self-heal: getFile не дал файл / битый token → mark_broken(is_broken=true) → serialize скрывает.
+Лимиты: фото ≤10 МБ (JPEG/PNG/WEBP/HEIC по сигнатуре), видео ≤20 МБ (MP4 по ftyp-бренду).
 ```
 
 ---
 
-## 7. Авторизация мини-аппа 🔵
+## 7. Авторизация мини-аппа 🟢
 
 Обе платформы подписывают initData одинаково:
 ```
@@ -189,26 +194,26 @@ hash       = HEX(HMAC_SHA256(secret_key, sorted "k=v" joined "\n"))   # без h
 
 ---
 
-## 8. HTTP-эндпоинты 🟢 (кроме /media и /app)
+## 8. HTTP-эндпоинты 🟢 (кроме /app)
 
 | Метод/путь | Кто | Что | Статус |
 |---|---|---|---|
 | `POST /webhooks/telegram` | TG | апдейты (секрет `X-Telegram-Bot-Api-Secret-Token`; обработка в пуле воркеров) | 🟢 |
 | `POST /webhooks/max` | MAX | апдейты (заголовок `X-Max-Bot-Api-Secret`) | 🟢 |
 | `GET /` | health | `ok` (проверка, что контейнер поднялся) | 🟢 |
-| `GET /media/{id}` | мини-апп | прокси фото | 🔵 (Этап 3) |
+| `GET /media/{id}` | мини-апп | прокси медиа: TG-байты с кэшем / MAX-302 на свежую ссылку | 🟢 |
 | `GET /api/me` | все | роль/имя/согласие по X-Init-Data | 🟢 |
 | `GET /api/catalog`, `/api/product/{id}` | покупатель | каталог (X-Init-Data) | 🟢 |
 | `POST /api/cart/*` | покупатель | корзина | 🟢 |
-| `POST /api/orders/checkout` | покупатель | создать заказ (attempt_id идемпотентно) | 🟢 |
+| `POST /api/orders/checkout` | покупатель | создать заказ (attempt_id идемпотентно) + уведомить владелицу | 🟢 |
 | `GET /api/orders/mine`, `/api/orders/{n}/timeline`, `POST /api/orders/{n}/consent-contact` | покупатель | свои заказы, таймлайн, согласие на контакт | 🟢 |
 | `GET /api/owner/*` | владелец | статистика, заказы, товары, реквизиты, настройки | 🟢 |
-| `POST /api/owner/products/*`, `PATCH/DELETE` | владелец | CRUD товара (медиа-загрузка — Этап 3) | 🟢 |
+| `POST /api/owner/products/*`, `PATCH/DELETE` | владелец | CRUD товара | 🟢 |
+| `POST /api/owner/products/{id}/media`, `DELETE /api/owner/media/{id}` | владелец | загрузка/удаление медиа | 🟢 |
 | `POST /api/owner/orders/manual` | владелец | ручной заказ | 🟢 |
 | `POST /api/owner/orders/{n}/status|tracking|checklist/{id}` | владелец | статус-машина, трек, чек-лист | 🟢 |
-| `POST /api/owner/products/{id}/media` | владелец | загрузка медиа | 🔵 (Этап 3) |
 | `GET /legal`, `/legal/{doc}` | все | юридические документы (белый список) | 🔵 |
-| `GET /app/*` | все | статика мини-аппа | 🔵 |
+| `GET /app/*` | все | статика мини-аппа | 🔵 (Этап 6) |
 
 ---
 
@@ -227,13 +232,15 @@ hash       = HEX(HMAC_SHA256(secret_key, sorted "k=v" joined "\n"))   # без h
 
 ---
 
-## 9. Фоновые сервисы 🔵
+## 9. Фоновые сервисы 🟢 (`src/shop/jobs/`)
 
-APScheduler in-process (готовый каркас фоновых потоков из референса):
-- `checklist_reminder` — ежедневно: заказы в `approved` без активности ≥N дней → уведомление владельцу (кнопки «Удалить»/«Написать покупателю»).
-- `cleanup` — ежедневно: purge просроченного (retention 180 дней), обезличивание.
-- `webhook_watchdog` — каждые ~15 мин: пересоздание подписки MAX (MAX снимает после серии неудач).
-Параметры из `settings`, не хардкод.
+APScheduler `AsyncIOScheduler` in-process (`build_scheduler`/`setup_jobs`, запуск — в `main()` внутри `on_startup`). Каждый job обёрнут в `_guard`: фоновая ошибка логируется и НЕ роняет планировщик; `coalesce`/`max_instances=1`. Job'ы живут в главном loop aiohttp → работают с `database.session()` (NullPool) и шлют владелице только через `dispatcher.submit_notify` (loop воркера).
+
+- `reminder.py::run_reminders` — интервал `reminder_min` (по умолчанию 60 мин): заказы `REMINDER_STATUSES` (approved) с `last_activity_at` старше `N_DAYS_REMINDER` → владелице напоминание с кнопками «🗑 Удалить»/«✉️ Написать покупателю» (+ ссылка на профиль покупателя). Чистые `build_reminder_text`/`build_reminder_buttons` (payload `job_del`/`job_msg`). ⚠️ Обработчики нажатий `job_del`/`job_msg` в бот-слой ещё не вписаны — см. [PLAN.md](PLAN.md) Этап 7.
+- `cleanup.py::run_cleanup` — интервал `cleanup_min` (720 мин): удаляет только финальные (`completed`/`cancelled`) заказы старше `RETENTION_DAYS`; незавершённые не трогает. ORM-каскад вычищает items→checklist и history.
+- `watchdog.py::check_webhooks` — интервал `watchdog_min` (15 мин): для включённых платформ `get_me` + идемпотентный `register_webhook(WEBHOOK_URL, WEBHOOK_SECRET)` (MAX снимает подписку после серии неудач). Адаптеры инъектируются — тесты без сети.
+
+Параметры (`N_DAYS_REMINDER`, `RETENTION_DAYS`, `TIMEZONE`) — из `config`; `reminder_min/cleanup_min/watchdog_min` — аргументы `setup_jobs`.
 
 ---
 
@@ -253,9 +260,9 @@ Amvera: контейнер (python/pip 3.12, run `main.py`, containerPort 80), H
 
 ---
 
-## 12. Тестирование и качество 🔵
+## 12. Тестирование и качество 🟡
 
-pytest (статус-машина, корзина, адаптеры на моках, initData, промо), node-тесты клиента, перенос `tools/`-гейтов (`check_names`, `check_docs`, `check_ephemeral`). CI GitHub Actions: на push/PR.
+pytest: статус-машина, корзина, адаптеры/вебхуки на моках, initData, заказы/checkout/таймлайн, репозитории медиа, медиа-валидация/прокси/upload, jobs (reminder/cleanup/watchdog/scheduler) на фейках без сети и БД; интеграционные (корзина→заказ, идемпотентность, статус-машина) — против реальной Postgres в CI (service `postgres:16`, `TEST_DATABASE_URL`), без БД скипаются. CI GitHub Actions: на push/PR — `pytest` + `tools/check_names.py`. Мини-апп: TypeScript typecheck + сборка Vite (Этап 6). Текущий прогон: 216 unit + 17 integration-skip.
 
 ---
 
@@ -284,6 +291,10 @@ pytest (статус-машина, корзина, адаптеры на мок�
 | 2026-12-04 | Бот-слой (`src/shop/bot`): чистые builders текста/кнопок отделены от отправки; роль — только по `upd.is_owner` | builders тестируются без сети/БД; кнопка «Одобрить» не двигает статус чужой рукой; payload кнопок компактный (ключи `a`/`n`) чтобы TG `callback_data` ≤ 64 байт |
 | 2026-12-04 | contact_shared правим на объекте, загруженном В ТЕКУЩЕЙ сессии (session.get), а не на detached account из другой сессии | мутация detached-объекта молча не попадала в БД; интеграционный тест перечитыванием это вскрыл (поймано CI) |
 | 2026-12-04 | Номер заказа содержит «#», поэтому в URL он всегда кодируется (encodeURIComponent на фронте, quote в тестах) | сырой «#» обрезает путь до якоря → 404; фронт уже кодировал, тесты нет — рассинхрон поймал CI |
+| 2026-12-04 | Клиенты медиа-прокси ленивы (`LazyTGDownload`/ленивый `MaxAPI` в `on_startup`), а не создаются в `create_app` | конструктор aiogram `Bot` валидирует токен: в тестах (test-token) и на стенде без TG он фиктивный → падение на старте приложения недопустимо; при первом запросе медиа клиент поднимается в главном loop |
+| 2026-12-04 | `MediaDeps` хранится в `app` под `AppKey`, а `_deps_from_app` ищет его по типу (не по строковому ключу) | aiohttp `Application.get("строка")` бросает `TypeError` рядом с AppKey-ключами; поиск по `isinstance` устойчив к обоим способам доступа |
+| 2026-12-04 | Фоновые job'ы (APScheduler) стартуют в `main()` через `on_startup`, а НЕ в `create_app`; очистка — `on_shutdown.insert(0)` (планировщик гасится раньше диспетчера/БД) | `create_app` вызывается тестами с `TestClient` — запуск watchdog в `create_app` дёргал бы сеть из тестов; порядок shutdown гарантирует, что job не обратится к уже остановленным воркерам/движку |
+| 2026-12-04 | `dispatcher.stop()` синхронный (джойнит потоки `UpdateWorkers`) — в `on_shutdown` вызывается без `await` | ранний `await dispatcher.stop()` давал `TypeError: NoneType can't be used in 'await'` (stop ничего не возвращает) — сломал 7 webhook-тестов, поймано локальным прогоном |
 
 ---
 

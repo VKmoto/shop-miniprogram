@@ -209,6 +209,70 @@ async def test_owner_direct_status(monkeypatch):
     assert api2.answered[0]["notification"] == "Неизвестное действие"
 
 
+async def test_owner_job_del_cancels(monkeypatch):
+    """Кнопка напоминания «Удалить» (job_del) → отмена заказа (cancelled)."""
+    order = SimpleNamespace(number="#2026-000001", status="cancelled", total=Decimal("0"),
+                            customer_name="", customer_phone="", delivery={}, comment="",
+                            source="", platform="", items=[])
+    calls: list[str] = []
+
+    async def _get_order(session, number):
+        return order
+
+    async def _change(session, o, to_status, *, actor="owner", note=""):
+        calls.append(to_status)
+        o.status = to_status
+        return o
+
+    monkeypatch.setattr(orders_svc, "get_order", _get_order)
+    monkeypatch.setattr(orders_svc, "change_status", _change)
+
+    api = FakeApi()
+    await oh.handle_owner_callback(api, _upd(is_owner=True, action="job_del"),
+                                   database=FakeDatabase())
+    assert calls == ["cancelled"]
+    assert api.edited and "Отменён" in api.edited[0]["text"]
+
+
+async def test_owner_job_msg_shows_contacts(monkeypatch):
+    """Кнопка «Написать покупателю» (job_msg) → показать контакты, БЕЗ смены статуса."""
+    order = SimpleNamespace(number="#2026-000001", status="approved", total=Decimal("0"),
+                            customer_name="Иван", customer_phone="+79990000000",
+                            delivery={"address": "Москва, ул. Мёдовая, 1"}, comment="",
+                            source="", platform="telegram", items=[], account_id=None)
+    changed = {"called": False}
+
+    async def _get_order(session, number):
+        return order
+
+    async def _change(*a, **k):
+        changed["called"] = True
+
+    monkeypatch.setattr(orders_svc, "get_order", _get_order)
+    monkeypatch.setattr(orders_svc, "change_status", _change)
+
+    api = FakeApi()
+    await oh.handle_owner_callback(api, _upd(is_owner=True, action="job_msg"),
+                                   database=FakeDatabase())
+    assert changed["called"] is False              # статус не двигаем
+    assert len(api.edited) == 1
+    text = api.edited[0]["text"]
+    assert "Иван" in text and "+79990000000" in text and "Мёдовая" in text
+
+
+async def test_owner_job_msg_non_owner_refused(monkeypatch):
+    """Не владелица жмёт «Написать покупателю» → отказ, контакты не раскрываем."""
+    async def _get_order(session, number):
+        raise AssertionError("не должен загружаться для чужой руки")
+    monkeypatch.setattr(orders_svc, "get_order", _get_order)
+
+    api = FakeApi()
+    await oh.handle_owner_callback(api, _upd(is_owner=False, action="job_msg"),
+                                   database=FakeDatabase())
+    assert api.edited == []
+    assert "только продавцу" in api.answered[0]["notification"]
+
+
 # ================================================================= buyer
 async def test_started_sends_greeting_with_buttons():
     api = FakeApi(platform="telegram")

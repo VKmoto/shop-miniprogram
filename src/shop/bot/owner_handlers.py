@@ -32,12 +32,18 @@ _NOTIF = {
     ACTION_REJECT: "Заказ отменён",
 }
 
+# Кнопки напоминаний из фоновых job'ов (создаёт jobs.reminder.build_reminder_buttons).
+# Строки — часть wire-контракта payload'а, поэтому повторяем здесь литералами.
+ACTION_JOB_DEL = "job_del"
+ACTION_JOB_MSG = "job_msg"
+
 
 def _target_status(action: str, data: dict) -> Optional[str]:
     """Куда переводим по action. None — действие неизвестно/статус невалиден."""
     if action == ACTION_APPROVE:
         return OrderStatus.APPROVED.value
-    if action == ACTION_REJECT:
+    if action == ACTION_REJECT or action == ACTION_JOB_DEL:
+        # «Отклонить» и «Удалить» (из напоминания) — оба отменяют заказ.
         return OrderStatus.CANCELLED.value
     if action == "st":
         s = str(data.get("s") or "")
@@ -56,6 +62,52 @@ def _status_text(number: str, status: str) -> str:
     return f"Заказ {number} · статус: {label}"
 
 
+async def _show_buyer_contact(api, upd, database, number: str) -> None:
+    """«Написать покупателю» из напоминания: показать владелице контакты покупателя.
+
+    Контакты (телефон из доставки, username покупателя) шлём ТОЛЬКО владелице
+    (проверка is_owner уже пройдена выше). Текст — ответом на callback + правкой
+    текста сообщения, чтобы владелица видела контакты прямо под напоминанием.
+    """
+    from shop.db.models import PlatformAccount
+    from shop.services import orders as orders_svc
+
+    async with database.session() as session:
+        order = await orders_svc.get_order(session, number)
+        if order is None:
+            await api.answer_callback(upd.callback_id, notification="Заказ не найден")
+            return
+        parts = []
+        if order.customer_name:
+            parts.append(order.customer_name)
+        if order.customer_phone:
+            parts.append(order.customer_phone)
+        delivery = order.delivery or {}
+        if delivery.get("address"):
+            parts.append(str(delivery["address"]))
+        username = None
+        if order.account_id:
+            acc = await session.get(PlatformAccount, order.account_id)
+            if acc and acc.username:
+                username = acc.username
+        if not parts and not username:
+            await api.answer_callback(
+                upd.callback_id, notification="Контакты покупателя не найдены")
+            return
+        # Профиль-ссылка, если есть username.
+        text = "Покупатель: " + " · ".join(parts) if parts else "Покупатель"
+        link = ""
+        if username:
+            u = username.lstrip("@")
+            host = "max.ru" if (order.platform == "max") else "t.me"
+            link = f"https://{host}/{u}"
+            text += f"\nПрофиль: {link}"
+
+    await api.answer_callback(upd.callback_id, notification="Контакты покупателя")
+    if upd.chat_id and upd.message_id:
+        await api.edit_text(upd.chat_id, upd.message_id, text)
+
+
 async def handle_owner_callback(api, upd, *, database) -> None:
     """Обработчик callback-кнопок владелицы. registration.py подвязывает database."""
     callback_id = upd.callback_id
@@ -67,6 +119,12 @@ async def handle_owner_callback(api, upd, *, database) -> None:
         await api.answer_callback(
             callback_id, notification="Это действие доступно только продавцу"
         )
+        return
+
+    # «Написать покупателю» — не меняет статус, а показывает контакты.
+    if action == ACTION_JOB_MSG:
+        number = _full_number(str(data.get("n") or ""))
+        await _show_buyer_contact(api, upd, database, number)
         return
 
     target = _target_status(action, data)
