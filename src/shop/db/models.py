@@ -156,6 +156,10 @@ class Order(Base):
     history: Mapped[list["OrderStatusHistory"]] = relationship(
         back_populates="order", cascade="all, delete-orphan", order_by="OrderStatusHistory.created_at"
     )
+    messages: Mapped[list["OrderMessage"]] = relationship(
+        back_populates="order", cascade="all, delete-orphan",
+        order_by="OrderMessage.created_at",
+    )
 
 
 class OrderItem(Base):
@@ -188,6 +192,31 @@ class OrderStatusHistory(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     order: Mapped["Order"] = relationship(back_populates="history")
+
+
+class OrderMessage(Base):
+    """Сообщение чата продавец↔покупатель внутри одного заказа (решение владелицы:
+    весь диалог — в мини-аппе, бот только пушит «новый заказ / ответили»).
+
+    author: buyer|owner|system. Первое сообщение (is_system=True) — карточка заказа,
+    которую система кладёт при оформлении; дальше пишут покупатель и владелица.
+    """
+
+    __tablename__ = "order_messages"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    order_id: Mapped[int] = mapped_column(
+        ForeignKey("orders.id", ondelete="CASCADE"), index=True
+    )
+    author: Mapped[str] = mapped_column(String(16))          # buyer|owner|system
+    author_id: Mapped[Optional[str]] = mapped_column(String(64), default="")  # внешний id
+    text: Mapped[str] = mapped_column(Text, default="")
+    is_system: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+
+    order: Mapped["Order"] = relationship(back_populates="messages")
 
 
 class OrderItemChecklist(Base):

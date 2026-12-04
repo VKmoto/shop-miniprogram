@@ -10,6 +10,7 @@ def test_all_expected_tables_present():
     expected = {
         "platform_accounts", "people", "categories", "products", "product_media",
         "orders", "order_items", "order_status_history", "order_items_checklist",
+        "order_messages",
         "carts", "cart_items", "payment_details", "settings", "contact_grants",
         "order_contacts", "promo_messages", "miniapp_attempts",
     }
