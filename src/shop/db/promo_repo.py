@@ -17,7 +17,10 @@ from __future__ import annotations
 import uuid
 from typing import Any, Optional, Sequence
 
-from sqlalchemy import delete, select, update
+# ВАЖНО: sqlalchemy-конструкторы update/delete импортируем с префиксом sql_, иначе
+# они затираются одноимёнными async-функциями репозитория ниже (модульные имена), и
+# `update(PromoMessage)` внутри них вызывал бы саму себя → TypeError (поймано CI).
+from sqlalchemy import delete as sql_delete, select, update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shop.db.models import PromoMessage
@@ -101,7 +104,7 @@ async def update(session: AsyncSession, promo_id: int, **fields: Any) -> bool:
     if not fields:
         return False
     result = await session.execute(
-        update(PromoMessage).where(PromoMessage.id == promo_id).values(**fields)
+        sql_update(PromoMessage).where(PromoMessage.id == promo_id).values(**fields)
     )
     return bool(result.rowcount)
 
@@ -115,7 +118,7 @@ async def set_targets(
     детектит изменение (мутация in-place внутри JSONB не трекается).
     """
     result = await session.execute(
-        update(PromoMessage)
+        sql_update(PromoMessage)
         .where(PromoMessage.id == promo_id)
         .values(targets=list(targets or []))
     )
@@ -158,6 +161,6 @@ async def update_target(
 async def delete(session: AsyncSession, promo_id: int) -> bool:
     """Удалить промо-сообщение. False — если строки нет."""
     result = await session.execute(
-        delete(PromoMessage).where(PromoMessage.id == promo_id)
+        sql_delete(PromoMessage).where(PromoMessage.id == promo_id)
     )
     return bool(result.rowcount)
