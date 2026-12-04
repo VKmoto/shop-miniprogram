@@ -20,6 +20,7 @@ import pytest
 import pytest_asyncio
 
 from shop.db.models import Base
+from shop.db.models import PlatformAccount
 from shop.db import account_repo, cart_repo
 from shop.services import orders as orders_svc
 from shop.db.session import Database
@@ -85,7 +86,11 @@ async def test_checkout_snapshot_total_and_clears_cart(db):
         snap = {i.title_snap: (Decimal(str(i.price_snap)), i.qty) for i in order.items}
         assert snap["Мёд гречишный 0,5"] == (Decimal("120.50"), 2)
         assert order.history[-1].to_status == "new"
-        assert buyer.contact_shared is True   # согласие зафиксировано
+
+    # согласие дошло до БД (перечитываем — объект buyer из другой сессии мог не обновиться)
+    async with db.session() as s:
+        acc = await s.get(PlatformAccount, buyer.id)
+        assert acc.contact_shared is True   # согласие зафиксировано в БД
 
     # корзина очищена
     async with db.session() as s:

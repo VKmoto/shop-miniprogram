@@ -168,16 +168,16 @@ async def test_timeline_contact_hidden_until_approved(client):
     number = (await r.json())["order_number"]
 
     # до одобрения — контакта нет
-    r = await client.get(f"/api/orders/{number}/timeline", headers=_hdr(BUYER))
+    r = await client.get(f"/api/orders/{urllib.parse.quote(number)}/timeline", headers=_hdr(BUYER))
     assert (await r.json())["contact"] is None
 
     # владелец одобряет
-    r = await client.post(f"/api/owner/orders/{number}/status",
+    r = await client.post(f"/api/owner/orders/{urllib.parse.quote(number)}/status",
                           json={"to_status": "approved"}, headers=_hdr(OWNER))
     assert r.status == 200
 
     # после одобрения + согласия — контакт появился
-    r = await client.get(f"/api/orders/{number}/timeline", headers=_hdr(BUYER))
+    r = await client.get(f"/api/orders/{urllib.parse.quote(number)}/timeline", headers=_hdr(BUYER))
     assert (await r.json())["contact"] is not None
 
 
@@ -190,7 +190,7 @@ async def test_illegal_status_transition_rejected(client):
     }, headers=_hdr(BUYER))
     number = (await r.json())["order_number"]
     # new -> shipped напрямую запрещён
-    r = await client.post(f"/api/owner/orders/{number}/status",
+    r = await client.post(f"/api/owner/orders/{urllib.parse.quote(number)}/status",
                           json={"to_status": "shipped"}, headers=_hdr(OWNER))
     assert r.status == 409
     assert (await r.json())["error"]["code"] == "illegal_transition"
@@ -216,7 +216,7 @@ async def test_manual_order_via_api(client):
     }, headers=_hdr(OWNER))
     assert r.status == 200, await r.text()
     number = (await r.json())["order_number"]
-    r = await client.get(f"/api/owner/orders/{number}", headers=_hdr(OWNER))
+    r = await client.get(f"/api/owner/orders/{urllib.parse.quote(number)}", headers=_hdr(OWNER))
     full = await r.json()
     assert full["total"] == "270.00"
     assert full["customer_name"] == "Иван"
