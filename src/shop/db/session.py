@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.pool import NullPool
 
 from shop import config
 
@@ -58,12 +59,18 @@ class Database:
     def __init__(self, url: Optional[str] = None, *, cooldown_s: float = 15.0) -> None:
         self.url = url or config.DATABASE_URL
         self._cooldown_s = cooldown_s
+        # NullPool — осознанный выбор под «один движок, много event loop'ов».
+        # Бот-хендлеры исполняются в пуле потоков UpdateWorkers (у каждого свой
+        # asyncio loop), а HTTP-мини-апп — в главном loop. asyncpg-соединение
+        # привязано к loop, в котором открыто; обычный пул (QueuePool) передал бы
+        # соединение между loop'ами → редкие зависания/падения. NullPool держит
+        # соединение ровно на время одной операции и закрывает его, поэтому
+        # соединение никогда не пересекает границы loop. При нашем трафике
+        # (≤500 товаров, один владелец) стоимость нового TCP-хендшейка незначима.
         self._engine: AsyncEngine = create_async_engine(
             to_async_url(self.url),
+            poolclass=NullPool,
             pool_pre_ping=True,
-            pool_size=5,
-            max_overflow=10,
-            pool_timeout=10,
         )
         self._factory = async_sessionmaker(
             self._engine, expire_on_commit=False, class_=AsyncSession
