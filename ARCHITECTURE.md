@@ -1,0 +1,244 @@
+# Архитектура приложения
+
+> **Живой документ.** Описывает текущее состояние архитектуры. Обновлять при каждом значимом изменении кода (новая таблица, новый эндпоинт, новый сервис, смена слоя). Начальная версия описывает спроектированную, но ещё не реализованную архитектуру — разделы отмечены статусом.
+>
+> Статусы раздела: 🔵 спроектировано · 🟡 в работе · 🟢 реализовано · ⚪ отложено.
+
+Последнее обновление: 2026-12-04 (этап проектирования).
+
+---
+
+## 1. Общая схема
+
+```
+              ┌──────────────────────┐        ┌──────────────────────┐
+   Покупатель │   Telegram-клиент    │        │     MAX-клиент       │
+              │  (бот + мини-апп)    │        │  (бот + мини-апп)    │
+              └──────────┬───────────┘        └──────────┬───────────┘
+                         │ webhook/polling               │ webhook
+                         │                               │
+   Владелец  ────────────┘   (тот же мини-апп, роль     │
+                            по Owner ID)                 │
+                         ▼                               ▼
+   ┌─────────────────────────────────────────────────────────────────┐
+   │                        Бэкенд (aiohttp, Amvera)                   │
+   │                                                                    │
+   │  /webhooks/telegram   /webhooks/max   /media/{id}   /legal/*       │
+   │  /api/owner/*  /api/orders  /api/catalog  /api/cart  /api/media    │
+   │                                                                    │
+   │  ┌────────────┐  ┌─────────────┐  ┌──────────────────────────┐    │
+   │  │ handlers   │→ │ domain      │→ │ db (SQLAlchemy async)    │    │
+   │  │ (сценарии) │  │ (статусы,   │  │  + Alembic migrations    │    │
+   │  └─────┬──────┘  │  корзина)   │  └───────────┬──────────────┘    │
+   │        │         └─────────────┘              │                    │
+   │        ▼                                       ▼                    │
+   │  ┌────────────────────────┐            ┌───────────────┐            │
+   │  │ messengers (адаптеры)  │            │  PostgreSQL   │            │
+   │  │  TelegramAdapter       │            │  (аддон CNPG) │            │
+   │  │  MaxAdapter            │            └───────────────┘            │
+   │  └───────────┬────────────┘                                         │
+   │              │                                                      │
+   │  ┌───────────┴───────────┐   ┌────────────────────────────────┐    │
+   │  │ services (фон):        │   │ web/miniapp (React, статика)   │    │
+   │  │ scheduler/notify/...   │   │  отдаётся тем же aiohttp       │    │
+   │  └────────────────────────┘   └────────────────────────────────┘    │
+   └─────────────────────────────────────────────────────────────────┘
+                         │                               │
+                         ▼                               ▼
+                ┌─────────────────┐            ┌─────────────────┐
+                │  Telegram Bot   │            │   MAX Bot API   │
+                │  API (aiogram)  │            │ platform-api2   │
+                └─────────────────┘            └─────────────────┘
+```
+
+Один контейнер на Amvera: вебхук-сервер aiohttp + aiogram + APScheduler + раздача статики мини-аппа. Postgres — отдельный аддон.
+
+**Статус: 🔵** (реализация — Этапы 0–11 в [PLAN.md](PLAN.md)).
+
+---
+
+## 2. Слои
+
+| Слой | Каталог | Ответственность | Зависимости |
+|---|---|---|---|
+| API/транспорт | `src/shop/api/` | aiohttp-роуты: вебхуки, `/api/*`, `/media`, `/legal` | handlers, services |
+| Сценарии | `src/shop/handlers/` | пользовательские сценарии (каталог, заказ, промо) поверх адаптеров | domain, messengers |
+| Домен | `src/shop/domain/` | чистые правила: статус-машина, корзина, расчёт сумм, валидация | без внешних |
+| Мессенджеры | `src/shop/messengers/` | абстракция двух мессенджеров | Telegram SDK / aiohttp→MAX |
+| Данные | `src/shop/db/` | модели SQLAlchemy, репозитории | asyncpg |
+| Сервисы | `src/shop/services/` | фоновые задачи, уведомления, медиа, промо | db, messengers |
+| Мини-апп | `src/shop/web/miniapp/` | React SPA (покупатель + владелец) | `/api/*` |
+
+Принцип зависимостей направлен вниз: domain не знает о мессенджерах и БД, messengers не знают о домене.
+
+---
+
+## 3. Слой адаптеров мессенджеров (ключевой) 🔵
+
+Цель: домен и сценарии пишутся один раз, платформа — деталь.
+
+```python
+class MessengerAdapter(Protocol):
+    async def send_text(chat_id, text, buttons=None) -> msg_id
+    async def send_photo(chat_id, handle: MediaHandle, caption, buttons=None) -> msg_id
+    async def send_video(chat_id, handle: MediaHandle, caption, buttons=None) -> msg_id
+    async def send_media_group(chat_id, handles) -> list[msg_id]
+    async def edit_message(msg_id, text, buttons=None)
+    async def delete_message(msg_id)
+    async def answer_callback(cb_id, text=None, alert=None, buttons=None)
+    async def register_webhook(url, secret)
+    async def pin_message(chat_id, msg_id)
+    async def unpin_message(chat_id)
+    def build_keyboard(rows: list[list[ButtonSpec]]) -> Any
+```
+
+- `TelegramAdapter` — aiogram 3.34.
+- `MaxAdapter` — перенос `max_api.py` из референса (ретраи, нормализация ошибок, TLS НУЦ, `attachment.not.ready` retry).
+- `ButtonSpec{kind, text, url/payload}`, `kind ∈ {callback, link, web_app, request_contact}`. Маппинг:
+  - `web_app` → TG `web_app.url` / MAX `open_app{bot, bot_id, link}`.
+  - `request_contact` → TG `request_contact` / MAX `request_contact` (проверка `hash = HMAC_SHA256(token, vcf_info)`).
+- Различия платформ (лимиты клавиатур, обязательность text в answer_callback у MAX, «пересылка сбрасывает кнопки» в MAX) инкапсулированы в адаптерах.
+
+---
+
+## 4. Модель данных (PostgreSQL) 🔵
+
+Обозначения: PK — первичный ключ, FK — внешний ключ. Полные поля — в [SPEC.md](SPEC.md) §2.
+
+| Таблица | Назначение | Ключевые поля |
+|---|---|---|
+| `platform_accounts` | аккаунт в мессенджере | PK id; UNIQUE(platform, external_id); username, phone, profile_link, contact_shared |
+| `people` | человек (агрегат аккаунтов) | PK id; is_owner |
+| `categories` | дерево категорий | PK id; parent_id→self; name, emoji, sort_order, is_active |
+| `products` | товар | PK id; category_id→categories; title, price NUMERIC(12,2), stock?, is_active, position |
+| `product_media` | медиа карточки (в мессенджерах) | PK id; product_id→products; kind(photo/video), sort_order, tg_file_id, tg_file_unique_id, max_token, is_broken |
+| `orders` | заказ | PK id; number; person_id?/account_id?; platform?, source, status; customer_name/phone; delivery JSONB; total; checkout_token UNIQUE; last_activity_at |
+| `order_items` | позиции | PK id; order_id→orders; product_id; title_snap, price_snap, qty |
+| `order_status_history` | журнал переходов | PK id; order_id; from_status, to_status, actor, note, created_at |
+| `order_items_checklist` | чек-лист сборки | PK id; order_item_id; done, done_at |
+| `carts` / `cart_items` | корзина | account-scoped |
+| `payment_details` | реквизиты оплаты | label, value, sort_order, is_active |
+| `settings` | настройки | key, value JSONB (N_days, retention…) |
+| `contact_grants` | согласия на контакт | account_id, granted_at |
+| `order_contacts` | история открытия контактов | order_id, channel, value, opened_at |
+| `promo_messages` | промо-материалы | текст, обложка, коды атрибуции, список целей MAX |
+| `miniapp_attempts` | идемпотентность сабмитов | key, order_id, expires_at (резерв без Redis) |
+
+Миграции — **Alembic** (в референсе были ALTER-on-startup — не берём).
+
+---
+
+## 5. Статус-машина заказа 🔵
+
+```
+new → approved → assembling → shipped → completed
+  ↘ (любой активный) → cancelled
+```
+- Переходы валидируются в **единой точке** `domain/orders.py` (паттерн claim→act→rollback из `publishing.py` референса), каждый переход пишется в `order_status_history`, все идемпотентны (защита от двойного нажатия).
+- Смена статуса покупателю недоступна; только владелец (+ авто `cancelled` по таймауту, если выбрано удаление).
+
+---
+
+## 6. Медиа-конвейер 🔵
+
+```
+Владелица (мини-апп) --multipart--> POST /api/owner/products/media
+   → байты в памяти (не пишем на диск)
+   ├─ Telegram: sendPhoto/sendVideo  → tg_file_id, tg_file_unique_id
+   └─ MAX:      POST /uploads?type=  → загрузка → max_token
+   → строка product_media
+
+Показ:
+   TG-бот   → tg_file_id (sendMediaGroup ≤10)
+   MAX-бот  → max_token (переотправляем токеном, НЕ url)
+   мини-апп → GET /media/{id}: сервер тянет свежий getFile(TG)/GET /messages(MAX)
+              и отдаёт байты; фото коротко кэшируется in-memory
+   видео    → временная ссылка с автообновлением по expires
+
+Self-heal: getFile 404 / битый token → is_broken=true → просим перезалить.
+Лимиты загрузки: фото ≤10 МБ (JPEG/PNG, w+h≤10000, ratio≤20), видео ≤20 МБ MP4/H.264.
+```
+
+---
+
+## 7. Авторизация мини-аппа 🔵
+
+Обе платформы подписывают initData одинаково:
+```
+secret_key = HMAC_SHA256("WebAppData", BOT_TOKEN)
+hash       = HEX(HMAC_SHA256(secret_key, sorted "k=v" joined "\n"))   # без hash, auth_date ≤ 1ч
+```
+- Мини-апп → `X-Init-Data`; бэкенд проверяет токеном **своей** платформы (`utils/miniapp.py` из референса).
+- Роль: id из провалидированных initData == `*_OWNER_ID` → владелец, иначе покупатель.
+- Мутации — с `attempt_id` (идемпотентность; Redis→Postgres→память).
+- `requestContact`/`request_contact` — телефон для доставки и прямого контакта.
+
+---
+
+## 8. HTTP-эндпоинты 🔵
+
+| Метод/путь | Кто | Что |
+|---|---|---|
+| `POST /webhooks/telegram` | TG | апдейты (проверка секретa; обработка в пуле воркеров) |
+| `POST /webhooks/max` | MAX | апдейты (заголовок `X-Max-Bot-Api-Secret`) |
+| `GET /` | health | `ok` (проверка, что контейнер поднялся) |
+| `GET /media/{id}` | мини-апп | прокси фото |
+| `GET /api/catalog`, `/api/product/{id}` | покупатель | каталог (X-Init-Data) |
+| `POST /api/cart/*` | покупатель | корзина |
+| `POST /api/orders` | покупатель | создать заказ (checkout_token, attempt_id) |
+| `GET /api/orders/mine` | покупатель | свои заказы |
+| `GET /api/owner/*` | владелец | статистика, заказы, товары, реквизиты, настройки, промо |
+| `POST /api/owner/products/*` | владелец | CRUD товара, загрузка медиа |
+| `POST /api/owner/orders/manual` | владелец | ручной заказ |
+| `GET /legal`, `/legal/{doc}` | все | юридические документы (белый список) |
+| `GET /app/*` | все | статика мини-аппа |
+
+---
+
+## 9. Фоновые сервисы 🔵
+
+APScheduler in-process (готовый каркас фоновых потоков из референса):
+- `checklist_reminder` — ежедневно: заказы в `approved` без активности ≥N дней → уведомление владельцу (кнопки «Удалить»/«Написать покупателю»).
+- `cleanup` — ежедневно: purge просроченного (retention 180 дней), обезличивание.
+- `webhook_watchdog` — каждые ~15 мин: пересоздание подписки MAX (MAX снимает после серии неудач).
+Параметры из `settings`, не хардкод.
+
+---
+
+## 10. Отказоустойчивость (перенос из референса) 🔵
+
+- Вебхук отвечает 200 мгновенно, апдейт — в очередь пула воркеров (`worker.py`).
+- `DBUnavailable` cooldown 15 с: БД легла → одна плашка вместо «телепорта» экранов.
+- Redis→память для FSM/rate-limit/attempts.
+- rate-limiter (учёт лимитов MAX: ≤2 сообщ./сек в один чат, 30 rps на API).
+- TLS НУЦ + `TLS_MAX_VERSION=1.2` для MAX с ноутбука (на Amvera не нужен).
+
+---
+
+## 11. Деплой 🔵
+
+Amvera: контейнер (python/pip 3.12, run `main.py`, containerPort 80), HTTPS из коробки. Postgres-аддон CNPG — **полный DSN** (не голое имя хоста). Env-переменные — в панели Amvera. `.env` не коммитится.
+
+---
+
+## 12. Тестирование и качество 🔵
+
+pytest (статус-машина, корзина, адаптеры на моках, initData, промо), node-тесты клиента, перенос `tools/`-гейтов (`check_names`, `check_docs`, `check_ephemeral`). CI GitHub Actions: на push/PR.
+
+---
+
+## 13. Журнал архитектурных решений (ADR-подобный)
+
+| Дата | Решение | Почему |
+|---|---|---|
+| 2026-12-04 | Postgres вместо SQLite | эфемерная ФС Amvera теряет файл; нужен pg_trgm/транзакции |
+| 2026-12-04 | Слой адаптеров поверх TG/MAX | в референсе MAX во всех хендлерах — не переиспользуется |
+| 2026-12-04 | SQLAlchemy+Alembic вместо сырого SQL/ALTER-on-start | статус-машина и оплаты требуют транзакций и честных миграций |
+| 2026-12-04 | Прямой контакт вместо чата-через-бота | требование владельца; референс тоже отказался от relay |
+| 2026-12-04 | Промо: ручное; TG — пересылка (кнопки сохраняются), MAX — пост ботом в список | MAX сбрасывает кнопки при пересылке |
+| 2026-12-04 | Медиа в мессенджерах, фото через серверный прокси | требование «не в нашей базе»; ссылки MAX протухают |
+
+---
+
+### Как обновлять этот файл
+При добавлении таблицы — строку в §4. Нового эндпоинта — в §8. Нового фона — в §9. Смены подхода — запись в §13 с датой и причиной. Менять «Последнее обновление» в шапке.
