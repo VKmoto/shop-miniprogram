@@ -1,0 +1,43 @@
+name: tests
+
+# Гоняем на каждый пуш и pull request (подход референса: тесты дешёвые,
+# а падение на main стоит дороже — бот работает на живой базе).
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Зависимости
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Имена без импорта и опечатки
+        run: python tools/check_names.py
+
+      - name: Тесты
+        # tests/conftest.py подставляет безопасные env до импорта config.
+        run: python -m pytest -q --no-header
