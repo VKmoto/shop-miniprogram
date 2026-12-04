@@ -212,8 +212,18 @@ hash       = HEX(HMAC_SHA256(secret_key, sorted "k=v" joined "\n"))   # без h
 | `POST /api/owner/products/{id}/media`, `DELETE /api/owner/media/{id}` | владелец | загрузка/удаление медиа | 🟢 |
 | `POST /api/owner/orders/manual` | владелец | ручной заказ | 🟢 |
 | `POST /api/owner/orders/{n}/status|tracking|checklist/{id}` | владелец | статус-машина, трек, чек-лист | 🟢 |
+| `GET/POST /api/owner/promo`, `PATCH/DELETE /api/owner/promo/{id}` | владелец | CRUD промо-сообщений (текст+обложка+кнопка «Открыть магазин») | 🟢 |
+| `POST /api/owner/promo/{id}/send-me` | владелец | отправить промо себе в бота (TG — перешлёт сама) | 🟢 |
+| `POST /api/owner/promo/{id}/publish` | владелец | пост+pin промо в явный список MAX-чатов | 🟢 |
+| `PUT /api/owner/promo/{id}/targets` | владелец | задать список MAX-чатов для постинга | 🟢 |
 | `GET /legal`, `/legal/{doc}` | все | юридические документы (белый список) | 🔵 |
 | `GET /app/*` | все | статика мини-аппа | 🔵 (Этап 6) |
+
+**Атрибуция источника (промо).** Deep-link кнопки «Открыть магазин» несёт
+`startapp=promo_<код>`; он приходит в подписанном `initData.start_param`. Бэкенд
+в `checkout` резолвит его через `services.promo.resolve_promo_source_from_db`
+(только АКТИВНЫЙ код) в `Order.source`; иначе `source="miniapp"`. Front `start_param`
+НЕ передаёт — атрибут нельзя подделать (поле входит в HMAC-подпись initData).
 
 ---
 
@@ -295,6 +305,8 @@ pytest: статус-машина, корзина, адаптеры/вебхук
 | 2026-12-04 | `MediaDeps` хранится в `app` под `AppKey`, а `_deps_from_app` ищет его по типу (не по строковому ключу) | aiohttp `Application.get("строка")` бросает `TypeError` рядом с AppKey-ключами; поиск по `isinstance` устойчив к обоим способам доступа |
 | 2026-12-04 | Фоновые job'ы (APScheduler) стартуют в `main()` через `on_startup`, а НЕ в `create_app`; очистка — `on_shutdown.insert(0)` (планировщик гасится раньше диспетчера/БД) | `create_app` вызывается тестами с `TestClient` — запуск watchdog в `create_app` дёргал бы сеть из тестов; порядок shutdown гарантирует, что job не обратится к уже остановленным воркерам/движку |
 | 2026-12-04 | `dispatcher.stop()` синхронный (джойнит потоки `UpdateWorkers`) — в `on_shutdown` вызывается без `await` | ранний `await dispatcher.stop()` давал `TypeError: NoneType can't be used in 'await'` (stop ничего не возвращает) — сломал 7 webhook-тестов, поймано локальным прогоном |
+| 2026-12-04 | Промо-роуты регистрируются отдельным `setup_promo_routes(app)` в `create_app`, `handlers.py` не тронут; промо-CRUD в `promo_repo`, сборка/отправка в `services.promo` | изоляция Этапа 8 от основного API-слоя (тонкий слой, бизнес-логика вне handlers); unit-тесты промо собирают свой `web.Application` и не зависят от подключения в main |
+| 2026-12-04 | Атрибуция промо: `start_param` читается из подписанного initData на сервере (`_verify_init_data` возвращает 5-й элемент, `Authed.start_param`), резолвится `resolve_promo_source_from_db` в `Order.source`; фронт его НЕ шлёт | deep-link-код не должен приходить недоверенным из тела запроса (его можно подделать); в initData `start_param` входит в HMAC — фальшь отсекается подписью; резолв только АКТИВНОГО промо не даёт «приписать» заказ мёртвой рассылке из кэша клиента |
 
 ---
 

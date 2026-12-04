@@ -40,18 +40,19 @@ STATUS_KEYS = ["new", "approved", "assembling", "shipped", "completed", "cancell
 
 # ------------------------------------------------------------------ auth
 class Authed:
-    __slots__ = ("account", "role", "platform", "user_id", "display_name")
+    __slots__ = ("account", "role", "platform", "user_id", "display_name", "start_param")
 
-    def __init__(self, account, role, platform, user_id, display_name):
+    def __init__(self, account, role, platform, user_id, display_name, start_param=""):
         self.account = account
         self.role = role
         self.platform = platform
         self.user_id = user_id
         self.display_name = display_name
+        self.start_param = start_param or ""
 
 
-def _verify_init_data(raw: Optional[str]) -> tuple[str, int, str, str]:
-    """Возвращает (platform, user_id, chat_id?, display_name). Бросает MiniAppAuthError."""
+def _verify_init_data(raw: Optional[str]) -> tuple[str, int, str, str, str]:
+    """Возвращает (platform, user_id, owner_id, display_name, start_param). Бросает MiniAppAuthError."""
     if not raw:
         raise MiniAppAuthError("нет данных запуска")
     # алгоритм TG и MAX идентичен; пробуем по каждому включённому токену
@@ -69,14 +70,16 @@ def _verify_init_data(raw: Optional[str]) -> tuple[str, int, str, str]:
             continue
         user_id = int(data["user_id"])
         disp = ""
-        # display_name в подписи не всегда есть — берём из user json, если доступен
-        return platform, user_id, owner_id, disp
+        # start_param — глубокая ссылка запуска (promo-код рассылки) из подписанного
+        # initData; атрибутируем заказ на сервере, фронт его не передаёт.
+        start_param = data.get("start_param") or ""
+        return platform, user_id, owner_id, disp, start_param
     raise last or MiniAppAuthError("не удалось проверить подпись")
 
 
 async def _authenticate(request: web.Request) -> Authed:
     raw = request.headers.get("X-Init-Data")
-    platform, user_id, owner_id, disp = _verify_init_data(raw)
+    platform, user_id, owner_id, disp, start_param = _verify_init_data(raw)
     database = request.app[DB_KEY]
     async with database.session() as session:
         account = await account_repo.upsert_account(
@@ -86,6 +89,7 @@ async def _authenticate(request: web.Request) -> Authed:
     return Authed(
         account=account, role="owner" if is_owner else "buyer",
         platform=platform, user_id=user_id, display_name=account.display_name or "",
+        start_param=start_param,
     )
 
 
@@ -221,11 +225,23 @@ async def checkout(request: web.Request) -> web.Response:
     consent = bool(body.get("consent_contact"))
     attempt_id = str(body.get("attempt_id") or uuid.uuid4().hex)
     database = request.app[DB_KEY]
+    # Атрибуция источника: если мини-апп открыли по deep-link рассылки
+    # (initData.start_param = promo_<код> и это АКТИВНОЕ промо), пишем его в
+    # Order.source. Иначе — обычный «miniapp». Резолвим из подписанного initData
+    # на сервере — фронт start_param не передаёт и подделать его нельзя.
+    source = "miniapp"
+    if a.start_param:
+        from shop.services import promo as promo_svc
+        async with database.session() as session:
+            resolved = await promo_svc.resolve_promo_source_from_db(session, a.start_param)
+        if resolved:
+            source = resolved
     async with database.session() as session:
         try:
             order = await orders_svc.checkout(
                 session, account=a.account, delivery=delivery,
                 consent_contact=consent, attempt_id=attempt_id, platform=a.platform,
+                source=source,
             )
         except CartError as exc:
             return _err(400, "empty_cart", str(exc))

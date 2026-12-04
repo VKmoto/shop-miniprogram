@@ -1,0 +1,345 @@
+"""Unit-тесты services.promo — ЧИСТЫЕ builders и оркестраторы на фейках (без сети/PG).
+
+build_promo_text / build_promo_buttons / resolve_promo_source — синхронно/без БД.
+send_promo_to_owner / publish_to_max_targets — на FakeDispatcher/FakeDatabase:
+проверяем, что отправка идёт ТОЛЬКО через submit_notify, собираются правильные
+text/buttons/chat_id, считается сводка sent/pinned/errors. promo_repo.get и
+catalog_repo.get_media подменяем monkeypatch'ем (БД не трогаем).
+"""
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from shop import config
+from shop.messengers.base import ButtonError
+from shop.services import promo as ps
+from shop.db import promo_repo
+from shop.db import catalog_repo
+
+
+# ------------------------------------------------------------------ фейки
+class FakeApi:
+    def __init__(self, platform="telegram", me_id="1", me_username="shop_bot",
+                 pin_ok=True):
+        self.platform = platform
+        self._me = (me_id, me_username)
+        self.sent: list[dict] = []
+        self.media_sent: list[dict] = []
+        self.pinned: list[tuple[str, str]] = []
+        self._pin_ok = pin_ok
+
+    async def get_me(self):
+        return self._me
+
+    async def send_text(self, chat_id, text, buttons=None):
+        self.sent.append({"chat_id": chat_id, "text": text, "buttons": buttons})
+        return f"m{len(self.sent)}"
+
+    async def send_media(self, chat_id, media, caption="", buttons=None):
+        self.media_sent.append({"chat_id": chat_id, "media": media,
+                                "caption": caption, "buttons": buttons})
+        return f"md{len(self.media_sent)}"
+
+    async def pin(self, chat_id, message_id):
+        self.pinned.append((chat_id, str(message_id)))
+        return self._pin_ok
+
+
+class FakeDispatcher:
+    """Записывает submit_notify(platform, fn) и исполняет fn на FakeApi указанной платформы."""
+    def __init__(self, api_factory=None):
+        self.calls: list[tuple[str, object]] = []
+        self._api_factory = api_factory or (lambda platform: FakeApi(platform=platform))
+        self.apis: list[FakeApi] = []
+        self._coros: list = []
+
+    def submit_notify(self, platform, fn):
+        self.calls.append((platform, fn))
+        api = self._api_factory(platform)
+        self.apis.append(api)
+        # Эмуляция run_until_complete в loop воркера: собираем корутины fn(api)
+        # и исполняем все в drain() (мы уже в async-тесте, вложенный loop не нужен).
+        self._coros.append(fn(api))
+        return True
+
+    async def drain(self):
+        """Дождаться ВСЕХ корутин, поставленных submit_notify (эмуляция воркера)."""
+        while self._coros:
+            await self._coros.pop(0)
+
+
+class FakeDatabase:
+    def __init__(self, session_value=None):
+        self._session_value = session_value if session_value is not None else SimpleNamespace()
+
+    def session(self):
+        @asynccontextmanager
+        async def _cm():
+            yield self._session_value
+        return _cm()
+
+
+def _promo(code="promo_abcd1234", text="Мёд к чаю!", cover=None, targets=None, active=True):
+    return SimpleNamespace(
+        id=7, code=code, text=text, cover_media_id=cover,
+        targets=targets or [], is_active=active,
+        created_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+    )
+
+
+def _enable_both_platforms(monkeypatch):
+    monkeypatch.setattr(config, "TELEGRAM_BOT_TOKEN", "test-token", raising=False)
+    monkeypatch.setattr(config, "TELEGRAM_OWNER_ID", 777, raising=False)
+    monkeypatch.setattr(config, "MAX_BOT_TOKEN", "maxtok", raising=False)
+    monkeypatch.setattr(config, "MAX_OWNER_ID", 888, raising=False)
+    monkeypatch.setattr(config, "WEBHOOK_URL", "https://example.amveracloud.com", raising=False)
+
+
+# ------------------------------------------------------------------ text
+def test_build_promo_text_passthrough_and_default():
+    assert ps.build_promo_text("  Привет, мёд!  ") == "Привет, мёд!"
+    assert "лавку" in ps.build_promo_text("")          # пустой → дефолтный
+    assert ps.build_promo_text("🍯 Акция") == "🍯 Акция"
+
+
+# ------------------------------------------------------------------ кнопки
+async def test_build_promo_buttons_telegram_webapp_with_startapp():
+    api = FakeApi(platform="telegram")
+    rows = await ps.build_promo_buttons(api, "promo_abcd1234")
+    assert len(rows) == 1 and len(rows[0]) == 1
+    btn = rows[0][0]
+    assert btn.kind == "web_app"
+    assert "магазин" in btn.text.lower()
+    # TG-кнопка — web_app с url и startapp=код (url не пустой, query на месте)
+    assert btn.url.startswith("https://")
+    assert "startapp=promo_abcd1234" in btn.url
+
+
+async def test_build_promo_buttons_max_open_app_deeplink():
+    ps._ME_CACHE.clear()
+    api = FakeApi(platform="max", me_username="my_shop_bot")
+    rows = await ps.build_promo_buttons(api, "promo_zzz")
+    btn = rows[0][0]
+    assert btn.kind == "web_app"
+    assert btn.url == "https://max.ru/my_shop_bot?startapp=promo_zzz"
+    assert btn.payload.get("bot") == "my_shop_bot"
+    ps._ME_CACHE.clear()
+
+
+async def test_build_promo_buttons_pass_validate_rows():
+    from shop.messengers.base import validate_rows
+    api = FakeApi(platform="max", me_username="b")
+    rows = await ps.build_promo_buttons(api, "promo_x")
+    validate_rows(rows)   # не должно бросить
+    ps._ME_CACHE.clear()
+
+
+# ------------------------------------------------------------------ resolve_promo_source
+def test_resolve_promo_source_valid():
+    assert ps.resolve_promo_source("promo_abcd1234") == "promo_abcd1234"
+    assert ps.resolve_promo_source("  promo_X-1  ") == "promo_X-1"
+
+
+def test_resolve_promo_source_invalid():
+    assert ps.resolve_promo_source(None) is None
+    assert ps.resolve_promo_source("") is None
+    assert ps.resolve_promo_source("shop") is None         # без префикса
+    assert ps.resolve_promo_source("promo_") is None        # пустой хвост
+    assert ps.resolve_promo_source("promo_bad space") is None  # недопустимые символы
+    assert ps.resolve_promo_source("promo_" + "a" * 40) is None  # слишком длинно
+
+
+def test_is_promo_code():
+    assert ps.is_promo_code("promo_ok123") is True
+    assert ps.is_promo_code("ok123") is False
+
+
+# ------------------------------------------------------------------ normalize_promo_code
+def test_normalize_promo_code_variants():
+    bare = ps.normalize_promo_code("summer")
+    assert bare == "promo_summer"
+    prefixed = ps.normalize_promo_code("promo_summer")
+    assert prefixed == "promo_summer"
+    empty = ps.normalize_promo_code("")
+    assert empty.startswith("promo_") and len(empty) > len("promo_")
+    # мусор (с пробелом) → генерация нового, валидного
+    bogus = ps.normalize_promo_code("bad code!")
+    assert bogus.startswith("promo_") and " " not in bogus
+
+
+# ------------------------------------------------------------------ resolve_promo_source_from_db
+async def test_resolve_promo_source_from_db(monkeypatch):
+    async def _by_code(session, code):
+        if code == "promo_live":
+            return _promo(code="promo_live", active=True)
+        if code == "promo_dead":
+            return _promo(code="promo_dead", active=False)
+        return None
+    monkeypatch.setattr(promo_repo, "get_by_code", _by_code)
+
+    assert await ps.resolve_promo_source_from_db(None, "promo_live") == "promo_live"
+    assert await ps.resolve_promo_source_from_db(None, "promo_dead") is None
+    assert await ps.resolve_promo_source_from_db(None, "promo_missing") is None
+    assert await ps.resolve_promo_source_from_db(None, "shop") is None
+
+
+# ------------------------------------------------------------------ send_promo_to_owner
+async def test_send_promo_to_owner_dispatches_both(monkeypatch):
+    _enable_both_platforms(monkeypatch)
+    ps._ME_CACHE.clear()
+    monkeypatch.setattr(promo_repo, "get",
+                        lambda session, pid: _submit_coro(_promo()))
+    monkeypatch.setattr(catalog_repo, "get_media", lambda session, mid: _submit_coro(None))
+
+    disp = FakeDispatcher()
+    ok = await ps.send_promo_to_owner(disp, FakeDatabase(), promo_id=7)
+    # поставили задачи на обе платформы
+    platforms = sorted(p for p, _ in disp.calls)
+    assert platforms == ["max", "telegram"]
+    assert ok is True
+    await disp.drain()
+
+    # telegram → send_text во «владелица» TG-чат
+    tg_api = next(a for a in disp.apis if a.platform == "telegram")
+    assert tg_api.sent and tg_api.sent[0]["chat_id"] == "777"
+    assert "Мёд к чаю!" in tg_api.sent[0]["text"]
+    # кнопка present
+    assert tg_api.sent[0]["buttons"][0][0].kind == "web_app"
+    # max → send_text в u:<owner>
+    max_api = next(a for a in disp.apis if a.platform == "max")
+    assert max_api.sent and max_api.sent[0]["chat_id"] == "u:888"
+    ps._ME_CACHE.clear()
+
+
+async def test_send_promo_to_owner_skips_disabled_platform(monkeypatch):
+    # MAX выключен (MAX_BOT_TOKEN пусто) → только telegram
+    monkeypatch.setattr(config, "TELEGRAM_BOT_TOKEN", "test-token", raising=False)
+    monkeypatch.setattr(config, "TELEGRAM_OWNER_ID", 777, raising=False)
+    monkeypatch.setattr(config, "MAX_BOT_TOKEN", "", raising=False)
+    monkeypatch.setattr(config, "MAX_OWNER_ID", 888, raising=False)
+    monkeypatch.setattr(promo_repo, "get",
+                        lambda session, pid: _submit_coro(_promo()))
+    monkeypatch.setattr(catalog_repo, "get_media", lambda session, mid: _submit_coro(None))
+
+    disp = FakeDispatcher()
+    ok = await ps.send_promo_to_owner(disp, FakeDatabase(), promo_id=7)
+    assert [p for p, _ in disp.calls] == ["telegram"]
+    assert ok is True
+    await disp.drain()
+
+
+async def test_send_promo_to_owner_not_found(monkeypatch):
+    _enable_both_platforms(monkeypatch)
+    async def _none(session, pid):
+        return None
+    monkeypatch.setattr(promo_repo, "get", _none)
+    disp = FakeDispatcher()
+    ok = await ps.send_promo_to_owner(disp, FakeDatabase(), promo_id=99)
+    assert ok is False
+    assert disp.calls == []
+
+
+async def test_send_promo_to_owner_uses_cover_media(monkeypatch):
+    _enable_both_platforms(monkeypatch)
+    ps._ME_CACHE.clear()
+    # TG-обложка: tg_file_id есть, max_token нет → TG отправит media, MAX — text
+    media = SimpleNamespace(is_broken=False, kind="photo",
+                            tg_file_id="fid", max_token=None)
+    monkeypatch.setattr(promo_repo, "get",
+                        lambda session, pid: _submit_coro(_promo(cover=42)))
+    monkeypatch.setattr(catalog_repo, "get_media",
+                        lambda session, mid: _submit_coro(media))
+
+    disp = FakeDispatcher()
+    await ps.send_promo_to_owner(disp, FakeDatabase(), promo_id=7)
+    await disp.drain()
+    tg_api = next(a for a in disp.apis if a.platform == "telegram")
+    assert tg_api.media_sent and tg_api.media_sent[0]["chat_id"] == "777"
+    max_api = next(a for a in disp.apis if a.platform == "max")
+    # у обложки нет max_token → MAX откатился на send_text
+    assert max_api.media_sent == [] and max_api.sent
+    ps._ME_CACHE.clear()
+
+
+# ------------------------------------------------------------------ publish_to_max_targets
+async def test_publish_counts_sent_pinned(monkeypatch):
+    _enable_both_platforms(monkeypatch)
+    ps._ME_CACHE.clear()
+    targets = [
+        {"platform": "max", "chat_id": "c1", "pinned": True},
+        {"platform": "max", "chat_id": "c2", "pinned": True},
+        {"platform": "telegram", "chat_id": "ignored"},   # не MAX — пропускаем
+    ]
+    monkeypatch.setattr(promo_repo, "get",
+                        lambda session, pid: _submit_coro(_promo(targets=targets)))
+    monkeypatch.setattr(catalog_repo, "get_media", lambda session, mid: _submit_coro(None))
+
+    disp = FakeDispatcher()
+    result = await ps.publish_to_max_targets(disp, FakeDatabase(), promo_id=7)
+    await disp.drain()
+    assert result["sent"] == 2
+    assert result["pinned"] == 2
+    assert result["errors"] == []
+    # обе заявки — на платформу max
+    assert [p for p, _ in disp.calls] == ["max", "max"]
+    ps._ME_CACHE.clear()
+
+
+async def test_publish_pins_via_adapter(monkeypatch):
+    _enable_both_platforms(monkeypatch)
+    ps._ME_CACHE.clear()
+    targets = [{"platform": "max", "chat_id": "c1", "pinned": True}]
+    monkeypatch.setattr(promo_repo, "get",
+                        lambda session, pid: _submit_coro(_promo(targets=targets)))
+    monkeypatch.setattr(catalog_repo, "get_media", lambda session, mid: _submit_coro(None))
+
+    disp = FakeDispatcher()
+    await ps.publish_to_max_targets(disp, FakeDatabase(), promo_id=7)
+    await disp.drain()
+    max_api = disp.apis[0]
+    assert max_api.sent and max_api.sent[0]["chat_id"] == "c1"
+    # pin вызван на полученный mid (m1)
+    assert max_api.pinned and max_api.pinned[0][0] == "c1"
+    ps._ME_CACHE.clear()
+
+
+async def test_publish_empty_chat_id_is_error(monkeypatch):
+    _enable_both_platforms(monkeypatch)
+    targets = [{"platform": "max", "chat_id": "", "pinned": True}]
+    monkeypatch.setattr(promo_repo, "get",
+                        lambda session, pid: _submit_coro(_promo(targets=targets)))
+    monkeypatch.setattr(catalog_repo, "get_media", lambda session, mid: _submit_coro(None))
+    disp = FakeDispatcher()
+    result = await ps.publish_to_max_targets(disp, FakeDatabase(), promo_id=7)
+    assert result["sent"] == 0
+    assert result["errors"] and "chat_id" in result["errors"][0]
+
+
+async def test_publish_not_found(monkeypatch):
+    async def _none(session, pid):
+        return None
+    monkeypatch.setattr(promo_repo, "get", _none)
+    disp = FakeDispatcher()
+    result = await ps.publish_to_max_targets(disp, FakeDatabase(), promo_id=99)
+    assert result["sent"] == 0 and result["errors"]
+
+
+async def test_publish_no_dispatcher(monkeypatch):
+    _enable_both_platforms(monkeypatch)
+    targets = [{"platform": "max", "chat_id": "c1", "pinned": True}]
+    monkeypatch.setattr(promo_repo, "get",
+                        lambda session, pid: _submit_coro(_promo(targets=targets)))
+    monkeypatch.setattr(catalog_repo, "get_media", lambda session, mid: _submit_coro(None))
+    result = await ps.publish_to_max_targets(object(), FakeDatabase(), promo_id=7)
+    assert result["sent"] == 0 and result["errors"]
+
+
+# ------------------------------------------------------------------ helper
+# promo_repo.get / catalog_repo.get_media — асинхронные; для подмены в lambda
+# оборачиваем значение в корутину, чтобы вызов `await promo_repo.get(...)` сработал.
+async def _submit_coro(value):
+    return value

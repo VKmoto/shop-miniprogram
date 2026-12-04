@@ -15,6 +15,7 @@ from shop.api.handlers import (
     api_middleware_errorhandler_factory,
     DB_KEY,
 )
+from shop.api.promo_handlers import setup_promo_routes
 from shop.bot import setup_bot
 from shop.db.session import Database
 from shop.media.lazy import LazyTGDownload
@@ -60,6 +61,7 @@ def create_app(dispatcher: Dispatcher | None = None,
     setup_bot(app[DISPATCHER_KEY], app[DB_KEY])
     setup_webhook_routes(app, app[DISPATCHER_KEY])
     setup_api_routes(app)
+    setup_promo_routes(app)
     # /app (статика мини-аппа) — Этап 6/8
     return app
 
