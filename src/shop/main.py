@@ -5,21 +5,19 @@
 from __future__ import annotations
 
 from aiohttp import web
-from aiohttp.web import AppKey
 
 from shop import config
-from shop.api.dispatcher import Dispatcher
+from shop.api.dispatcher import Dispatcher, DISPATCHER_KEY
 from shop.api.webhooks import setup_webhook_routes
 from shop.api.handlers import (
     setup_api_routes,
     api_middleware_errorhandler_factory,
     DB_KEY,
 )
+from shop.bot import setup_bot
 from shop.db.session import Database
 
 logger = config.logger
-
-DISPATCHER_KEY: AppKey[Dispatcher] = AppKey("dispatcher", Dispatcher)
 
 
 async def handle_health(request: web.Request) -> web.Response:
@@ -32,6 +30,7 @@ def create_app(dispatcher: Dispatcher | None = None,
     app.router.add_get("/", handle_health)
     app[DISPATCHER_KEY] = dispatcher or Dispatcher()
     app[DB_KEY] = database or Database()
+    setup_bot(app[DISPATCHER_KEY], app[DB_KEY])
     setup_webhook_routes(app, app[DISPATCHER_KEY])
     setup_api_routes(app)
     # /media (прокси фото/видео из мессенджеров) и /app (статика мини-аппа) — Этап 3

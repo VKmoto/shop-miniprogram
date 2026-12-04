@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from decimal import Decimal
 from typing import Optional
@@ -19,6 +20,7 @@ from typing import Optional
 from aiohttp import web
 
 from shop import config
+from shop.bot import notify_owner
 from shop.db import account_repo, cart_repo, catalog_repo
 from shop.db.models import Category, PaymentDetail, Product
 from shop.db.session import DBUnavailable
@@ -26,7 +28,10 @@ from shop.domain.cart import CartError, CartLine, cart_totals
 from shop.domain.orders import IllegalTransition
 from shop.kit.miniapp import MiniAppAuthError, validate_init_data
 from shop.api import serialize as S
+from shop.api.dispatcher import DISPATCHER_KEY
 from shop.services import orders as orders_svc
+
+logger = logging.getLogger("shop.api")
 
 DB_KEY = web.AppKey("db", object)  # shop.db.session.Database
 
@@ -226,10 +231,23 @@ async def checkout(request: web.Request) -> web.Response:
             return _err(400, "empty_cart", str(exc))
         except orders_svc.OrderError as exc:
             return _err(400, "checkout_failed", str(exc))
-        return web.json_response({
+        order_number = order.number
+        payload = {
             "order_number": order.number, "total": S.money(order.total),
             "total_items": len(order.items),
-        })
+        }
+
+    # Заказ закоммичен (сессия закрыта) — уведомляем владелицу. Уведомление —
+    # побочный эффект: его сбой НЕ должен ломать покупку, логируем и идём дальше.
+    try:
+        await notify_owner(
+            request.app[DISPATCHER_KEY], database,
+            platform=a.platform, order_number=order_number,
+        )
+    except Exception:
+        logger.exception("не удалось уведомить владелицу о заказе %s", order_number)
+
+    return web.json_response(payload)
 
 
 async def my_orders(request: web.Request) -> web.Response:

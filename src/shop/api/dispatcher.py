@@ -12,6 +12,8 @@ from __future__ import annotations
 import logging
 from typing import Awaitable, Callable, Optional
 
+from aiohttp.web import AppKey
+
 from shop.kit.worker import UpdateWorkers
 from shop.messengers.base import NormalizedUpdate
 from shop.messengers.max import MaxAdapter, normalize_max_update
@@ -63,3 +65,22 @@ class Dispatcher:
                         platform, upd.kind, upd.chat_id)
             return
         await handler(api, upd)
+
+    # --- односторонняя отправка в loop воркера (уведомление владельцу из HTTP) ---
+    def submit_notify(self, platform: str, fn) -> bool:
+        """fn(api) будет выполнен в event loop воркера платформы (там живёт адаптер).
+
+        Worker вызывает handler(api, *args) через run_until_complete, поэтому fn —
+        обычный вызываемый, получающий адаптер и возвращающий корутину. Это и есть
+        безопасный путь отправить сообщение, когда инициатор (HTTP-хенддер
+        checkout) сидит в другом loop, чем адаптер.
+        """
+        workers = self._workers.get(platform)
+        if workers is None:
+            return False
+        return workers.submit(fn)
+
+
+# Ключ приложения для диспетчера. Живёт здесь (а не в main), чтобы и main, и
+# api.handlers импортировали его без цикла (main → handlers → dispatcher).
+DISPATCHER_KEY: AppKey["Dispatcher"] = AppKey("dispatcher", Dispatcher)  # type: ignore[arg-type]
