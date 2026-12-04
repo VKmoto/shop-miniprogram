@@ -18,6 +18,22 @@ jobs:
   pytest:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+
+    # Реальная Postgres для интеграционных тестов слоя данных (test_db_integration).
+    # Без неё те тесты скипаются — с ней исполняются на настоящем движке.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: shop
+          POSTGRES_PASSWORD: shop
+          POSTGRES_DB: shop_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U shop -d shop_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
     steps:
       - uses: actions/checkout@v4
 
@@ -40,4 +56,7 @@ jobs:
 
       - name: Тесты
         # tests/conftest.py подставляет безопасные env до импорта config.
+        # TEST_DATABASE_URL включает интеграционные тесты (иначе они скипаются).
+        env:
+          TEST_DATABASE_URL: "postgresql+asyncpg://shop:shop@localhost:5432/shop_test"
         run: python -m pytest -q --no-header
