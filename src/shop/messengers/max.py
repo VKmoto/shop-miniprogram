@@ -67,11 +67,52 @@ def _attachment_for(rows: list[list[ButtonSpec]]) -> dict:
 
 
 def _route(chat_id: str) -> dict:
-    """chat_id или user_id в params: чаты — числа, пользователи — тоже id;
-    вызывающий код передаёт 'u:<id>' для личных диалогов."""
+    """Чат или личный диалог в params: вызывающий код передаёт 'u:<id>' для DM."""
     if chat_id.startswith("u:"):
         return {"user_id": chat_id[2:]}
     return {"chat_id": chat_id}
+
+
+def normalize_max_update(raw: dict) -> Optional[NormalizedUpdate]:
+    """Событие MAX → NormalizedUpdate. Чистая функция (вызывается до создания воркеров)."""
+    ev = raw.get("event_type") or raw.get("event") or ""
+    if ev == "message_created":
+        msg = raw.get("message", {}) or {}
+        body = msg.get("body", {}) or {}
+        sender = (msg.get("sender") or {}).get("user", {}) or {}
+        user_id = str(sender.get("user_id") or "")
+        chat_id = str(msg.get("chat_id") or "")
+        # Личный диалог с ботом: chat_id совпадает с user_id (паттерн MAX)
+        chat_ref = chat_id if chat_id and chat_id != user_id else f"u:{user_id}"
+        return NormalizedUpdate(
+            kind="message", platform="max", chat_id=chat_ref, user_id=user_id,
+            text=body.get("text", "") or "", message_id=str(body.get("mid") or ""),
+            is_owner=bool(user_id) and user_id == str(MAX_OWNER_ID),
+        )
+    if ev == "message_callback":
+        cb = raw.get("callback", {}) or {}
+        payload = cb.get("payload") or "{}"
+        try:
+            data = json.loads(payload) if isinstance(payload, str) else dict(payload)
+        except ValueError:
+            data = {"raw": payload}
+        user_id = str(cb.get("user_id") or "")
+        return NormalizedUpdate(
+            kind="callback", platform="max",
+            chat_id=str(cb.get("chat_id") or f"u:{user_id}"), user_id=user_id,
+            data=data, callback_id=str(cb.get("callback_id") or ""),
+            message_id=str(cb.get("mid") or ""),
+            is_owner=bool(user_id) and user_id == str(MAX_OWNER_ID),
+        )
+    if ev in ("bot_started", "bot_added"):
+        user = raw.get("user", {}) or {}
+        user_id = str(user.get("user_id") or raw.get("user_id") or "")
+        return NormalizedUpdate(
+            kind="started", platform="max",
+            chat_id=f"u:{user_id}", user_id=user_id,
+            is_owner=bool(user_id) and user_id == str(MAX_OWNER_ID),
+        )
+    return None
 
 
 class MaxAdapter:
@@ -80,6 +121,9 @@ class MaxAdapter:
     def __init__(self) -> None:
         self.client = MaxAPI(MAX_BOT_TOKEN)
 
+    async def close(self) -> None:
+        await self.client.close()
+
     # --- кнопки ---
     def _kb(self, buttons: Optional[list[list[ButtonSpec]]]) -> Optional[dict]:
         if not buttons:
@@ -87,11 +131,11 @@ class MaxAdapter:
         validate_rows(buttons)
         return _attachment_for(buttons)
 
-    async def _send(self, chat_id: str, text: str, attachments: Optional[list[dict]] = None) -> str:
+    async def _send(self, chat_id: str, text: str,
+                    attachments: Optional[list[dict]] = None) -> str:
         resp = await self.client.send_message(
             **_route(chat_id), text=text, attachments=attachments)
-        mid = extract_message_id(resp)
-        return mid or ""
+        return extract_message_id(resp) or ""
 
     # --- исходящие ---
     async def send_text(self, chat_id: str, text: str,
@@ -142,44 +186,7 @@ class MaxAdapter:
 
     # --- входящие ---
     def normalize_update(self, raw: dict) -> Optional[NormalizedUpdate]:
-        ev = raw.get("event_type") or raw.get("event") or ""
-        if ev == "message_created":
-            msg = raw.get("message", {}) or {}
-            body = msg.get("body", {}) or {}
-            sender = (msg.get("sender") or {}).get("user", {}) or {}
-            user_id = str(sender.get("user_id") or "")
-            chat_id = str(msg.get("chat_id") or "")
-            # Личный диалог с ботом: chat_id совпадает с user_id (паттерн MAX)
-            chat_ref = chat_id if chat_id and chat_id != user_id else f"u:{user_id}"
-            return NormalizedUpdate(
-                kind="message", platform="max", chat_id=chat_ref, user_id=user_id,
-                text=body.get("text", "") or "", message_id=str(body.get("mid") or ""),
-                is_owner=bool(user_id) and user_id == str(MAX_OWNER_ID),
-            )
-        if ev == "message_callback":
-            cb = raw.get("callback", {}) or {}
-            payload = cb.get("payload") or "{}"
-            try:
-                data = json.loads(payload) if isinstance(payload, str) else dict(payload)
-            except ValueError:
-                data = {"raw": payload}
-            user_id = str(cb.get("user_id") or "")
-            return NormalizedUpdate(
-                kind="callback", platform="max",
-                chat_id=str(cb.get("chat_id") or f"u:{user_id}"), user_id=user_id,
-                data=data, callback_id=str(cb.get("callback_id") or ""),
-                message_id=str(cb.get("mid") or ""),
-                is_owner=bool(user_id) and user_id == str(MAX_OWNER_ID),
-            )
-        if ev in ("bot_started", "bot_added"):
-            user = raw.get("user", {}) or {}
-            user_id = str(user.get("user_id") or raw.get("user_id") or "")
-            return NormalizedUpdate(
-                kind="started", platform="max",
-                chat_id=f"u:{user_id}", user_id=user_id,
-                is_owner=bool(user_id) and user_id == str(MAX_OWNER_ID),
-            )
-        return None
+        return normalize_max_update(raw)
 
     # --- служебное ---
     async def register_webhook(self, url: str, secret: str) -> bool:

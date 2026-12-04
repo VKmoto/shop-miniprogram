@@ -65,6 +65,9 @@ class TelegramAdapter:
         session = AiohttpSession(proxy=TELEGRAM_PROXY) if TELEGRAM_PROXY else None
         self.bot = Bot(token=TELEGRAM_BOT_TOKEN, session=session)
 
+    async def close(self) -> None:
+        await self.bot.session.close()
+
     # --- исходящие ---
     async def send_text(self, chat_id: str, text: str,
                         buttons: Optional[list[list[ButtonSpec]]] = None) -> str:
@@ -143,47 +146,7 @@ class TelegramAdapter:
 
     # --- входящие ---
     def normalize_update(self, raw: dict) -> Optional[NormalizedUpdate]:
-        owner = str(TELEGRAM_OWNER_ID)
-        if "message" in raw and raw["message"]:
-            m = raw["message"]
-            user = m.get("from") or {}
-            user_id = str(user.get("id") or "")
-            return NormalizedUpdate(
-                kind="message", platform="telegram",
-                chat_id=str(m.get("chat", {}).get("id") or ""),
-                user_id=user_id, text=m.get("text", "") or "",
-                message_id=str(m.get("message_id") or ""),
-                is_owner=bool(user_id) and user_id == owner,
-            )
-        if "callback_query" in raw and raw["callback_query"]:
-            cq = raw["callback_query"]
-            user = cq.get("from") or {}
-            user_id = str(user.get("id") or "")
-            data_str = cq.get("data") or "{}"
-            try:
-                data = json.loads(data_str)
-            except ValueError:
-                data = {"raw": data_str}
-            msg = cq.get("message") or {}
-            return NormalizedUpdate(
-                kind="callback", platform="telegram",
-                chat_id=str((msg.get("chat") or {}).get("id") or ""),
-                user_id=user_id, data=data,
-                callback_id=str(cq.get("id") or ""),
-                message_id=str(msg.get("message_id") or ""),
-                is_owner=bool(user_id) and user_id == owner,
-            )
-        if "my_chat_member" in raw:
-            upd = raw["my_chat_member"]
-            user = (upd.get("new_chat_member") or {}).get("user") or {}
-            user_id = str(user.get("id") or "")
-            return NormalizedUpdate(
-                kind="started", platform="telegram",
-                chat_id=str((upd.get("chat") or {}).get("id") or ""),
-                user_id=user_id,
-                is_owner=bool(user_id) and user_id == owner,
-            )
-        return None
+        return normalize_telegram_update(raw)
 
     # --- служебное ---
     async def register_webhook(self, url: str, secret: str) -> bool:
@@ -202,6 +165,51 @@ class TelegramAdapter:
 
     def profile_link(self, username: str) -> str:
         return f"https://t.me/{username.lstrip('@')}"
+
+
+def normalize_telegram_update(raw: dict) -> Optional[NormalizedUpdate]:
+    """Update Telegram → NormalizedUpdate. Чистая функция (без сети и self)."""
+    owner = str(TELEGRAM_OWNER_ID)
+    if "message" in raw and raw["message"]:
+        m = raw["message"]
+        user = m.get("from") or {}
+        user_id = str(user.get("id") or "")
+        return NormalizedUpdate(
+            kind="message", platform="telegram",
+            chat_id=str(m.get("chat", {}).get("id") or ""),
+            user_id=user_id, text=m.get("text", "") or "",
+            message_id=str(m.get("message_id") or ""),
+            is_owner=bool(user_id) and user_id == owner,
+        )
+    if "callback_query" in raw and raw["callback_query"]:
+        cq = raw["callback_query"]
+        user = cq.get("from") or {}
+        user_id = str(user.get("id") or "")
+        data_str = cq.get("data") or "{}"
+        try:
+            data = json.loads(data_str)
+        except ValueError:
+            data = {"raw": data_str}
+        msg = cq.get("message") or {}
+        return NormalizedUpdate(
+            kind="callback", platform="telegram",
+            chat_id=str((msg.get("chat") or {}).get("id") or ""),
+            user_id=user_id, data=data,
+            callback_id=str(cq.get("id") or ""),
+            message_id=str(msg.get("message_id") or ""),
+            is_owner=bool(user_id) and user_id == owner,
+        )
+    if "my_chat_member" in raw:
+        upd = raw["my_chat_member"]
+        user = (upd.get("new_chat_member") or {}).get("user") or {}
+        user_id = str(user.get("id") or "")
+        return NormalizedUpdate(
+            kind="started", platform="telegram",
+            chat_id=str((upd.get("chat") or {}).get("id") or ""),
+            user_id=user_id,
+            is_owner=bool(user_id) and user_id == owner,
+        )
+    return None
 
 
 def _check_contract() -> None:
