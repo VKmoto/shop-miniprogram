@@ -314,3 +314,46 @@ async def test_owner_send_payment_no_active_returns_400(client):
                           json={}, headers=_hdr(OWNER))
     assert r.status == 400
     assert (await r.json())["error"]["code"] == "no_payment_details"
+
+
+async def test_chat_pushes_go_to_the_right_side(client, monkeypatch):
+    """Этап 4c: сообщение покупателю → пуш владелице (to_owner=True) и наоборот."""
+    import shop.api.handlers as H
+
+    pushes: list[dict] = []
+
+    async def _spy_notify_chat_reply(dispatcher, *, platform, chat_id, order_number,
+                                     to_owner, sender=None):
+        pushes.append({"platform": platform, "chat_id": chat_id,
+                       "order_number": order_number, "to_owner": to_owner})
+        return True
+
+    async def _noop_notify_owner(dispatcher, database, *, platform, order_number,
+                                 sender=None):
+        return True
+
+    monkeypatch.setattr(H, "notify_chat_reply", _spy_notify_chat_reply)
+    monkeypatch.setattr(H, "notify_owner", _noop_notify_owner)
+
+    number = await _mk_order(client, attempt="chat-att-push")
+    assert pushes == []   # checkout-уведомление перехвачено noop'ом
+
+    # Пишет покупатель → пуш должен уйти владелице.
+    await client.post(f"/api/orders/{urllib.parse.quote(number)}/messages",
+                      json={"text": "а когда отправите?"}, headers=_hdr(BUYER))
+    assert len(pushes) == 1
+    assert pushes[0]["to_owner"] is True and pushes[0]["platform"] == "telegram"
+
+    # Отвечает владелица → пуш покупателю (в его чат: chat_id = external_id 42).
+    await client.post(f"/api/orders/{urllib.parse.quote(number)}/messages",
+                      json={"text": "сегодня-завтра"}, headers=_hdr(OWNER))
+    assert len(pushes) == 2
+    assert pushes[1]["to_owner"] is False and pushes[1]["chat_id"] == str(BUYER)
+
+    # Реквизиты — это сообщение владелицы → снова пуш покупателю.
+    await client.post("/api/owner/payment-details",
+                      json={"label": "Карта", "value": "2202 0000"}, headers=_hdr(OWNER))
+    await client.post(f"/api/owner/orders/{urllib.parse.quote(number)}/payment-details",
+                      json={}, headers=_hdr(OWNER))
+    assert len(pushes) == 3
+    assert pushes[2]["to_owner"] is False and pushes[2]["chat_id"] == str(BUYER)

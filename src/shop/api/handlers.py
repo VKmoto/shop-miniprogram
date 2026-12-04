@@ -20,7 +20,12 @@ from typing import Optional
 from aiohttp import web
 
 from shop import config
-from shop.bot import notify_owner
+from shop.bot import (
+    buyer_chat_id,
+    notify_chat_reply,
+    notify_owner,
+    owner_chat_id,
+)
 from shop.db import account_repo, cart_repo, catalog_repo, chat_repo
 from shop.db.models import Category, PaymentDetail, Product
 from shop.db.session import DBUnavailable
@@ -340,7 +345,41 @@ async def order_messages_post(request: web.Request) -> web.Response:
         except ValueError:
             return _err(400, "empty_message", "Пустое сообщение")
         await session.flush()
-        return web.json_response(chat_svc.message_view(m))
+        # Для одностороннего пуша нужны платформа покупателя и его id в мессенджере.
+        push = await _chat_push_targets(session, order, author=author)
+        view = chat_svc.message_view(m)
+
+    # Пуш второй стороне (кнопка «Открыть чат» ведёт в мини-апп). Побочный эффект:
+    # сбой уведомлания не ломает отправку сообщения.
+    if push is not None:
+        platform, chat_id = push
+        try:
+            await notify_chat_reply(
+                request.app[DISPATCHER_KEY], platform=platform, chat_id=chat_id,
+                order_number=number, to_owner=(author != "owner"),
+            )
+        except Exception:
+            logger.exception("не удалось отправить пуш по заказу %s", number)
+
+    return web.json_response(view)
+
+
+async def _chat_push_targets(session, order, *, author: str) -> Optional[tuple[str, str]]:
+    """Куда слать пуш о новом сообщении: (platform, chat_id) второй стороне.
+
+    Покупателю — его чат в мессенджере (нужен external_id аккаунта); владелице —
+    её личный диалог (owner_chat_id). Если данных нет (ручной заказ, нет аккаунта)
+    — None: сообщение сохраняем, пуш просто не уходит.
+    """
+    from shop.db.models import PlatformAccount
+    platform = order.platform if order.platform in ("telegram", "max") else "telegram"
+    if author == "buyer":
+        # Пишет покупатель → пуш владелице.
+        return platform, owner_chat_id(platform)
+    acc = await session.get(PlatformAccount, order.account_id) if order.account_id else None
+    if acc is None:
+        return None
+    return acc.platform, buyer_chat_id(acc.platform, acc.external_id)
 
 
 async def owner_send_payment_details(request: web.Request) -> web.Response:
@@ -362,7 +401,21 @@ async def owner_send_payment_details(request: web.Request) -> web.Response:
             return _err(400, "no_payment_details", "Нет актуальных реквизитов — добавьте в настройках")
         m = await chat_svc.send_payment_details(session, order, payment, author_id="")
         await session.flush()
-        return web.json_response(chat_svc.message_view(m))
+        push = await _chat_push_targets(session, order, author="owner")
+        view = chat_svc.message_view(m)
+
+    # Реквизиты — это сообщение владелицы покупателю: пуш «Продавец ответил».
+    if push is not None:
+        platform, chat_id = push
+        try:
+            await notify_chat_reply(
+                request.app[DISPATCHER_KEY], platform=platform, chat_id=chat_id,
+                order_number=number, to_owner=False,
+            )
+        except Exception:
+            logger.exception("не удалось отправить пуш по заказу %s", number)
+
+    return web.json_response(view)
 
 
 # ------------------------------------------------------------------ owner

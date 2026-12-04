@@ -11,9 +11,6 @@ from types import SimpleNamespace
 
 from shop.jobs import reminder
 from shop.jobs.reminder import (
-    ACTION_DEL,
-    ACTION_MSG,
-    build_reminder_buttons,
     build_reminder_text,
     run_reminders,
 )
@@ -113,29 +110,6 @@ def test_build_reminder_text_days_declension():
     assert "2 дня" in text
 
 
-def test_build_reminder_buttons_payloads_and_bytes():
-    rows = build_reminder_buttons("#2026-000007", username="maria_k", platform="telegram")
-    actions = {b.payload["a"]: b.payload["n"] for b in rows[0]}
-    assert actions[ACTION_DEL] == "2026-000007"   # номер без ведущего #
-    assert actions[ACTION_MSG] == "2026-000007"
-    # callback_data обязан уложиться в лимит TG (проверку бросает ButtonSpec).
-    for b in rows[0]:
-        assert b.callback_data()
-    # ссылка на профиль покупателя — отдельным рядом.
-    assert rows[1][0].kind == "link"
-    assert "t.me/maria_k" in rows[1][0].url
-
-
-def test_build_reminder_buttons_no_username_no_link():
-    rows = build_reminder_buttons("#2026-000007")
-    assert len(rows) == 1   # только ряд действий, без ссылки
-
-
-def test_build_reminder_buttons_max_profile_link():
-    rows = build_reminder_buttons("#1", username="ivan", platform="max")
-    assert "max.ru/ivan" in rows[1][0].url
-
-
 # ------------------------------------------------------------------ оркестратор
 async def test_run_reminders_stale_sends_one():
     rows = [(_order(days_old=10), "maria_k")]
@@ -153,8 +127,12 @@ async def test_run_reminders_stale_sends_one():
     assert "#2026-000007" in body
     assert "Мария" in body
     assert "дней" in body          # единица «дни» дошла до текста
-    # кнопки ушли вместе с текстом
-    assert api.calls[0]["buttons"][0][0].payload["a"] == ACTION_DEL
+    # Пуш несёт ЕДИНСТВЕННУЮ web_app-кнопку «Открыть чат» (правило «минимум бота»).
+    buttons = api.calls[0]["buttons"]
+    assert len(buttons) == 1 and len(buttons[0]) == 1
+    btn = buttons[0][0]
+    assert btn.kind == "web_app"
+    assert "startapp=chat-2026-000007" in btn.url
 
 
 async def test_run_reminders_none_when_empty():

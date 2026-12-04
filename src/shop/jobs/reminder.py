@@ -14,13 +14,13 @@
 напоминаний НЕ получают.
 
 Разделение для тестов (как в bot.notify):
-- `build_reminder_text` / `build_reminder_buttons` — ЧИСТЫЕ функции (без сети,
-  без БД): принимают готовый snapshot → строку/кнопки. Проверяются unit-тестами.
+- `build_reminder_text` — ЧИСТАЯ функция (без сети, без БД): принимает готовый
+  snapshot → строку. Проверяется unit-тестами.
 - `run_reminders` — оркестратор: читает заказы из БД, для каждого собирает
-  snapshot и ставит отправку в queue воркера через `dispatcher.submit_notify`.
+  snapshot и ставит отправку в queue воркера.
 
-ВНИМАНИЕ: кнопки-действия `job_del` / `job_msg` в бот-слой регистрирует ВЛАДЕЛЕЦ
-ПОЗЖЕ (см. отчёт) — этот слой только формирует payload, не обрабатывает нажатия.
+Пуш несёт ОДНУ web_app-кнопку «Открыть чат» (правило «минимум бота»): кнопки-действия
+`job_del`/`job_msg` из бота убраны — смена статуса и переписка идут в мини-аппе.
 """
 from __future__ import annotations
 
@@ -32,26 +32,15 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shop import config
-from shop.bot.notify import owner_chat_id
+from shop.bot.notify import owner_chat_id, send_notification
 from shop.db.models import Order, OrderMessage, PlatformAccount, Setting
 from shop.domain.orders import REMINDER_STATUSES
 from shop.kit.i18n import days_unit, hours_unit, status_label, t
-from shop.messengers.base import ButtonSpec
 
 logger = logging.getLogger("shop.jobs.reminder")
 
-# Короткие ключи payload'а — TG callback_data обязан уложиться в 64 байта
-# (проверку держит ButtonSpec.callback_data()).
-ACTION_DEL = "job_del"   # «Удалить» зависший заказ
-ACTION_MSG = "job_msg"   # «Написать покупателю»
-
 
 # ------------------------------------------------------------------ чистые хелперы
-def _bare(number: str) -> str:
-    """Номер без ведущего '#' — компактнее в payload (как в bot.notify)."""
-    return number[1:] if number.startswith("#") else number
-
-
 def _since(value: Optional[datetime], now: datetime, unit: str) -> int:
     """Целое число `unit` (hours|days) с момента `value` (наивное время — как UTC)."""
     if value is None:
@@ -74,16 +63,7 @@ def _since_to_hours(n: int, unit: str) -> int:
     return n * 24 if unit == "days" else n
 
 
-def _profile_link(platform: str, username: str) -> str:
-    """Deep link на профиль покупателя в нужном мессенджере (без сети, чистая)."""
-    if not username:
-        return ""
-    u = username.lstrip("@")
-    if platform == "max":
-        return f"https://max.ru/{u}"
-    return f"https://t.me/{u}"
-
-
+# ------------------------------------------------------------------ статус → лейбл
 def _status_label(status: str) -> str:
     return status_label(status)
 
@@ -128,29 +108,6 @@ def build_reminder_text(snapshot: dict, n: int, unit: str = "hours") -> str:
     return "\n".join(lines)
 
 
-# ------------------------------------------------------------------ builder кнопок
-def build_reminder_buttons(
-    order_number: str, *, username: str = "", platform: str = "telegram"
-) -> list[list[ButtonSpec]]:
-    """Кнопки напоминания. Ряд действий (callback) + опц. ряд со ссылкой на профиль.
-
-    payload: {"a":"job_del","n":"<номер без #>"} и {"a":"job_msg","n":...} —
-    ключи короткие, чтобы TG callback_data уложился в 64 байта (см. ButtonSpec).
-    Ссылка на покупателя — отдельным рядом: интерактивных (link) кнопок в ряду
-    у MAX не больше 3, поэтому не смешиваем с callback.
-    """
-    n = _bare(order_number or "")
-    rows: list[list[ButtonSpec]] = [[
-        ButtonSpec(kind="callback", text=t("reminder.delete_button"), payload={"a": ACTION_DEL, "n": n}),
-        ButtonSpec(kind="callback", text=t("reminder.message_button"),
-                   payload={"a": ACTION_MSG, "n": n}),
-    ]]
-    link = _profile_link(platform, username)
-    if link:
-        rows.append([ButtonSpec(kind="link", text=t("reminder.profile_button"), url=link)])
-    return rows
-
-
 # ------------------------------------------------------------------ snapshot из строки
 def _snapshot_from_row(order: Any, username: Optional[str]) -> dict:
     """ORM Order (+ username из join) → простые поля для builder'ов.
@@ -172,30 +129,17 @@ def _snapshot_from_row(order: Any, username: Optional[str]) -> dict:
     }
 
 
-def _notify(dispatcher: Any, snapshot: dict, n: int, unit: str) -> bool:
-    """Собрать text+buttons и поставить отправку в loop воркера платформы."""
+async def _notify(dispatcher: Any, snapshot: dict, n: int, unit: str) -> bool:
+    """Собрать text и поставить отправку пуша «Открыть чат» в loop воркера платформы."""
     raw_platform = snapshot.get("platform") or ""
     # Уведомление уходит владелице; «ручной» заказ (platform=manual/None) шлём в TG.
     notify_platform = raw_platform if raw_platform in ("telegram", "max") else "telegram"
 
     text = build_reminder_text(snapshot, n, unit)
-    buttons = build_reminder_buttons(
-        snapshot.get("number", ""),
-        username=snapshot.get("username", ""),
-        platform=raw_platform or "telegram",
+    return await send_notification(
+        dispatcher, platform=notify_platform, chat_id=owner_chat_id(notify_platform),
+        text=text, order_number=snapshot.get("number", ""),
     )
-    chat_id = owner_chat_id(notify_platform)
-
-    submit = getattr(dispatcher, "submit_notify", None)
-    if not callable(submit):
-        logger.warning("у dispatcher нет submit_notify — напоминание не отправлено")
-        return False
-
-    def _fn(api):
-        # fn вернёт корутину; воркер выполнит её через run_until_complete в своём loop.
-        return api.send_text(chat_id, text, buttons)
-
-    return bool(submit(notify_platform, _fn))
 
 
 # ------------------------------------------------------------------ настройки интервала
@@ -298,7 +242,7 @@ async def run_reminders(dispatcher: Any, database: Any, *,
             order, username = row[0], row[1]
             snapshot = _snapshot_from_row(order, username)
             since = _since(getattr(order, "created_at", None), now, u)
-            if _notify(dispatcher, snapshot, since, u):
+            if await _notify(dispatcher, snapshot, since, u):
                 sent += 1
     if sent:
         logger.info("напоминаний отправлено: %d (порог %d %s)", sent, n, u)

@@ -16,8 +16,6 @@
   "status.completed": "Выполнен",
   "status.cancelled": "Отменён",
 
-  "owner.approve_button": "✅ Одобрить",
-  "owner.reject_button": "❌ Отклонить",
   "owner.notif_approved": "Заказ одобрен",
   "owner.notif_rejected": "Заказ отменён",
   "owner.notif_status": "Статус: {label}",
@@ -29,6 +27,9 @@
   "owner.error": "Ошибка: {reason}",
 
   "notify.new_order": "🆕 Новый заказ {number}",
+  "notify.open_chat_button": "💬 Открыть чат",
+  "notify.replied_owner": "💬 Ответили в чате по заказу {number}",
+  "notify.replied_buyer": "💬 Продавец ответил по заказу {number}",
   "notify.buyer_line": "👤 {value}",
   "notify.composition": "🧺 Состав:",
   "notify.item_line": "  • {title} ×{qty} — {price} ₽",
@@ -50,9 +51,6 @@
   "reminder.title": "⏳ Вы не ответили на заказ",
   "reminder.since": "⌛ С последнего сообщения: {days} {unit}",
   "reminder.since_hours": "⌛ С последнего сообщения покупателя: {hours} {unit}",
-  "reminder.delete_button": "🗑 Удалить",
-  "reminder.message_button": "✉️ Написать покупателю",
-  "reminder.profile_button": "👤 Профиль покупателя",
   "unit.day.one": "день",
   "unit.day.few": "дня",
   "unit.day.many": "дней",

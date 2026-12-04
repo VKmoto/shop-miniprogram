@@ -11,9 +11,6 @@ from __future__ import annotations
 
 from shop.jobs.cleanup import FINAL_STATUSES, expired_orders_stmt, run_cleanup
 from shop.jobs.reminder import (
-    ACTION_DEL,
-    ACTION_MSG,
-    build_reminder_buttons,
     build_reminder_text,
     run_reminders,
 )
@@ -23,9 +20,6 @@ from shop.jobs.watchdog import build_default_adapters, check_webhooks, enabled_p
 __all__ = [
     "run_reminders",
     "build_reminder_text",
-    "build_reminder_buttons",
-    "ACTION_DEL",
-    "ACTION_MSG",
     "run_cleanup",
     "FINAL_STATUSES",
     "expired_orders_stmt",

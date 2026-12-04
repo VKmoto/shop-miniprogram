@@ -17,17 +17,25 @@
 from __future__ import annotations
 
 from shop.bot.notify import (
-    build_owner_order_buttons,
+    build_open_chat_button,
     build_owner_order_text,
+    buyer_chat_id,
+    notify_chat_reply,
     notify_owner,
     order_snapshot_from_order,
+    owner_chat_id,
+    send_notification,
 )
 from shop.bot.registration import setup_bot
 
 __all__ = [
     "build_owner_order_text",
-    "build_owner_order_buttons",
+    "build_open_chat_button",
     "order_snapshot_from_order",
     "notify_owner",
+    "notify_chat_reply",
+    "send_notification",
+    "owner_chat_id",
+    "buyer_chat_id",
     "setup_bot",
 ]

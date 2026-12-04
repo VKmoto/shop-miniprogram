@@ -16,8 +16,6 @@
   "status.completed": "Completed",
   "status.cancelled": "Cancelled",
 
-  "owner.approve_button": "✅ Approve",
-  "owner.reject_button": "❌ Reject",
   "owner.notif_approved": "Order approved",
   "owner.notif_rejected": "Order cancelled",
   "owner.notif_status": "Status: {label}",
@@ -29,6 +27,9 @@
   "owner.error": "Error: {reason}",
 
   "notify.new_order": "🆕 New order {number}",
+  "notify.open_chat_button": "💬 Open chat",
+  "notify.replied_owner": "💬 New reply in the chat for order {number}",
+  "notify.replied_buyer": "💬 The seller replied about order {number}",
   "notify.buyer_line": "👤 {value}",
   "notify.composition": "🧺 Items:",
   "notify.item_line": "  • {title} ×{qty} — {price} ₽",
@@ -50,9 +51,6 @@
   "reminder.title": "⏳ You have not replied to the order",
   "reminder.since": "⌛ Since the last message: {days} {unit}",
   "reminder.since_hours": "⌛ Since the buyer's last message: {hours} {unit}",
-  "reminder.delete_button": "🗑 Delete",
-  "reminder.message_button": "✉️ Message the buyer",
-  "reminder.profile_button": "👤 Buyer profile",
   "unit.day.one": "day",
   "unit.day.few": "days",
   "unit.day.many": "days",

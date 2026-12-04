@@ -19,16 +19,18 @@ from __future__ import annotations
 from typing import Optional
 
 from shop.bot.notify import (
-    ACTION_APPROVE,
-    ACTION_REJECT,
     _full_number,
     order_snapshot_from_order,
 )
 from shop.domain.orders import IllegalTransition, OrderStatus
 from shop.kit.i18n import status_label, t
 
-# Кнопки напоминаний из фоновых job'ов (создаёт jobs.reminder.build_reminder_buttons).
-# Строки payload'а — wire-контракт, поэтому это идентификаторы, не переводимые строки.
+# Wire-контракт payload'а callback-кнопок владелицы. Строки — идентификаторы, не
+# переводимые тексты. «Одобрить»/«Отклонить» (appr/rej) приходят из старых сообщений;
+# в новых пушах владелице их уже нет (правило «минимум бота») — приёмка идёт в мини-аппе.
+# Кнопки напоминаний из фоновых job'ов (создаёт jobs.reminder) — job_del / job_msg.
+ACTION_APPROVE = "appr"
+ACTION_REJECT = "rej"
 ACTION_JOB_DEL = "job_del"
 ACTION_JOB_MSG = "job_msg"
 

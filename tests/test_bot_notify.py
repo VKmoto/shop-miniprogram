@@ -4,10 +4,7 @@ from __future__ import annotations
 from decimal import Decimal
 from types import SimpleNamespace
 
-import pytest
-
 from shop.bot import notify
-from shop.messengers.base import ButtonError, ButtonSpec
 
 
 # ------------------------------------------------------------------ фикстуры
@@ -75,26 +72,107 @@ def test_owner_order_text_no_address_still_builds():
     assert "Итого: 331.00" in text
 
 
-# ------------------------------------------------------------------ кнопки
-def test_owner_order_buttons_fit_64_bytes():
-    rows = notify.build_owner_order_buttons("#2026-000001")
-    assert len(rows) == 1 and len(rows[0]) == 2
-    actions = {b.payload["a"] for b in rows[0]}
-    assert actions == {"appr", "rej"}
-    # Обе кнопки проходят лимит Telegram callback_data (64 байта) — не бросает.
-    for b in rows[0]:
-        assert isinstance(b, ButtonSpec) and b.kind == "callback"
-        data = b.callback_data()          # выстрелит ButtonError если >64
-        assert len(data.encode("utf-8")) <= 64
-        assert b.payload["n"] == "2026-000001"   # номер без '#'
+# ------------------------------------------------------------------ кнопка «Открыть чат»
+class _FakeApi:
+    """Фейк адаптера: get_me (для MAX-кнопки) + запись send_text."""
+    platform = "telegram"
+
+    def __init__(self, *, username="shop_bot", platform="telegram"):
+        self._username = username
+        self.platform = platform
+        self.sent: list[dict] = []
+
+    async def get_me(self):
+        return ("12345", self._username)
+
+    async def send_text(self, chat_id, text, buttons=None):
+        self.sent.append({"chat_id": chat_id, "text": text, "buttons": buttons})
+        return "m"
 
 
-def test_owner_order_buttons_long_number_guard():
-    # Демонстрируем, что проверка лимита реально подключена: огромный payload валится.
-    huge = ButtonSpec(kind="callback", text="x",
-                      payload={"a": "appr", "n": "9" * 200})
-    with pytest.raises(ButtonError):
-        huge.callback_data()
+async def test_open_chat_button_telegram_deeplink():
+    notify._ME_CACHE.clear()
+    btn = await notify.build_open_chat_button("telegram", "#2026-000001")
+    assert btn.kind == "web_app"
+    assert btn.text  # не пустая подпись «Открыть чат»
+    # Deep-link на чат заказа: startapp=chat-<номер без #>.
+    assert "startapp=chat-2026-000001" in btn.url
+    assert btn.url.startswith(notify.config.WEBHOOK_URL.rstrip("/"))
+
+
+async def test_open_chat_button_max_uses_getme():
+    notify._ME_CACHE.clear()
+    api = _FakeApi(username="healthy_shop_bot", platform="max")
+    btn = await notify.build_open_chat_button("max", "#2026-000042", api=api)
+    assert btn.kind == "web_app"
+    assert "max.ru/healthy_shop_bot" in btn.url
+    assert "startapp=chat-2026-000042" in btn.url
+    assert btn.payload.get("bot") == "healthy_shop_bot"
+
+
+async def test_open_chat_button_max_caches_getme():
+    """get_me дёргается один раз на платформу (ленивый кэш), а не на каждую кнопку."""
+    notify._ME_CACHE.clear()
+    calls = {"n": 0}
+
+    class _CountingApi(_FakeApi):
+        async def get_me(self):
+            calls["n"] += 1
+            return ("1", "cached_bot")
+
+    api = _CountingApi(platform="max")
+    await notify.build_open_chat_button("max", "#1", api=api)
+    await notify.build_open_chat_button("max", "#2", api=api)
+    assert calls["n"] == 1
+
+
+async def test_open_chat_rows_pass_validation():
+    notify._ME_CACHE.clear()
+    rows = await notify.build_open_chat_rows("telegram", "#2026-000001")
+    assert len(rows) == 1 and len(rows[0]) == 1     # одна кнопка в одном ряду
+    assert rows[0][0].kind == "web_app"
+
+
+async def test_send_notification_uses_sender_with_open_chat():
+    """Внедряемый sender получает готовый текст + валидную web_app-кнопку."""
+    notify._ME_CACHE.clear()
+    captured = {}
+
+    async def _sender(buttons, text):
+        captured["buttons"] = buttons
+        captured["text"] = text
+
+    ok = await notify.send_notification(
+        None, platform="telegram", chat_id="1", text="Привет",
+        order_number="#2026-000007", sender=_sender,
+    )
+    assert ok is True
+    assert captured["text"] == "Привет"
+    btn = captured["buttons"][0][0]
+    assert btn.kind == "web_app"
+    assert "startapp=chat-2026-000007" in btn.url
+
+
+async def test_notify_chat_reply_picks_key_by_audience():
+    notify._ME_CACHE.clear()
+    texts = {}
+
+    async def _sender(buttons, text):
+        texts["last"] = text
+
+    await notify.notify_chat_reply(
+        None, platform="telegram", chat_id="1", order_number="#2026-000009",
+        to_owner=True, sender=_sender,
+    )
+    owner_text = texts["last"]
+    await notify.notify_chat_reply(
+        None, platform="telegram", chat_id="2", order_number="#2026-000009",
+        to_owner=False, sender=_sender,
+    )
+    buyer_text = texts["last"]
+    # Оба содержат номер, но тексты разные (владелице vs покупателю).
+    assert "#2026-000009" in owner_text and "#2026-000009" in buyer_text
+    assert owner_text != buyer_text
 
 
 # ------------------------------------------------------------------ номер
