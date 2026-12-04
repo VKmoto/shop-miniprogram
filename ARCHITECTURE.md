@@ -64,7 +64,7 @@
 | API/транспорт | `src/shop/api/` | aiohttp-роуты: вебхуки, `/api/*`, `/media`, `/legal` | handlers, services | 🔵 |
 | Сценарии | `src/shop/handlers/` | пользовательские сценарии (каталог, заказ, промо) поверх адаптеров | domain, messengers | 🔵 |
 | Домен | `src/shop/domain/` | чистые правила: статус-машина, корзина, расчёт сумм, валидация | без внешних | 🔵 |
-| Мессенджеры | `src/shop/messengers/` | абстракция двух мессенджеров | Telegram SDK / aiohttp→MAX | 🔵 |
+| Мессенджеры | `src/shop/messengers/` | абстракция двух мессенджеров | Telegram SDK / aiohttp→MAX | 🟡 |
 | Данные | `src/shop/db/` | модели SQLAlchemy, репозитории | asyncpg | 🔵 |
 | Сервисы | `src/shop/services/` | фоновые задачи, уведомления, медиа, промо | db, messengers | 🔵 |
 | Мини-апп | `src/shop/web/miniapp/` | React SPA (покупатель + владелец) | `/api/*` | 🔵 |
@@ -77,31 +77,41 @@
 
 ---
 
-## 3. Слой адаптеров мессенджеров (ключевой) 🔵
+## 3. Слой адаптеров мессенджеров (ключевой) 🟡 (реализован, вебхук-роутинг — Этап 4)
 
 Цель: домен и сценарии пишутся один раз, платформа — деталь.
+Реализовано в `messengers/base.py` (контракт + `ButtonSpec` + `validate_rows` +
+`NormalizedUpdate` + `MediaRef`), `messengers/max.py` (`MaxAdapter` поверх
+перенесённого `max_client.py`), `messengers/telegram.py` (`TelegramAdapter` на aiogram 3,
+SOCKS5 через `TELEGRAM_PROXY`).
 
 ```python
 class MessengerAdapter(Protocol):
     async def send_text(chat_id, text, buttons=None) -> msg_id
-    async def send_photo(chat_id, handle: MediaHandle, caption, buttons=None) -> msg_id
-    async def send_video(chat_id, handle: MediaHandle, caption, buttons=None) -> msg_id
-    async def send_media_group(chat_id, handles) -> list[msg_id]
-    async def edit_message(msg_id, text, buttons=None)
-    async def delete_message(msg_id)
-    async def answer_callback(cb_id, text=None, alert=None, buttons=None)
-    async def register_webhook(url, secret)
-    async def pin_message(chat_id, msg_id)
-    async def unpin_message(chat_id)
-    def build_keyboard(rows: list[list[ButtonSpec]]) -> Any
+    async def edit_text(chat_id, message_id, text, buttons=None) -> bool
+    async def send_media(chat_id, media: MediaRef, caption, buttons=None) -> msg_id
+    async def upload_media(data, filename, kind, owner_chat_id) -> MediaRef
+    async def answer_callback(callback_id, text=None, notification=None, buttons=None) -> bool
+    async def pin(chat_id, message_id) -> bool
+    async def unpin(chat_id) -> bool
+    def normalize_update(raw: dict) -> NormalizedUpdate | None
+    async def register_webhook(url, secret) -> bool
+    async def delete_webhook() -> bool
+    async def get_me() -> (id, username)
+    def profile_link(username) -> str
 ```
 
-- `TelegramAdapter` — aiogram 3.34.
-- `MaxAdapter` — перенос `max_api.py` из референса (ретраи, нормализация ошибок, TLS НУЦ, `attachment.not.ready` retry).
-- `ButtonSpec{kind, text, url/payload}`, `kind ∈ {callback, link, web_app, request_contact}`. Маппинг:
-  - `web_app` → TG `web_app.url` / MAX `open_app{bot, bot_id, link}`.
-  - `request_contact` → TG `request_contact` / MAX `request_contact` (проверка `hash = HMAC_SHA256(token, vcf_info)`).
-- Различия платформ (лимиты клавиатур, обязательность text в answer_callback у MAX, «пересылка сбрасывает кнопки» в MAX) инкапсулированы в адаптерах.
+- `ButtonSpec{kind, text, payload, url, app_path}`, `kind ∈ {callback, link, web_app, request_contact}`.
+  Маппинг: `web_app` → TG `web_app.url` / MAX `open_app{bot,bot_id,link}`;
+  `callback` → TG `callback_data` (JSON ≤64 байт, проверка в `callback_data()`) /
+  MAX `callback` (payload — JSON-строка).
+- `validate_rows` — лимиты MAX (≤30 рядов, ≤7 кнопок в ряду, ≤3 «интерактивных»)
+  проверяются для ОБОИХ мессенджеров: TG-кнопки тоже проходят (двойная защита).
+- Входящие нормализуются в `NormalizedUpdate` — обработчик вебхува не знает сырых
+  форматов ни TG, ни MAX. Личный диалог MAX — маршрут `u:<user_id>`.
+- Различия платформ (лимиты клавиатур, «message or notification required» в
+  answer_callback MAX, «пересылка сбрасывает кнопки» в MAX, «message is not
+  modified» в TG edit) инкапсулированы в адаптерах.
 
 ---
 
