@@ -364,6 +364,94 @@ async def order_messages_post(request: web.Request) -> web.Response:
     return web.json_response(view)
 
 
+async def order_message_photo(request: web.Request) -> web.Response:
+    """POST /api/orders/{number}/messages/photo (multipart: file) — фото в чат.
+
+    Байты транзитом уходят в мессенджер, в строку сообщения ложится только
+    идентификатор (фото физически у мессенджера, SPEC §2.5). Автор = роль.
+    """
+    from shop.media.upload import MediaUploadError, upload_chat_photo
+
+    a = await _authenticate(request)
+    number = request.match_info["number"]
+    reader = await request.multipart()
+    part = await reader.next()
+    if part is None:
+        return _err(400, "bad_request", "Ожидается multipart-файл")
+    data = await part.read(decode=False)
+    if not data:
+        return _err(400, "empty_file", "Пустой файл")
+    database = request.app[DB_KEY]
+    try:
+        ref = await upload_chat_photo(
+            data=data, filename=part.filename or "photo", platform=a.platform,
+        )
+    except MediaUploadError as exc:
+        return _err(400, "media", str(exc))
+
+    async with database.session() as session:
+        order = await orders_svc.get_order(session, number)
+        if order is None or (a.role != "owner" and order.account_id != a.account.id):
+            return _err(404, "not_found", "Заказ не найден")
+        author = "owner" if a.role == "owner" else "buyer"
+        m = await chat_svc.add_user_message(
+            session, order, author=author, text="", author_id=str(a.user_id),
+            photo_tg_file_id=ref["tg_file_id"], photo_max_token=ref["max_token"],
+            photo_platform=a.platform,
+        )
+        await session.flush()
+        push = await _chat_push_targets(session, order, author=author)
+        view = chat_svc.message_view(m)
+
+    if push is not None:
+        platform, chat_id = push
+        try:
+            await notify_chat_reply(
+                request.app[DISPATCHER_KEY], platform=platform, chat_id=chat_id,
+                order_number=number, to_owner=(author != "owner"),
+            )
+        except Exception:
+            logger.exception("не удалось отправить пуш по заказу %s", number)
+    return web.json_response(view)
+
+
+async def chat_photo(request: web.Request) -> web.StreamResponse:
+    """GET /api/chat/photo/{id}?p=..&t=.. — байты/302 фото из чата.
+
+    <img src> не шлёт X-Init-Data, поэтому вместо initData — HMAC-подпись id+платформа
+    (см. kit.signed_url): id сообщений последовательны, без подписи их нельзя перебрать.
+    """
+    from shop.kit.signed_url import verify_photo_token
+    from shop.media.proxy import RedirectInfo, fetch_chat_photo
+
+    try:
+        message_id = int(request.match_info["id"])
+    except ValueError:
+        return web.Response(status=404, text="Фото недоступно")
+    platform = request.query.get("p", "telegram")
+    token = request.query.get("t", "")
+    if not verify_photo_token(message_id, platform, token):
+        return web.Response(status=403, text="Нет доступа к фото")
+
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        m = await chat_repo.get_message(session, message_id)
+    if m is None or not (m.photo_tg_file_id or m.photo_max_token):
+        return web.Response(status=404, text="Фото недоступно")
+
+    media = {"tg_file_id": m.photo_tg_file_id, "max_token": m.photo_max_token}
+    result = await fetch_chat_photo(request.app, message_id, media, platform=platform)
+    if result is None:
+        return web.Response(status=404, text="Фото недоступно")
+    if isinstance(result, RedirectInfo):
+        return web.HTTPFound(result.url)
+    data, content_type = result
+    return web.Response(
+        body=data, content_type=content_type,
+        headers={"Cache-Control": "public, max-age=300"},
+    )
+
+
 async def _chat_push_targets(session, order, *, author: str) -> Optional[tuple[str, str]]:
     """Куда слать пуш о новом сообщении: (platform, chat_id) второй стороне.
 
@@ -890,6 +978,9 @@ def setup_api_routes(app: web.Application) -> None:
     # чат заказа (покупатель видит свой, владелец — любой): GET список + POST сообщение
     add("GET", "/api/orders/{number}/messages", order_messages_get)
     add("POST", "/api/orders/{number}/messages", order_messages_post)
+    # фото в чат: загрузка (initData) и отдача байтов (подписанный токен, <img>)
+    add("POST", "/api/orders/{number}/messages/photo", order_message_photo)
+    add("GET", "/api/chat/photo/{id}", chat_photo)
     # owner
     add("GET", "/api/owner/stats", owner_stats)
     add("GET", "/api/owner/orders", owner_orders)

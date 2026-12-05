@@ -26,9 +26,11 @@ from shop.media.upload import (
     mark_broken,
     replace_media,
     save_product_media,
+    upload_chat_photo,
 )
 from shop.media.proxy import (
     RedirectInfo,
+    fetch_chat_photo,
     fetch_media_bytes,
     plan_source,
 )
@@ -45,7 +47,9 @@ __all__ = [
     "replace_media",
     "delete_media",
     "mark_broken",
+    "upload_chat_photo",
     "RedirectInfo",
     "fetch_media_bytes",
+    "fetch_chat_photo",
     "plan_source",
 ]

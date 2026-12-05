@@ -90,6 +90,23 @@ export const handlers = [
     msgs.push(m);
     return json(m);
   }),
+  http.post("/api/orders/:number/messages/photo", async ({ params }) => {
+    const msgs = ensureChat(String(params.number));
+    if (!msgs) return notFound();
+    const author: "buyer" | "owner" = state.role === "owner" ? "owner" : "buyer";
+    // Заглушка фото: inline-SVG data-URL (без бэкенда <img> должен что-то показать).
+    const photo =
+      "data:image/svg+xml;utf8," +
+      encodeURIComponent(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='260' height='180'>" +
+          "<rect width='100%' height='100%' fill='#EADFCB'/>" +
+          "<text x='50%' y='50%' fill='#8A7A5C' font-size='14' text-anchor='middle'>Фото</text>" +
+          "</svg>",
+      );
+    const m = { id: "m-" + Math.random().toString(36).slice(2, 8), author, text: "", is_system: false, created_at: new Date().toISOString(), photo_url: photo };
+    msgs.push(m);
+    return json(m);
+  }),
   http.post("/api/owner/orders/:number/payment-details", async ({ params }) => {
     const msgs = ensureChat(String(params.number));
     if (!msgs) return notFound();

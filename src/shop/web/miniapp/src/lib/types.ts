@@ -123,6 +123,8 @@ export interface ChatMessage {
   text: string;
   is_system: boolean;
   created_at: string;
+  /** Подписанный URL фото (<img src>); отсутствует у текстовых сообщений. */
+  photo_url?: string;
 }
 
 export interface ChatMessagesResponse {

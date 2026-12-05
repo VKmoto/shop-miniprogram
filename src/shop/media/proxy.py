@@ -297,3 +297,64 @@ async def fetch_media_bytes(
         return RedirectInfo(url=url)
 
     return None
+
+
+# ------------------------------------------------------------------ фото в чате
+# Отдельный кэш: ключ — id сообщения чата, а не id строки ProductMedia (у фото
+# чата нет своей таблицы, идентификатор лежит прямо в OrderMessage).
+_chat_photo_cache: dict[int, tuple[float, bytes, str]] = {}
+
+
+def clear_chat_photo_cache() -> None:
+    _chat_photo_cache.clear()
+
+
+async def fetch_chat_photo(
+    app_or_deps: Any,
+    message_id: int,
+    media: Any,
+    *,
+    platform: str = "telegram",
+) -> Union[tuple[bytes, str], RedirectInfo, None]:
+    """Отдать фото из чата по его идентификаторам (tg_file_id / max_token).
+
+    `media` — dict/объект с ключами tg_file_id/max_token (их читает хендлер из
+    OrderMessage). Логика выгрузки та же, что у товарного /media (TG — байты,
+    MAX — 302 на свежую ссылку), но источник — фото сообщения, а не ProductMedia.
+    """
+    deps = _deps_from_app(app_or_deps)
+    plan = plan_source(media, platform)
+    mode = plan.get("mode")
+
+    if mode == "tg_file":
+        file_id = plan["file_id"]
+        hit = _chat_photo_cache.get(message_id)
+        if hit and hit[0] > time.monotonic():
+            return hit[1], hit[2]
+        if deps.tg_bot is None:
+            return None
+        try:
+            data = await deps.fetch_tg(deps.tg_bot, file_id)
+        except Exception:
+            return None
+        if not data:
+            return None
+        content_type = detect_content_type(data)
+        if len(_chat_photo_cache) >= _TG_CACHE_MAX:
+            _chat_photo_cache.clear()
+        _chat_photo_cache[message_id] = (time.monotonic() + _TG_CACHE_TTL_S, data, content_type)
+        return data, content_type
+
+    if mode == "max_token":
+        token = plan["token"]
+        if deps.max_client is None:
+            return None
+        try:
+            url = await deps.fetch_max(deps.max_client, token)
+        except Exception:
+            url = None
+        if not url:
+            return None
+        return RedirectInfo(url=url)
+
+    return None

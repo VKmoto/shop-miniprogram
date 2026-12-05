@@ -26,15 +26,29 @@ async def add_message(
     text: str,
     author_id: str = "",
     is_system: bool = False,
+    photo_tg_file_id: Optional[str] = None,
+    photo_max_token: Optional[str] = None,
+    photo_platform: Optional[str] = None,
 ) -> OrderMessage:
-    """Добавить сообщение в чат заказа. Возвращает сохранённый объект (flush)."""
+    """Добавить сообщение в чат заказа. Возвращает сохранённый объект (flush).
+
+    Фото передаётся идентификаторами (фото физически в мессенджере): заполняем
+    photo_* поля. Сообщение может быть и с текстом, и с фото, и только с фото.
+    """
     msg = OrderMessage(
         order_id=order_id, author=author, text=text or "",
         author_id=author_id, is_system=is_system,
+        photo_tg_file_id=photo_tg_file_id, photo_max_token=photo_max_token,
+        photo_platform=photo_platform,
     )
     session.add(msg)
     await session.flush()
     return msg
+
+
+async def get_message(session: AsyncSession, message_id: int) -> Optional[OrderMessage]:
+    """Загрузить сообщение по id (для отдачи фото чата)."""
+    return await session.get(OrderMessage, message_id)
 
 
 async def list_messages(session: AsyncSession, order_id: int) -> list[OrderMessage]:

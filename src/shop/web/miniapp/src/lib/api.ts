@@ -150,6 +150,14 @@ export const api = {
     post<ChatMessage>(`/api/orders/${encodeURIComponent(number)}/messages`, {
       text,
     }),
+  orderSendPhoto: (number: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<ChatMessage>(
+      `/api/orders/${encodeURIComponent(number)}/messages/photo`,
+      { method: "POST", body: form },
+    );
+  },
 
   /* ---------------- Owner ---------------- */
 

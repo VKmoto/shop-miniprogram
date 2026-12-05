@@ -84,13 +84,18 @@ async def create_order_card(session: AsyncSession, order: Order) -> OrderMessage
 
 async def add_user_message(
     session: AsyncSession, order: Order, *, author: str, text: str, author_id: str = "",
+    photo_tg_file_id: Optional[str] = None, photo_max_token: Optional[str] = None,
+    photo_platform: Optional[str] = None,
 ) -> OrderMessage:
-    """Сообщение от участника (buyer|owner). Пустой текст не пишем."""
+    """Сообщение от участника (buyer|owner). Пустой текст без фото не пишем."""
     text = (text or "").strip()
-    if not text:
+    has_photo = bool(photo_tg_file_id or photo_max_token)
+    if not text and not has_photo:
         raise ValueError("пустое сообщение")
     return await chat_repo.add_message(
         session, order.id, author=author, text=text[:4000], author_id=author_id,
+        photo_tg_file_id=photo_tg_file_id, photo_max_token=photo_max_token,
+        photo_platform=photo_platform,
     )
 
 
@@ -109,10 +114,16 @@ async def send_payment_details(
 
 def message_view(m: OrderMessage) -> dict:
     """JSON-форма сообщения для мини-аппа (front ждёт стабильные поля)."""
-    return {
+    v: dict = {
         "id": str(m.id),
         "author": m.author,
         "text": m.text,
         "is_system": bool(m.is_system),
         "created_at": m.created_at.isoformat() if m.created_at else "",
     }
+    # Фото (если есть): отдаём подписанный URL для <img src>, id не перебираем.
+    # getattr с дефолтом — чтобы безопасные тестовые объекты без фото-полей не падали.
+    if getattr(m, "photo_tg_file_id", None) or getattr(m, "photo_max_token", None):
+        from shop.kit.signed_url import photo_url
+        v["photo_url"] = photo_url(int(m.id), getattr(m, "photo_platform", None) or "telegram")
+    return v

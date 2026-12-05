@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   ChatCenteredDots,
+  ImageSquare,
   PaperPlaneRight,
   Receipt,
 } from "@phosphor-icons/react";
@@ -34,6 +35,7 @@ export function ChatThread({ number, me }: ChatThreadProps) {
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
   const seq = useRef(0);
 
   const load = useCallback(
@@ -118,6 +120,25 @@ export function ChatThread({ number, me }: ChatThreadProps) {
     }
   }, [append, busy, number]);
 
+  const sendPhoto = useCallback(
+    async (file: File) => {
+      if (busy) return;
+      setBusy(true);
+      try {
+        const m = await api.orderSendPhoto(number, file);
+        append(m);
+        hapticNotify("success");
+      } catch (e) {
+        hapticNotify("error");
+        if (e instanceof ApiRequestError && e.message) alert(e.message);
+      } finally {
+        setBusy(false);
+        if (fileRef.current) fileRef.current.value = "";
+      }
+    },
+    [append, busy, number],
+  );
+
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // Enter — отправить, Shift+Enter — перенос строки (удобно на десктопе).
     if (e.key === "Enter" && !e.shiftKey) {
@@ -177,7 +198,7 @@ export function ChatThread({ number, me }: ChatThreadProps) {
           m.is_system ? (
             <SystemBubble key={m.id} text={m.text} createdAt={m.created_at} />
           ) : (
-            <Bubble key={m.id} text={m.text} mine={m.author === me} createdAt={m.created_at} />
+            <Bubble key={m.id} text={m.text} photoUrl={m.photo_url} mine={m.author === me} createdAt={m.created_at} />
           ),
         )}
         <div ref={bottomRef} />
@@ -216,6 +237,40 @@ export function ChatThread({ number, me }: ChatThreadProps) {
           </Button>
         ) : null}
         <div style={{ display: "flex", alignItems: "flex-end", gap: 8 }}>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            aria-label="Прикрепить фото"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void sendPhoto(f);
+            }}
+            style={{ display: "none" }}
+          />
+          <button
+            type="button"
+            aria-label="Прикрепить фото"
+            disabled={busy}
+            onClick={() => fileRef.current?.click()}
+            className="pressable"
+            style={{
+              width: 48,
+              height: 48,
+              flexShrink: 0,
+              border: 0,
+              borderRadius: "var(--radius-sm)",
+              background: "var(--surface-2)",
+              color: "var(--text-muted)",
+              cursor: busy ? "default" : "pointer",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              touchAction: "manipulation",
+            }}
+          >
+            <ImageSquare size={20} weight="duotone" />
+          </button>
           <textarea
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -284,7 +339,7 @@ export function ChatThread({ number, me }: ChatThreadProps) {
   );
 }
 
-function Bubble({ text, mine, createdAt }: { text: string; mine: boolean; createdAt: string }) {
+function Bubble({ text, photoUrl, mine, createdAt }: { text: string; photoUrl?: string; mine: boolean; createdAt: string }) {
   return (
     <div style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start" }}>
       <div
@@ -303,6 +358,20 @@ function Bubble({ text, mine, createdAt }: { text: string; mine: boolean; create
           wordBreak: "break-word",
         }}
       >
+        {photoUrl ? (
+          <img
+            src={photoUrl}
+            alt={text || "Фото"}
+            loading="lazy"
+            style={{
+              display: "block",
+              width: "100%",
+              maxWidth: 260,
+              borderRadius: "var(--radius-1)",
+              marginBottom: text ? 6 : 0,
+            }}
+          />
+        ) : null}
         {text}
         <div
           style={{

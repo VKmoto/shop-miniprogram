@@ -219,3 +219,49 @@ async def mark_broken(
     """
     async with database.session() as session:
         return await media_repo.set_broken(session, media_id, broken)
+
+
+async def upload_chat_photo(
+    *,
+    data: bytes,
+    filename: str,
+    platform: str,
+    owner_chat_id: Optional[str] = None,
+    adapter: Any = None,
+) -> dict:
+    """Загрузить фото в чат: байты транзитом в мессенджер, возвращаем ТОЛЬКО id.
+
+    Отличие от товарной загрузки: ничего не пишем в ProductMedia — идентификатор
+    потом ложится в строку OrderMessage.photo_*. Байты у нас не хранятся (SPEC §2.5),
+    поэтому этот путь — единственный для фото в чате. Бросает MediaUploadError при
+    невалидном файле/сбое мессенджера.
+    """
+    _validate("photo", data, filename)
+
+    if owner_chat_id is None:
+        from shop.bot.notify import owner_chat_id as _owner_chat_id
+        owner_chat_id = _owner_chat_id(platform)
+
+    owns_adapter = adapter is None
+    if adapter is None:
+        adapter = _make_adapter(platform)
+    try:
+        try:
+            ref = await adapter.upload_media(data, filename, "photo", owner_chat_id)
+        except NotImplementedError as exc:
+            raise MediaUploadError(f"эта платформа пока не умеет фото: {exc}") from exc
+        except MediaUploadError:
+            raise
+        except Exception as exc:
+            raise MediaUploadError(f"не удалось загрузить фото в {platform}: {exc}") from exc
+    finally:
+        if owns_adapter:
+            close = getattr(adapter, "close", None)
+            if callable(close):
+                await close()
+
+    tg_file_id = getattr(ref, "tg_file_id", None)
+    max_token = getattr(ref, "max_token", None)
+    if not tg_file_id and not max_token:
+        raise MediaUploadError("мессенджер не вернул идентификатор файла")
+    return {"kind": "photo", "tg_file_id": tg_file_id, "max_token": max_token}

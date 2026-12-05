@@ -212,6 +212,12 @@ class OrderMessage(Base):
     author_id: Mapped[Optional[str]] = mapped_column(String(64), default="")  # внешний id
     text: Mapped[str] = mapped_column(Text, default="")
     is_system: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Фото в чате (Этап «чат»): байты транзитом ушли в мессенджер, здесь только
+    # идентификатор (SPEC §2.5 «медиа не в нашей базе»). Отдача — по подписанному
+    # токену (id сообщения последовательны → их нельзя перебирать).
+    photo_tg_file_id: Mapped[Optional[str]] = mapped_column(Text)
+    photo_max_token: Mapped[Optional[str]] = mapped_column(Text)
+    photo_platform: Mapped[Optional[str]] = mapped_column(String(16))  # telegram|max
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
