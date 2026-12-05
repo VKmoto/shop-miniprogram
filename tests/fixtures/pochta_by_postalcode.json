@@ -1,0 +1,298 @@
+[ {
+  "address" : {
+    "addressGuid" : "c7093e85-9072-479d-a3cc-1951466ce5ac",
+    "fullAddress" : "обл Тверская, г Тверь, ул Советская, дом 31",
+    "houseNumber" : "31",
+    "region" : "Тверская обл",
+    "regionAndDistrict" : "Тверская обл",
+    "settlementOrCity" : "Тверь",
+    "settlementTypeOrCityType" : "г",
+    "shortAddress" : "Советская ул, 31",
+    "streetName" : "Советская",
+    "streetType" : "ул"
+  },
+  "addressSource" : "Советская ул, 31",
+  "businessFilters" : [ {
+    "filterGroupId" : "BUSINESS_SERVICES",
+    "filters" : [ {
+      "filterId" : "LEGAL_ENTITIES_SERVICE_CENTER",
+      "filterType" : "BUSINESS_SERVICES",
+      "title" : "Центр обслуживания юридических лиц"
+    } ],
+    "showTitle" : true,
+    "title" : "Услуги для бизнеса"
+  } ],
+  "corporateClients" : [ ],
+  "eas4" : true,
+  "holidays" : [ ],
+  "individualFilters" : [ {
+    "filterGroupId" : "LETTERS_AND_MAIL",
+    "filters" : [ {
+      "filterId" : "OPS",
+      "filterType" : "LETTERS_AND_MAIL",
+      "title" : "Отделения почтовой связи"
+    } ],
+    "showTitle" : true,
+    "title" : "Письма и посылки"
+  } ],
+  "isClosed" : false,
+  "isTemporaryClosed" : false,
+  "latitude" : "56.858452",
+  "longitude" : "35.920792",
+  "oktmo" : "28701000001",
+  "oktmoName" : "г Тверь",
+  "online" : true,
+  "opsService" : [ ],
+  "phones" : [ {
+    "phoneNumber" : "1000000",
+    "phoneTownCode" : "800",
+    "phoneIsFax" : false,
+    "phoneTypeCode" : 5,
+    "phoneTypeName" : "Прочее"
+  } ],
+  "postalCode" : "170000",
+  "serviceGroups" : [ ],
+  "settlement" : "Тверь",
+  "typeCode" : "П",
+  "typeId" : 20,
+  "vacancies" : [ ],
+  "windowsCount" : 1,
+  "workingHours" : [ {
+    "beginWorkTime" : "08:00",
+    "endWorkTime" : "17:00",
+    "lunches" : [ {
+      "beginLunchTime" : "12:00",
+      "endLunchTime" : "13:00"
+    } ],
+    "weekDayId" : 1
+  }, {
+    "beginWorkTime" : "08:00",
+    "endWorkTime" : "17:00",
+    "lunches" : [ {
+      "beginLunchTime" : "12:00",
+      "endLunchTime" : "13:00"
+    } ],
+    "weekDayId" : 2
+  }, {
+    "beginWorkTime" : "08:00",
+    "endWorkTime" : "17:00",
+    "lunches" : [ {
+      "beginLunchTime" : "12:00",
+      "endLunchTime" : "13:00"
+    } ],
+    "weekDayId" : 3
+  }, {
+    "beginWorkTime" : "08:00",
+    "endWorkTime" : "17:00",
+    "lunches" : [ {
+      "beginLunchTime" : "12:00",
+      "endLunchTime" : "13:00"
+    } ],
+    "weekDayId" : 4
+  }, {
+    "beginWorkTime" : "08:00",
+    "endWorkTime" : "17:00",
+    "lunches" : [ {
+      "beginLunchTime" : "12:00",
+      "endLunchTime" : "13:00"
+    } ],
+    "weekDayId" : 5
+  }, {
+    "lunches" : [ ],
+    "weekDayId" : 6
+  }, {
+    "lunches" : [ ],
+    "weekDayId" : 7
+  } ]
+}, {
+  "address" : {
+    "addressGuid" : "c7093e85-9072-479d-a3cc-1951466ce5ac",
+    "fullAddress" : "обл Тверская, г Тверь, ул Советская, дом 31",
+    "houseNumber" : "31",
+    "region" : "Тверская обл",
+    "regionAndDistrict" : "Тверская обл",
+    "settlementOrCity" : "Тверь",
+    "settlementTypeOrCityType" : "г",
+    "shortAddress" : "Советская ул, 31",
+    "streetName" : "Советская",
+    "streetType" : "ул"
+  },
+  "addressSource" : "Советская ул, 31",
+  "corporateClients" : [ ],
+  "eas4" : true,
+  "holidays" : [ ],
+  "isClosed" : false,
+  "isTemporaryClosed" : false,
+  "latitude" : "56.858452",
+  "longitude" : "35.920792",
+  "online" : false,
+  "opsService" : [ {
+    "filterGroupId" : "BOOKING_AND_WORKING_TIME",
+    "filters" : [ {
+      "filterId" : "WORKING_ROUND_THE_CLOCK",
+      "filterType" : "BOOKING_AND_WORKING_TIME",
+      "title" : "Круглосуточно"
+    }, {
+      "filterId" : "WORKING_ON_WEEKENDS",
+      "filterType" : "BOOKING_AND_WORKING_TIME",
+      "title" : "Работает в выходные"
+    } ],
+    "showTitle" : true,
+    "title" : "Запись и режим работы"
+  }, {
+    "filterGroupId" : "LETTERS_AND_MAIL",
+    "filters" : [ {
+      "filterId" : "OPS",
+      "filterType" : "LETTERS_AND_MAIL",
+      "title" : "Отделения почтовой связи"
+    } ],
+    "showTitle" : true,
+    "title" : "Письма и посылки"
+  } ],
+  "phones" : [ {
+    "phoneNumber" : "1000000",
+    "phoneTownCode" : "800",
+    "phoneIsFax" : false,
+    "phoneTypeCode" : 5,
+    "phoneTypeName" : "Прочее"
+  } ],
+  "postalCode" : "170963",
+  "serviceGroups" : [ ],
+  "settlement" : "Тверь",
+  "typeCode" : "УЧАСТОК",
+  "typeId" : 39,
+  "windowsCount" : 1,
+  "workingHours" : [ {
+    "beginWorkTime" : "00:00",
+    "endWorkTime" : "00:00",
+    "lunches" : [ ],
+    "weekDayId" : 1
+  }, {
+    "beginWorkTime" : "00:00",
+    "endWorkTime" : "00:00",
+    "lunches" : [ ],
+    "weekDayId" : 2
+  }, {
+    "beginWorkTime" : "00:00",
+    "endWorkTime" : "00:00",
+    "lunches" : [ ],
+    "weekDayId" : 3
+  }, {
+    "beginWorkTime" : "00:00",
+    "endWorkTime" : "00:00",
+    "lunches" : [ ],
+    "weekDayId" : 4
+  }, {
+    "beginWorkTime" : "00:00",
+    "endWorkTime" : "00:00",
+    "lunches" : [ ],
+    "weekDayId" : 5
+  }, {
+    "beginWorkTime" : "00:00",
+    "endWorkTime" : "00:00",
+    "lunches" : [ ],
+    "weekDayId" : 6
+  }, {
+    "beginWorkTime" : "00:00",
+    "endWorkTime" : "00:00",
+    "lunches" : [ ],
+    "weekDayId" : 7
+  } ]
+}, {
+  "address" : {
+    "addressGuid" : "c7093e85-9072-479d-a3cc-1951466ce5ac",
+    "fullAddress" : "обл Тверская, г Тверь, ул Советская, дом 31",
+    "houseNumber" : "31",
+    "region" : "Тверская обл",
+    "regionAndDistrict" : "Тверская обл",
+    "settlementOrCity" : "Тверь",
+    "settlementTypeOrCityType" : "г",
+    "shortAddress" : "Советская ул, 31",
+    "streetName" : "Советская",
+    "streetType" : "ул"
+  },
+  "addressSource" : "Советская ул, 31",
+  "corporateClients" : [ ],
+  "eas4" : true,
+  "holidays" : [ ],
+  "isClosed" : false,
+  "isTemporaryClosed" : false,
+  "latitude" : "56.858452",
+  "longitude" : "35.920792",
+  "online" : false,
+  "opsService" : [ {
+    "filterGroupId" : "LETTERS_AND_MAIL",
+    "filters" : [ {
+      "filterId" : "OPS",
+      "filterType" : "LETTERS_AND_MAIL",
+      "title" : "Отделения почтовой связи"
+    } ],
+    "showTitle" : true,
+    "title" : "Письма и посылки"
+  } ],
+  "phones" : [ {
+    "phoneNumber" : "349502",
+    "phoneTownCode" : "4822",
+    "phoneIsFax" : false,
+    "phoneTypeCode" : 11,
+    "phoneTypeName" : "Отдел эксплуатации"
+  }, {
+    "phoneNumber" : "1000000",
+    "phoneTownCode" : "800",
+    "phoneIsFax" : false,
+    "phoneTypeCode" : 52
+  } ],
+  "postalCode" : "170970",
+  "serviceGroups" : [ ],
+  "settlement" : "Тверь",
+  "typeCode" : "ТИ",
+  "typeId" : 43,
+  "windowsCount" : 1,
+  "workingHours" : [ {
+    "beginWorkTime" : "08:30",
+    "endWorkTime" : "17:45",
+    "lunches" : [ {
+      "beginLunchTime" : "12:30",
+      "endLunchTime" : "13:30"
+    } ],
+    "weekDayId" : 1
+  }, {
+    "beginWorkTime" : "08:30",
+    "endWorkTime" : "17:45",
+    "lunches" : [ {
+      "beginLunchTime" : "12:30",
+      "endLunchTime" : "13:30"
+    } ],
+    "weekDayId" : 2
+  }, {
+    "beginWorkTime" : "08:30",
+    "endWorkTime" : "17:45",
+    "lunches" : [ {
+      "beginLunchTime" : "12:30",
+      "endLunchTime" : "13:30"
+    } ],
+    "weekDayId" : 3
+  }, {
+    "beginWorkTime" : "08:30",
+    "endWorkTime" : "17:45",
+    "lunches" : [ {
+      "beginLunchTime" : "12:30",
+      "endLunchTime" : "13:30"
+    } ],
+    "weekDayId" : 4
+  }, {
+    "beginWorkTime" : "08:30",
+    "endWorkTime" : "16:30",
+    "lunches" : [ {
+      "beginLunchTime" : "12:30",
+      "endLunchTime" : "13:30"
+    } ],
+    "weekDayId" : 5
+  }, {
+    "lunches" : [ ],
+    "weekDayId" : 6
+  }, {
+    "lunches" : [ ],
+    "weekDayId" : 7
+  } ]
+} ]

@@ -1,0 +1,198 @@
+{
+  "postOfficeLocations" : [ ],
+  "postOffices" : [ {
+    "address" : {
+      "addressGuid" : "14350c7b-c770-4e75-8ca6-ade42362f301",
+      "district" : "Торжокский р-н",
+      "fullAddress" : "обл Тверская, р-н Торжокский, д Пирогово, ул Надежды, дом 1",
+      "houseNumber" : "1",
+      "region" : "Тверская обл",
+      "regionAndDistrict" : "Тверская обл Торжокский р-н",
+      "settlementOrCity" : "Пирогово",
+      "settlementTypeOrCityType" : "д",
+      "shortAddress" : "Надежды ул, 1",
+      "streetName" : "Надежды",
+      "streetType" : "ул"
+    },
+    "addressSource" : "Надежды ул, 1",
+    "availability" : {
+      "servicesConclusion" : "CONDITIONALLY",
+      "servicesPhone" : "8(800)1000000",
+      "servicesMail" : "dsreda@russianpost.ru",
+      "conclusionForHearingDisability" : "CONDITIONALLY",
+      "conclusionForMusculoskeletalDisability" : "CONDITIONALLY",
+      "conclusionForVisionDisability" : "CONDITIONALLY"
+    },
+    "corporateClients" : [ ],
+    "eas4" : true,
+    "holidays" : [ {
+      "beginWorkTime" : "09:00",
+      "date" : "2026-12-30",
+      "endWorkTime" : "15:00",
+      "lunches" : [ {
+        "beginLunchTime" : "13:00",
+        "endLunchTime" : "14:00"
+      } ],
+      "weekDayId" : 3,
+      "weekDayName" : "среда"
+    }, {
+      "date" : "2026-12-31",
+      "weekDayId" : 4,
+      "weekDayName" : "четверг"
+    } ],
+    "isClosed" : false,
+    "isTemporaryClosed" : false,
+    "latitude" : "56.894548",
+    "longitude" : "35.081035",
+    "online" : true,
+    "opsService" : [ {
+      "filterGroupId" : "LETTERS_AND_MAIL",
+      "filters" : [ {
+        "description" : "Получение посылок и заказных писем без предъявления паспорта (при наличии простой электронной подписи)",
+        "filterId" : "ACCELERATION_RECEIPT_OF_PARCELS",
+        "filterType" : "LETTERS_AND_MAIL",
+        "link" : "https://passport.pochta.ru/activate/ops",
+        "title" : "Ускоренное получение посылок"
+      }, {
+        "description" : "Оформление и оплата посылки онлайн, чтобы сдать ее без очереди в любом отделении Почты",
+        "filterId" : "SENDING_PARCELS_WITHOUT_A_QUEUE",
+        "filterType" : "LETTERS_AND_MAIL",
+        "link" : "https://www.pochta.ru/parcels",
+        "title" : "Отправка посылок без очереди"
+      }, {
+        "description" : "Привезём посылку на дом в удобный день с 8 до 16 часов.",
+        "filterId" : "POSTMAN_AND_COURIER_DELIVERY",
+        "filterType" : "LETTERS_AND_MAIL",
+        "link" : "https://www.pochta.ru/support/post-rules/home-delivery",
+        "title" : "Доставка в удобный день"
+      }, {
+        "description" : "Доставка посылок курьерской службой EMS. Курьер заберет посылку в удобном месте, упакует ее, если необходимо, и доставит получателю лично в руки.",
+        "filterId" : "EMS_LETTERS",
+        "filterType" : "LETTERS_AND_MAIL",
+        "link" : "https://www.pochta.ru/emspost/",
+        "title" : "Прием и вручение EMS отправлений"
+      }, {
+        "filterId" : "OPS",
+        "filterType" : "LETTERS_AND_MAIL",
+        "title" : "Отделения почтовой связи"
+      } ],
+      "showTitle" : true,
+      "title" : "Письма и посылки"
+    }, {
+      "filterGroupId" : "PAYMENTS_AND_TRANSFERS",
+      "filters" : [ {
+        "description" : "Оплата жилищно-коммунальных услуг.",
+        "filterId" : "PAYMNET_FOR_HOUSING_AND_COMMUNAL_SERVICES",
+        "filterType" : "PAYMENTS_AND_TRANSFERS",
+        "link" : "https://www.pochta.ru/finance",
+        "title" : "Оплата ЖКУ"
+      }, {
+        "description" : "Оплата услуг мобильной связи и интернета.",
+        "filterId" : "PAYMENT_FOR_MOBILE_AND_INTERNET",
+        "filterType" : "PAYMENTS_AND_TRANSFERS",
+        "link" : "https://www.pochta.ru/finance",
+        "title" : "Оплата мобильной связи и интернета"
+      }, {
+        "description" : "Оплата штрафов ГИБДД, административных штрафов и судебных задолженностей.",
+        "filterId" : "PAYMENT_OF_FINES",
+        "filterType" : "PAYMENTS_AND_TRANSFERS",
+        "link" : "https://www.pochta.ru/finance",
+        "title" : "Оплата штрафов"
+      }, {
+        "description" : "Отправка почтовых переводов по России и миру.",
+        "filterId" : "TRANSFERS_OF_MONEY",
+        "filterType" : "PAYMENTS_AND_TRANSFERS",
+        "link" : "https://www.pochta.ru/finance",
+        "title" : "Денежные переводы"
+      } ],
+      "showTitle" : true,
+      "title" : "Платежи и переводы"
+    }, {
+      "filterGroupId" : "OTHER_SERVICE",
+      "filters" : [ {
+        "description" : "Оформление подписки на печатные газеты и журналы, в том числе на иностранных языках.",
+        "filterId" : "NEWSPAPER_AND_MAGAZIN_SUBSCRIPTION",
+        "filterType" : "OTHER_SERVICE",
+        "link" : "https://www.pochta.ru/support/subscription/common-info",
+        "title" : "Подписка на газеты и журналы"
+      }, {
+        "description" : "Отправка телеграмм с возможностью оформить уведомление о вручении и копию телеграммы.",
+        "filterId" : "TELEGRAMS_SENDING",
+        "filterType" : "OTHER_SERVICE",
+        "link" : "https://telegramma.pochta.ru/",
+        "title" : "Отправка телеграмм"
+      } ],
+      "showTitle" : true,
+      "title" : "Прочие услуги"
+    } ],
+    "phones" : [ {
+      "phoneNumber" : "1000000",
+      "phoneTownCode" : "800",
+      "phoneIsFax" : false,
+      "phoneTypeCode" : 5,
+      "phoneTypeName" : "Прочее"
+    } ],
+    "postalCode" : "172067",
+    "serviceGroups" : [ {
+      "serviceId" : 2101,
+      "serviceCode" : "1000000",
+      "serviceName" : "Почтовые услуги",
+      "level" : 0,
+      "subServices" : [ ]
+    }, {
+      "serviceId" : 2259,
+      "serviceCode" : "2000000",
+      "serviceName" : "Финансовые услуги",
+      "level" : 0,
+      "subServices" : [ ]
+    }, {
+      "serviceId" : 2315,
+      "serviceCode" : "3000000",
+      "serviceName" : "Коммерческие услуги",
+      "level" : 0,
+      "subServices" : [ ]
+    } ],
+    "settlement" : "Пирогово",
+    "typeCode" : "СОПС",
+    "typeId" : 9,
+    "windowsCount" : 1,
+    "workingHours" : [ {
+      "beginWorkTime" : "09:00",
+      "endWorkTime" : "16:00",
+      "lunches" : [ {
+        "beginLunchTime" : "13:00",
+        "endLunchTime" : "14:00"
+      } ],
+      "weekDayId" : 1
+    }, {
+      "lunches" : [ ],
+      "weekDayId" : 2
+    }, {
+      "beginWorkTime" : "09:00",
+      "endWorkTime" : "16:00",
+      "lunches" : [ {
+        "beginLunchTime" : "13:00",
+        "endLunchTime" : "14:00"
+      } ],
+      "weekDayId" : 3
+    }, {
+      "lunches" : [ ],
+      "weekDayId" : 4
+    }, {
+      "beginWorkTime" : "09:00",
+      "endWorkTime" : "16:00",
+      "lunches" : [ {
+        "beginLunchTime" : "13:00",
+        "endLunchTime" : "14:00"
+      } ],
+      "weekDayId" : 5
+    }, {
+      "lunches" : [ ],
+      "weekDayId" : 6
+    }, {
+      "lunches" : [ ],
+      "weekDayId" : 7
+    } ]
+  } ],
+  "totalCount" : 2
+}

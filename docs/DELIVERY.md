@@ -53,3 +53,53 @@ SMAPI (smapi.ru/smapi.dev) — с этой машины недоступны, т
 
 Коннектор в коде — интерфейс `DeliveryProvider { get_rates(address), create_order(order) }`
 (реализация `manual` в v1; `cdek`/`pochta` — позже, env `DELIVERY_PROVIDER`).
+
+## Открытые эндпоинты выбора ПВЗ/отделений (подтверждено запросами 2026-12-05)
+
+Решение владельца: у СДЭК — открытый виджет; у Почты — пользователь пишет населённый
+пункт, затем кнопками выбирает отделение и закрепляет выбор; остальные способы — текстом.
+Разведка (curl + Ego-браузер в живом профиле) подтвердила, что выбор ПВЗ/отделений обеих
+служб доступен **без ключей и без договора** — нужен только геокодер «город→координаты».
+
+**Почта России** (все `POST`, `Content-Type: application/json`, без авторизации, ответ — JSON):
+- `https://www.pochta.ru/suggestions/v2/postoffices.find-from-rectangle` — прямоугольник→отделения.
+  Тело: `{"extFilters":["NOT_TEMPORARY_CLOSED","NOT_PRIVATE","NOT_CLOSED","ONLY_ATI"],
+  "topLeftPoint":{"latitude":..,"longitude":..},"bottomRightPoint":{..},"precision":42,
+  "onlyCoordinate":false,"offset":0,"limit":10000}`. Проверено HTTP 200 (Тверь).
+- `https://www.pochta.ru/suggestions/v2/postoffice.find-nearest-by-postalcode-vacancies` —
+  индекс→ближайшие. Тело: `{"postalCode":"170000","filters":[],"limit":10,"radius":50,
+  "offset":0}`. Поля: `address.fullAddress/shortAddress`, `postalCode`, `latitude`,
+  `longitude`, `workingHours`, `isClosed`, `isTemporaryClosed`. HTTP 200.
+- `https://www.pochta.ru/api/suggestions/api/v2/suggestion.find-addresses` — текст→адрес
+  (подсказки). Тело: `{"query":"Тверь","limit":5,"language":"RUSSIAN",
+  "mailDirection":"ALL","fromBound":"REGION"}`. **Координат НЕ отдаёт** — годится только для
+  автодополнения/индексов, не для центра города.
+
+**СДЭК** (открыто, без ключей):
+- Встраиваемый виджет `widget.cdek.ru` (v4.x, `@cdek-it/widget@4` с jsDelivr) — по решению
+  владельца для выбора ПВЗ. Создаётся как `new CDEKWidget({root, apiKey, onChoose, ...})`;
+  колбэк `onChoose(...)` → `args[2].code` = код ПВЗ. Внутри тянет Яндекс-карты.
+- Низкоуровневый `GET https://widget.cdek.ru/service.php?...&action=byCoordinate&
+  latitude_right_top=..&longitude_right_top=..&latitude_left_bottom=..&longitude_left_bottom=..&is_handout=true`
+  — отдаёт ПВЗ прямоугольником БЕЗ ключей (снимали живой сетью виджета). Поля: `code`, `name`,
+  `address_comment`, `work_time`, `phones`, `type`, `have_cash`, `allowed_cod`, фото.
+  (Тот же путь даёт единый UX «кнопками» и для СДЭК, если откажемся от iframe-виджета.)
+
+**Геокодер «название→координаты центра»** (нужен, чтобы построить прямоугольник):
+- OSM Nominatim `https://nominatim.openstreetmap.org/search?q=<город>&format=json&limit=1&countrycodes=ru`
+  — **без ключа**, работает с этой машины (Тверь → 56.8587, 35.9208). Требует честный
+  `User-Agent`; лимит 1 req/s → кэшируем ответ на бэкенде.
+- (Резерв) Яндекс-геокодер enterprise.api-maps.yandex.ru — рабочий, но чужой ключ
+  `745ea1e7-…` с их страницы; в проде полагаться нельзя, нужен свой ключ.
+
+**Фикстуры** (живые ответы, для unit-парсеров): `tests/fixtures/pochta_find_from_rectangle.json`,
+`tests/fixtures/pochta_by_postalcode.json`, `tests/fixtures/pochta_find_addresses.json`.
+
+### Что из этого следует для кода (уточнение v1)
+1. Новый вариант доставки получает поле `kind`: `text` | `cdek` | `pochta` (старые = `text`).
+2. `kind:"cdek"` → в оформлении показываем виджет СДЭК; из `onChoose` берём `code`+адрес в `order.delivery`.
+3. `kind:"pochta"` → поле «город» → бэкенд: Nominatim→центр→прямоугольник→`find-from-rectangle`
+   → карточки отделений кнопками → выбор закрепляется в `order.delivery` (почтовый код+адрес).
+4. Прокси вызовов Почты/Nominatim идём через **бэкенд** (не из браузера): снимает CORS,
+   прячет User-Agent, кэширует геокодер и выдачу отделений.
+5. Прочие варианты (`kind:"text"`) — как сейчас (текст + матрица + комментарий).
