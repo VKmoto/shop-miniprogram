@@ -924,8 +924,9 @@ async def owner_create_category(request: web.Request) -> web.Response:
         # дерево потеряет ветку (category_tree считает сирот корнями)
         if parent_id is not None and await catalog_repo.get_category(session, parent_id) is None:
             return _err(400, "bad_request", "Родительский раздел не найден")
+        # эмодзи режем по VARCHAR(8): длинный составной эмодзи не должен ронять БД
         c = Category(name=name, parent_id=parent_id,
-                     emoji=str(body.get("emoji") or ""))
+                     emoji=str(body.get("emoji") or "")[:8])
         session.add(c)
         await session.flush()
         return web.json_response({"id": str(c.id)})
@@ -947,7 +948,7 @@ async def owner_update_category(request: web.Request) -> web.Response:
                 return _err(400, "bad_request", "Нужно название")
             c.name = name
         if "emoji" in body:
-            c.emoji = str(body["emoji"] or "")
+            c.emoji = str(body["emoji"] or "")[:8]  # VARCHAR(8) — см. owner_create_category
         await session.flush()
         return web.json_response({"ok": True})
 
