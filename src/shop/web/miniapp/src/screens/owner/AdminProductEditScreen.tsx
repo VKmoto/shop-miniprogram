@@ -6,8 +6,10 @@ import { hapticNotify } from "../../lib/host";
 import { AdminShell } from "./AdminShell";
 import { Button } from "../../components/Button";
 import { Field } from "../../components/Field";
+import { SelectField } from "../../components/SelectField";
 import { ScreenState } from "../../components/ScreenState";
 import { SkeletonText } from "../../components/Skeleton";
+import { categoryOptions } from "../../lib/categories";
 import type { OwnerProduct } from "../../lib/types";
 
 export function AdminProductEditScreen({ id }: { id: string }) {
@@ -49,8 +51,10 @@ function EditBody({
   const [description, setDescription] = useState(initial.description);
   const [price, setPrice] = useState(initial.price);
   const [stock, setStock] = useState(initial.stock === null ? "" : String(initial.stock));
+  const [categoryId, setCategoryId] = useState(initial.category_id);
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const { data: categories } = useApi(() => api.ownerCategories(), []);
 
   const priceOk = /^\d+(\.\d{1,2})?$/.test(price.trim());
   const valid = title.trim().length >= 2 && priceOk;
@@ -64,6 +68,7 @@ function EditBody({
         description: description.trim(),
         price: price.trim(),
         stock: stock.trim() === "" ? null : Number(stock.trim()),
+        category_id: categoryId,
       });
       hapticNotify("success");
       onSaved();
@@ -94,6 +99,13 @@ function EditBody({
     <div className="stack" style={{ gap: 16 }}>
       <div className="card stack" style={{ padding: 14, gap: 12 }}>
         <Field label="Название" required value={title} onChange={setTitle} />
+        <SelectField
+          label="Раздел"
+          value={categoryId}
+          onChange={setCategoryId}
+          options={categories ? categoryOptions(categories) : []}
+          emptyLabel={categories === undefined ? "Загрузка…" : "Без раздела"}
+        />
         <Field label="Описание" value={description} onChange={setDescription} multiline />
         <Field label="Цена, ₽" required inputMode="decimal" value={price} onChange={setPrice}
           error={price && !priceOk ? "Формат: 450.00" : undefined}

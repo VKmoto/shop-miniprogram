@@ -27,6 +27,8 @@ export interface Category {
   name: string;
   emoji: string;
   parent_id: string | null;
+  /** Товаров, висящих непосредственно на этом разделе (для админки). */
+  product_count?: number;
   children: Category[];
 }
 

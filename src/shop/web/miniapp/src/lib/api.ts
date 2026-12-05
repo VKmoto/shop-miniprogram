@@ -258,6 +258,14 @@ export const api = {
     parent_id: string | null;
     emoji: string;
   }) => post<{ id: string }>("/api/owner/categories", payload),
+  ownerPatchCategory: (
+    id: string,
+    payload: Partial<{ name: string; emoji: string }>,
+  ) => patch<{ ok: true }>(`/api/owner/categories/${encodeURIComponent(id)}`, payload),
+  ownerDeleteCategory: (id: string) =>
+    del<{ ok: true; deleted_products: number }>(
+      `/api/owner/categories/${encodeURIComponent(id)}`,
+    ),
 
   ownerPaymentDetails: () =>
     request<PaymentDetail[]>("/api/owner/payment-details"),

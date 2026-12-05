@@ -8,11 +8,26 @@ import { useRouter } from "../../router";
 import { AdminShell } from "./AdminShell";
 import { Button } from "../../components/Button";
 import { Field } from "../../components/Field";
+import { SelectField } from "../../components/SelectField";
 import { ListRow } from "../../components/ListRow";
 import { Modal } from "../../components/Modal";
 import { ScreenState } from "../../components/ScreenState";
 import { SkeletonList } from "../../components/Skeleton";
 import { EmptyState } from "../../components/EmptyState";
+import type { Category } from "../../lib/types";
+
+/** Плоский список дерева → опции селекта с отступами уровня. */
+function categoryOptions(cats: Category[]): { value: string; label: string }[] {
+  const out: { value: string; label: string }[] = [];
+  const walk = (list: Category[], depth: number) => {
+    for (const c of list) {
+      out.push({ value: c.id, label: `${"— ".repeat(depth)}${c.emoji ? `${c.emoji} ` : ""}${c.name}` });
+      walk(c.children ?? [], depth + 1);
+    }
+  };
+  walk(cats, 0);
+  return out;
+}
 
 export function AdminProductsScreen() {
   const router = useRouter();
@@ -76,7 +91,12 @@ function AddProductModal({ onClose, onCreated }: { onClose: () => void; onCreate
   const [description, setDescription] = useState("");
   const [price, setPrice] = useState("");
   const [stock, setStock] = useState("");
+  const [categoryId, setCategoryId] = useState("");
   const [busy, setBusy] = useState(false);
+
+  // дерево разделов тянем один раз при открытии — владелица выбирает сама
+  // (раньше товар молча попадал в первый попавшийся раздел)
+  const { data: categories } = useApi(() => api.ownerCategories(), []);
 
   const priceOk = /^\d+(\.\d{1,2})?$/.test(price.trim());
   const valid = title.trim().length >= 2 && priceOk;
@@ -85,12 +105,11 @@ function AddProductModal({ onClose, onCreated }: { onClose: () => void; onCreate
     if (!valid || busy) return;
     setBusy(true);
     try {
-      const cats = await api.ownerCategories().catch(() => []);
       await api.ownerCreateProduct({
         title: title.trim(),
         description: description.trim(),
         price: price.trim(),
-        category_id: cats[0]?.id ?? "",
+        category_id: categoryId,
         stock: stock.trim() === "" ? null : Number(stock.trim()),
       });
       hapticNotify("success");
@@ -107,6 +126,14 @@ function AddProductModal({ onClose, onCreated }: { onClose: () => void; onCreate
     <Modal open onClose={onClose} title="Новый товар">
       <div className="stack" style={{ gap: 12 }}>
         <Field label="Название" required value={title} onChange={setTitle} />
+        <SelectField
+          label="Раздел"
+          value={categoryId}
+          onChange={setCategoryId}
+          options={categories ? categoryOptions(categories) : []}
+          emptyLabel={categories === null ? "Загрузка…" : "Без раздела"}
+          hint="Разделы создают во вкладке «Разделы»."
+        />
         <Field label="Описание" value={description} onChange={setDescription} multiline />
         <Field label="Цена, ₽" required inputMode="decimal" value={price} onChange={setPrice}
           error={price && !priceOk ? "Формат: 450.00" : undefined} validate={(v) => (/^\d+(\.\d{1,2})?$/.test(v.trim()) ? null : "Формат: 450.00")} hint="Например 450.00" />

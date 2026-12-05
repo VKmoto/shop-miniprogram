@@ -824,7 +824,9 @@ async def owner_delete_product(request: web.Request) -> web.Response:
         p = await session.get(Product, pid)
         if p is None:
             return _err(404, "not_found", "Товар не найден")
-        await session.delete(p)
+        # не session.delete: товар может лежать в чьей-то корзине (cart_items
+        # без ondelete) или быть обложкой промо — репозиторий чистит ссылки сам
+        await catalog_repo.delete_products(session, [pid])
         await session.flush()
         return web.json_response({"ok": True})
 
@@ -905,7 +907,8 @@ async def owner_categories(request: web.Request) -> web.Response:
     database = request.app[DB_KEY]
     async with database.session() as session:
         cats = await catalog_repo.list_categories(session, only_active=False)
-        return web.json_response(S.category_tree(cats))
+        counts = await catalog_repo.product_counts_by_category(session)
+        return web.json_response(S.category_tree(cats, counts))
 
 
 async def owner_create_category(request: web.Request) -> web.Response:
@@ -916,11 +919,57 @@ async def owner_create_category(request: web.Request) -> web.Response:
         return _err(400, "bad_request", "Нужно название")
     database = request.app[DB_KEY]
     async with database.session() as session:
-        c = Category(name=name, parent_id=_int(body.get("parent_id")),
+        parent_id = _int(body.get("parent_id"))
+        # родителем может быть только существующий раздел — иначе покупательское
+        # дерево потеряет ветку (category_tree считает сирот корнями)
+        if parent_id is not None and await catalog_repo.get_category(session, parent_id) is None:
+            return _err(400, "bad_request", "Родительский раздел не найден")
+        c = Category(name=name, parent_id=parent_id,
                      emoji=str(body.get("emoji") or ""))
         session.add(c)
         await session.flush()
         return web.json_response({"id": str(c.id)})
+
+
+async def owner_update_category(request: web.Request) -> web.Response:
+    """Переименовать раздел / сменить эмодзи. Родителя не трогаем (перенос не делаем)."""
+    await _require_owner(request)
+    cid = _int(request.match_info["id"])
+    body = await _json_body(request)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        c = await session.get(Category, cid)
+        if c is None:
+            return _err(404, "not_found", "Раздел не найден")
+        if "name" in body:
+            name = str(body["name"] or "").strip()
+            if not name:
+                return _err(400, "bad_request", "Нужно название")
+            c.name = name
+        if "emoji" in body:
+            c.emoji = str(body["emoji"] or "")
+        await session.flush()
+        return web.json_response({"ok": True})
+
+
+async def owner_delete_category(request: web.Request) -> web.Response:
+    """Удалить раздел вместе с подразделами и их товарами (решение владелицы).
+
+    Фронт сначала спрашивает подтверждение («там ещё остались товары») — счётчик
+    берётся из product_count в списке. Ссылки (корзины, промо-обложки) чистит
+    репозиторий; история заказов не страдает (позиции — снапшоты).
+    """
+    await _require_owner(request)
+    cid = _int(request.match_info["id"])
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        c = await session.get(Category, cid)
+        if c is None:
+            return _err(404, "not_found", "Раздел не найден")
+        subtree = await catalog_repo.collect_subtree_ids(session, cid)
+        removed = await catalog_repo.delete_category_subtree(session, subtree)
+        await session.flush()
+        return web.json_response({"ok": True, "deleted_products": removed})
 
 
 # ---- owner: payment details
@@ -1102,6 +1151,8 @@ def setup_api_routes(app: web.Application) -> None:
     add("DELETE", "/api/owner/products/{id}", owner_delete_product)
     add("GET", "/api/owner/categories", owner_categories)
     add("POST", "/api/owner/categories", owner_create_category)
+    add("PATCH", "/api/owner/categories/{id}", owner_update_category)
+    add("DELETE", "/api/owner/categories/{id}", owner_delete_category)
     add("GET", "/api/owner/payment-details", owner_payment_list)
     add("POST", "/api/owner/payment-details", owner_payment_create)
     add("PATCH", "/api/owner/payment-details/{id}", owner_payment_patch)

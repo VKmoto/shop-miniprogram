@@ -7,10 +7,10 @@ from __future__ import annotations
 
 from typing import Optional, Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import delete as sa_delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from shop.db.models import Category, Product, ProductMedia
+from shop.db.models import CartItem, Category, Product, ProductMedia, PromoMessage
 
 
 async def list_categories(session: AsyncSession, *, only_active: bool = True) -> list[Category]:
@@ -50,3 +50,82 @@ async def get_media(session: AsyncSession, media_id: int) -> Optional[ProductMed
 
 async def count_products(session: AsyncSession) -> int:
     return int((await session.scalar(select(func.count(Product.id)))) or 0)
+
+
+async def product_counts_by_category(session: AsyncSession) -> dict[int, int]:
+    """Сколько товаров висит НЕПОСРЕДСТВЕННО на каждом разделе (для админки).
+
+    Товар лежит в одном разделе-листе, поэтому «товаров в разделе» = товары с
+    category_id = id раздела. Сумму по поддереву фронт считает сам при нужде.
+    """
+    rows = await session.execute(
+        select(Product.category_id, func.count(Product.id))
+        .where(Product.category_id.is_not(None))
+        .group_by(Product.category_id)
+    )
+    return {cid: int(n) for cid, n in rows.all() if cid is not None}
+
+
+async def collect_subtree_ids(session: AsyncSession, root_id: int) -> list[int]:
+    """id всех разделов под root_id включительно (итеративно, без рекурсии в БД).
+
+    Обходим детей пачками: на каталоге магазина десятки разделов, один запрос
+    на уровень дешевле рекурсивного CTE и не упирается в диалект.
+    """
+    seen = [root_id]
+    frontier = [root_id]
+    while frontier:
+        rows = (await session.scalars(
+            select(Category.id).where(Category.parent_id.in_(frontier))
+        )).all()
+        frontier = [int(r) for r in rows if int(r) not in seen]
+        seen.extend(frontier)
+    return seen
+
+
+async def delete_products(session: AsyncSession, product_ids: list[int]) -> int:
+    """Удалить товары, расчистив ссылки, что иначе упёрлись бы в FK. Вернёт число.
+
+    Порядок важен:
+    1. позиции корзин (cart_items.product_id — FK без ondelete: удаление товара,
+       который лежит у кого-то в корзине, без этой чистки упало бы ошибкой БД);
+    2. обложки промо (promo_messages.cover_media_id → product_media; у медиа при
+       удалении товара сработал бы CASCADE, и промо осталось бы с висячей ссылкой);
+    3. сами товары (их медиа уходят каскадом product_media.product_id CASCADE).
+    order_items.product_id при этом SET NULL — история заказов не страдает:
+    название/цена позиции сохранены снапшотами (SPEC §2.7).
+    """
+    if not product_ids:
+        return 0
+    await session.execute(
+        CartItem.__table__.delete().where(CartItem.product_id.in_(product_ids))
+    )
+    await session.execute(
+        PromoMessage.__table__.update()
+        .where(PromoMessage.cover_media_id.in_(
+            select(ProductMedia.id).where(ProductMedia.product_id.in_(product_ids))
+        ))
+        .values(cover_media_id=None)
+    )
+    await session.execute(
+        sa_delete(Product).where(Product.id.in_(product_ids))
+    )
+    return len(product_ids)
+
+
+async def delete_category_subtree(session: AsyncSession, subtree_ids: list[int]) -> int:
+    """Удалить разделы (поддерево) со всеми их товарами; вернуть число товаров.
+
+    Товары раздела снимаем тем же путём, что и удаление товара из карточки
+    (delete_products — корзины/промо/медиа). Разделы удаляем разом ВСЁ поддерево
+    по id: bulk-delete обходит ORM-cascade, поэтому родители и дети идут одним
+    запросом — иначе родитель не переживёт детей на висячем FK.
+    """
+    if not subtree_ids:
+        return 0
+    product_ids = list((await session.scalars(
+        select(Product.id).where(Product.category_id.in_(subtree_ids))
+    )).all())
+    removed = await delete_products(session, product_ids)
+    await session.execute(Category.__table__.delete().where(Category.id.in_(subtree_ids)))
+    return removed

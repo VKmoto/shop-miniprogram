@@ -41,13 +41,18 @@ def media_full(m: ProductMedia) -> dict:
     return {"id": str(m.id), "kind": m.kind, "url": f"/media/{m.id}"}
 
 
-def category_tree(categories) -> list[dict]:
-    """Плоский список категорий -> дерево по parent_id (фронт ждёт children)."""
+def category_tree(categories, counts: dict[int, int] | None = None) -> list[dict]:
+    """Плоский список категорий -> дерево по parent_id (фронт ждёт children).
+
+    counts — сколько товаров висит непосредственно на разделе (для админки:
+    показать «N товаров» и предупредить при удалении непустого раздела).
+    """
     by_id: dict[int, dict] = {}
     for c in categories:
         by_id[c.id] = {
             "id": str(c.id), "name": c.name, "emoji": _s(c.emoji),
             "parent_id": None if c.parent_id is None else str(c.parent_id),
+            "product_count": int((counts or {}).get(c.id, 0)),
             "children": [],
         }
     roots: list[dict] = []
