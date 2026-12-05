@@ -92,7 +92,9 @@ export function CheckoutScreen() {
   const isOther = optionId === OTHER_ID;
 
   const isValid = useMemo(() => {
-    const keys: (keyof FormState)[] = pointMode
+    // Поле адреса не участвует в проверке, когда оно скрыто: в режиме ПВЗ
+    // (адрес = выбранная точка) и в «Другое» (адрес = свободный текст otherText).
+    const keys: (keyof FormState)[] = pointMode || isOther
       ? (["name", "phone", "comment"] as (keyof FormState)[])
       : (Object.keys(validators) as (keyof FormState)[]);
     const fieldsOk = keys.every((k) => !validators[k](form[k]));
@@ -103,7 +105,7 @@ export function CheckoutScreen() {
         ? otherText.trim().length >= 5
         : true;
     return fieldsOk && consent && deliveryOk;
-  }, [form, consent, pointMode, selectedPoint, isOther, otherText]);
+  }, [form, consent, pointMode, isOther, selectedPoint, otherText]);
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
