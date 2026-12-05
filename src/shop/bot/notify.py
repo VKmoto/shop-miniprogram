@@ -101,6 +101,10 @@ def build_owner_order_text(order_snapshot: dict) -> str:
     lines.append(t("notify.total", total=snap.get("total", "0.00")))
 
     delivery = snap.get("delivery") or {}
+    from shop.services.delivery import service_line
+    service = service_line(delivery)
+    if service:
+        lines.append(t("notify.service", service=service))
     address = delivery.get("address") if isinstance(delivery, dict) else None
     if address:
         lines.append(t("notify.address", address=address))

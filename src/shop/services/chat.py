@@ -63,6 +63,10 @@ def build_order_card_text(snap: dict) -> str:
 
     lines.append(t("notify.total", total=snap.get("total", "0.00")))
 
+    from shop.services.delivery import service_line
+    service = service_line(snap.get("delivery"))
+    if service:
+        lines.append(t("notify.service", service=service))
     address = (snap.get("delivery") or {}).get("address")
     if address:
         lines.append(t("notify.address", address=address))

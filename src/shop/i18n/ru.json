@@ -35,6 +35,7 @@
   "notify.item_line": "  • {title} ×{qty} — {price} ₽",
   "notify.total": "💰 Итого: {total} ₽",
   "notify.address": "📍 Адрес: {address}",
+  "notify.service": "🚚 Служба: {service}",
   "notify.comment": "💬 Комментарий: {comment}",
   "notify.source": "🏷 Источник: {source}",
   "chat.card_title": "🧾 Заказ {number}",

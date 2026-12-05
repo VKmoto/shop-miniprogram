@@ -84,6 +84,28 @@ def point_view(
     }
 
 
+_PROVIDER_LABELS = {"pochta": "Почта России", "cdek": "СДЭК", "fivepost": "5Post"}
+
+
+def service_line(delivery: Any) -> str:
+    """Человекочитаемая строка службы из заказа: «Почта России · пункт выдачи».
+
+    Пусто, если ПВЗ не выбирали (обычный адрес словами / «Другое») — тогда
+    карточка показывает только адрес. Чистая функция: без сети, без БД.
+    """
+    if not isinstance(delivery, dict):
+        return ""
+    point = delivery.get("point")
+    if not isinstance(point, dict):
+        return ""
+    base = _PROVIDER_LABELS.get(str(point.get("provider") or ""), "") or str(
+        point.get("title") or "")
+    kind = str(point.get("kind_label") or "").strip()
+    if base and kind and kind not in base:
+        return f"{base} · {kind}"
+    return base or kind
+
+
 # ---------------------------------------------------------------- парсеры (чистые)
 def parse_nominatim(data: Any) -> Optional[tuple[float, float, str]]:
     """Ответ Nominatim (список) → (lat, lon, display_name) первого совпадения."""

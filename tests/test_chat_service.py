@@ -49,6 +49,19 @@ def test_card_text_minimal_snapshot():
     assert "0.00" in text
 
 
+def test_card_text_shows_service_when_pvz_chosen():
+    """Выбранный ПВЗ → в карточке видна служба (а не только адрес точки)."""
+    order = _order()
+    order.delivery = {
+        "address": "Тверь, пр-т Победы, 1",
+        "comment": "",
+        "point": {"provider": "cdek", "kind_label": "пункт выдачи"},
+    }
+    text = chat_svc.build_order_card_text(chat_svc.order_card_snapshot(order))
+    assert "СДЭК" in text
+    assert "Тверь, пр-т Победы, 1" in text
+
+
 def test_message_view_shape():
     from datetime import datetime, timezone as tz
     m = SimpleNamespace(id=5, author="buyer", text="привет", is_system=False,

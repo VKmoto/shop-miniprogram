@@ -13,6 +13,8 @@ import { DeliveryPointPicker } from "../../components/DeliveryPointPicker";
 
 /** Варианты, у которых покупатель выбирает пункт выдачи кнопками. */
 const POINT_KINDS = new Set(["pochta", "cdek", "fivepost"]);
+/** Системный способ «Другое»: покупатель описывает адрес своими словами. */
+const OTHER_ID = "__other";
 
 interface FormState {
   name: string;
@@ -44,6 +46,8 @@ export function CheckoutScreen() {
   const [optionId, setOptionId] = useState<string | undefined>(undefined);
   const [options, setOptions] = useState<DeliveryOption[]>([]);
   const [selectedPoint, setSelectedPoint] = useState<DeliveryPoint | null>(null);
+  // Текст «куда слать» для системного способа «Другое»
+  const [otherText, setOtherText] = useState("");
   const [consent, setConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   // attempt_id is generated once per checkout screen and REUSED on retry so a
@@ -85,15 +89,21 @@ export function CheckoutScreen() {
     [options, optionId],
   );
   const pointMode = !!selectedOption && POINT_KINDS.has(selectedOption.kind ?? "text");
+  const isOther = optionId === OTHER_ID;
 
   const isValid = useMemo(() => {
     const keys: (keyof FormState)[] = pointMode
       ? (["name", "phone", "comment"] as (keyof FormState)[])
       : (Object.keys(validators) as (keyof FormState)[]);
     const fieldsOk = keys.every((k) => !validators[k](form[k]));
-    // Для ПВЗ-вариантов обязательна выбранная точка (адрес придёт из неё)
-    return fieldsOk && consent && (!pointMode || selectedPoint !== null);
-  }, [form, consent, pointMode, selectedPoint]);
+    // ПВЗ-варианты: обязательна точка; «Другое»: обязателен свой текст адреса
+    const deliveryOk = pointMode
+      ? selectedPoint !== null
+      : isOther
+        ? otherText.trim().length >= 5
+        : true;
+    return fieldsOk && consent && deliveryOk;
+  }, [form, consent, pointMode, selectedPoint, isOther, otherText]);
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -106,7 +116,13 @@ export function CheckoutScreen() {
         {
           name: form.name.trim(),
           phone: form.phone.trim(),
-          address: pointMode && selectedPoint ? selectedPoint.address : form.address.trim(),
+          // ПВЗ → адрес точки; «Другое» → свободный текст покупателя; иначе — обычное поле
+          address:
+            pointMode && selectedPoint
+              ? selectedPoint.address
+              : isOther
+                ? otherText.trim()
+                : form.address.trim(),
           comment: form.comment.trim(),
           option_id: optionId,
           point: pointMode ? selectedPoint ?? undefined : undefined,
@@ -181,7 +197,7 @@ export function CheckoutScreen() {
             validate={validators.phone}
             placeholder="+7 900 000-00-00"
           />
-          {!pointMode ? (
+          {!pointMode && !isOther ? (
             <Field
               label="Адрес доставки"
               required
@@ -202,67 +218,103 @@ export function CheckoutScreen() {
           />
         </div>
 
-        {options.length > 0 ? (
-          <div className="card stack" style={{ padding: 14, gap: 8 }}>
-            <div className="section-title" style={{ marginBottom: 4 }}>
-              Способ доставки
-            </div>
-            {options.map((opt) => {
-              const activeOpt = optionId === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className="pressable"
-                  onClick={() => {
-                    setOptionId(activeOpt ? undefined : opt.id);
-                    setSelectedPoint(null); // смена способа — ПВЗ пересобрать
-                  }}
-                  style={{
-                    textAlign: "left",
-                    padding: 12,
-                    borderRadius: "var(--radius-sm)",
-                    border: `1px solid ${activeOpt ? "var(--primary)" : "var(--border)"}`,
-                    background: activeOpt
-                      ? "color-mix(in srgb, var(--primary) 8%, var(--surface))"
-                      : "var(--surface)",
-                    cursor: "pointer",
-                  }}
-                >
-                  <div className="row row--between">
-                    <span style={{ fontWeight: 600 }}>{opt.label}</span>
-                    {opt.approx_price ? (
-                      <span className="price">{formatMoney(opt.approx_price)}</span>
-                    ) : null}
-                  </div>
-                  {opt.note ? (
-                    <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
-                      {opt.note}
-                    </div>
-                  ) : null}
-                </button>
-              );
-            })}
-
-            {/* Для служб с сетью ПВЗ — выбор точки кнопками (решение владелицы) */}
-            {pointMode && selectedOption ? (
-              <div
+        <div className="card stack" style={{ padding: 14, gap: 8 }}>
+          <div className="section-title" style={{ marginBottom: 4 }}>
+            Способ доставки
+          </div>
+          {options.map((opt) => {
+            const activeOpt = optionId === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                className="pressable"
+                onClick={() => {
+                  setOptionId(activeOpt ? undefined : opt.id);
+                  setSelectedPoint(null); // смена способа — ПВЗ пересобрать
+                }}
                 style={{
-                  borderTop: "1px solid var(--border)",
-                  marginTop: 4,
-                  paddingTop: 12,
+                  textAlign: "left",
+                  padding: 12,
+                  borderRadius: "var(--radius-sm)",
+                  border: `1px solid ${activeOpt ? "var(--primary)" : "var(--border)"}`,
+                  background: activeOpt
+                    ? "color-mix(in srgb, var(--primary) 8%, var(--surface))"
+                    : "var(--surface)",
+                  cursor: "pointer",
                 }}
               >
-                <DeliveryPointPicker
-                  optionId={selectedOption.id}
-                  serviceLabel={selectedOption.label}
-                  value={selectedPoint}
-                  onSelect={setSelectedPoint}
-                />
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+                <div className="row row--between">
+                  <span style={{ fontWeight: 600 }}>{opt.label}</span>
+                  {opt.approx_price ? (
+                    <span className="price">{formatMoney(opt.approx_price)}</span>
+                  ) : null}
+                </div>
+                {opt.note ? (
+                  <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
+                    {opt.note}
+                  </div>
+                ) : null}
+              </button>
+            );
+          })}
+
+          {/* Системный способ «Другое» — покупатель описывает адрес своими словами */}
+          <button
+            type="button"
+            className="pressable"
+            onClick={() => {
+              setOptionId(isOther ? undefined : OTHER_ID);
+              setSelectedPoint(null);
+            }}
+            style={{
+              textAlign: "left",
+              padding: 12,
+              borderRadius: "var(--radius-sm)",
+              border: `1px solid ${isOther ? "var(--primary)" : "var(--border)"}`,
+              background: isOther
+                ? "color-mix(in srgb, var(--primary) 8%, var(--surface))"
+                : "var(--surface)",
+              cursor: "pointer",
+            }}
+          >
+            <div style={{ fontWeight: 600 }}>Другое</div>
+            <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
+              Ни один вариант не подходит — опишу адрес словами
+            </div>
+          </button>
+
+          {isOther ? (
+            <Field
+              label="Куда слать (своими словами)"
+              required
+              multiline
+              value={otherText}
+              onChange={setOtherText}
+              placeholder="Например: забрать у метро N, либо привезти на работу в кабинет …"
+              hint="Продавец увидит это в карточке заказа и уточнит детали в чате"
+              validate={(v) => (v.trim().length < 5 ? "Опишите, куда отправлять (минимум 5 символов)" : null)}
+            />
+          ) : null}
+
+          {/* Для служб с сетью ПВЗ — выбор точки кнопками (решение владелицы) */}
+          {pointMode && selectedOption ? (
+            <div
+              style={{
+                borderTop: "1px solid var(--border)",
+                marginTop: 4,
+                paddingTop: 12,
+              }}
+            >
+              <DeliveryPointPicker
+                optionId={selectedOption.id}
+                serviceLabel={selectedOption.label}
+                value={selectedPoint}
+                onSelect={setSelectedPoint}
+              />
+            </div>
+          ) : null}
+        </div>
 
         <label
           className="card row"

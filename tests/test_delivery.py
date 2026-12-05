@@ -148,6 +148,19 @@ def test_parse_fivepost_rejects_garbage():
         {"features": [{"geometry": {}, "options": {}}]}, *TVR) == []
 
 
+# ------------------------------------------------------- строка службы для карточки
+def test_service_line():
+    assert delivery.service_line({"point": {"provider": "pochta", "kind_label": "Тверь"}}) == "Почта России · Тверь"
+    assert delivery.service_line({"point": {"provider": "cdek", "kind_label": "пункт выдачи"}}) == "СДЭК · пункт выдачи"
+    assert delivery.service_line({"point": {"provider": "fivepost", "kind_label": "постамат"}}) == "5Post · постамат"
+    # обычный адрес словами / «Другое» — без точки, пусто (карточка покажет адрес)
+    assert delivery.service_line({"address": "Ленина 1"}) == ""
+    assert delivery.service_line({}) == ""
+    assert delivery.service_line(None) == ""
+    # неизвестный провайдер — фолбэк на title/kind_label, без падения
+    assert delivery.service_line({"point": {"provider": "weird", "title": "Локальная"}}) == "Локальная"
+
+
 # ------------------------------------------------------------------- геометрия
 def test_haversine_known_distance():
     # 1 градус широты ≈ 111.19 км
