@@ -48,7 +48,6 @@ export function CheckoutScreen() {
   const [selectedPoint, setSelectedPoint] = useState<DeliveryPoint | null>(null);
   // Текст «куда слать» для системного способа «Другое»
   const [otherText, setOtherText] = useState("");
-  const [consent, setConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   // attempt_id is generated once per checkout screen and REUSED on retry so a
   // failed submit never creates a duplicate order.
@@ -104,8 +103,8 @@ export function CheckoutScreen() {
       : isOther
         ? otherText.trim().length >= 5
         : true;
-    return fieldsOk && consent && deliveryOk;
-  }, [form, consent, pointMode, isOther, selectedPoint, otherText]);
+    return fieldsOk && deliveryOk;
+  }, [form, pointMode, isOther, selectedPoint, otherText]);
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -129,10 +128,9 @@ export function CheckoutScreen() {
           option_id: optionId,
           point: pointMode ? selectedPoint ?? undefined : undefined,
         },
-        consent,
+        true,
         attemptId,
-      );
-      hapticNotify("success");
+      );      hapticNotify("success");
       clear();
       router.navigate(`/order/${encodeURIComponent(res.order_number)}`, { replace: true });
     } catch (err) {
@@ -318,21 +316,8 @@ export function CheckoutScreen() {
           ) : null}
         </div>
 
-        <label
-          className="card row"
-          style={{ padding: 14, gap: 12, alignItems: "flex-start", cursor: "pointer" }}
-        >
-          <input
-            type="checkbox"
-            checked={consent}
-            onChange={(e) => setConsent(e.target.checked)}
-            style={{ width: 22, height: 22, marginTop: 2, accentColor: "var(--primary)" }}
-          />
-          <span style={{ fontSize: 14, lineHeight: 1.4 }}>
-            Разрешить продавцу связаться со мной — контакт покажем после подтверждения заказа.
-          </span>
-        </label>
-
+        {/* Отдельного согласия на контакт не просим (решение владелицы, SPEC §6.4):
+            покупатель сам ввёл телефон в форме → контакт открываем после одобрения. */}
         {submitError ? (
           <div role="alert" style={{ color: "var(--danger)", fontSize: 14 }}>
             {submitError}

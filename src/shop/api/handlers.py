@@ -294,10 +294,12 @@ async def order_timeline(request: web.Request) -> web.Response:
         # покупатель видит только свой заказ
         if order is None or order.account_id != a.account.id:
             return _err(404, "not_found", "Заказ не найден")
-        # контакт — только после одобрения И согласия покупателя (SPEC §6.4)
+        # контакт — сразу после одобрения; отдельного согласия покупателя не
+        # требуется (решение владелицы, SPEC §6.4): покупатель сам ввёл телефон
+        # в форме доставки, контакт продавца открываем ему по одобрении заказа.
         contact = None
         approved = order.approved_at is not None or order.status in ("assembling", "shipped", "completed")
-        if approved and a.account.contact_shared:
+        if approved:
             contact = {"seller_link": None, "seller_phone": None}
         return web.json_response(S.timeline(order, contact))
 

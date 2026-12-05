@@ -42,9 +42,6 @@ export function ProfileScreen() {
               </div>
               <div>
                 <div style={{ fontWeight: 700, fontSize: 17 }}>{me.display_name}</div>
-                <div className="muted" style={{ fontSize: 13 }}>
-                  {me.contact_shared ? "Контакт передан продавцу" : "Контакт скрыт"}
-                </div>
               </div>
             </div>
 

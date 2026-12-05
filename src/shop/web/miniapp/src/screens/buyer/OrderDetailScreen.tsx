@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChatCircle, Copy, Package, Truck } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
-import { formatMoney, formatDateTime, orderNo, uuid } from "../../lib/format";
+import { formatMoney, formatDateTime, orderNo } from "../../lib/format";
 import { hapticNotify, openExternal } from "../../lib/host";
 import { TopBar } from "../../components/TopBar";
 import { Button } from "../../components/Button";
@@ -36,29 +36,15 @@ export function OrderDetailScreen({ number }: { number: string }) {
               description="Возможно, он ещё не появился."
             />
           )}
-          content={(order) => <OrderBody order={order} onReload={reload} />}
+          content={(order) => <OrderBody order={order} />}
         />
       </div>
     </div>
   );
 }
 
-function OrderBody({ order, onReload }: { order: OrderTimeline; onReload: () => void }) {
+function OrderBody({ order }: { order: OrderTimeline }) {
   const [copied, setCopied] = useState(false);
-  const [consenting, setConsenting] = useState(false);
-
-  const consentOnce = async () => {
-    setConsenting(true);
-    try {
-      await api.consentContact(order.number, uuid());
-      hapticNotify("success");
-      onReload();
-    } catch {
-      hapticNotify("error");
-    } finally {
-      setConsenting(false);
-    }
-  };
 
   return (
     <div className="stack" style={{ gap: 16 }}>
@@ -146,7 +132,8 @@ function OrderBody({ order, onReload }: { order: OrderTimeline; onReload: () => 
         </ol>
       </div>
 
-      {/* Seller contact appears only when backend provided it (approved + consented). */}
+      {/* Контакт продавца появляется после одобрения заказа (решение владелицы:
+          отдельного согласия покупателя не нужно — телефон он ввёл сам). */}
       {order.contact ? (
         <div className="card stack" style={{ padding: 16, gap: 12 }}>
           <div className="section-title" style={{ marginBottom: 0 }}>
@@ -179,21 +166,9 @@ function OrderBody({ order, onReload }: { order: OrderTimeline; onReload: () => 
         </div>
       ) : (
         <p className="muted" style={{ fontSize: 14, textAlign: "center", padding: "8px 0" }}>
-          Контакт продавца появится после подтверждения заказа.
+          Контакт продавца появится, как только он подтвердит заказ.
         </p>
       )}
-
-      {/* If buyer hasn't consented and seller_link not yet available, offer consent. */}
-      {!order.contact ? (
-        <Button
-          variant="secondary"
-          block
-          loading={consenting}
-          onClick={() => void consentOnce()}
-        >
-          Разрешить продавцу связаться
-        </Button>
-      ) : null}
     </div>
   );
 }
