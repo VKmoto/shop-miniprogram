@@ -19,6 +19,7 @@ from shop.api.promo_handlers import setup_promo_routes
 from shop.bot import setup_bot
 from shop.db.session import Database
 from shop.media.lazy import LazyTGDownload
+from shop.media.limits import MAX_REQUEST_BODY_BYTES
 from shop.media.proxy import MediaDeps
 
 logger = config.logger
@@ -37,7 +38,12 @@ def create_app(dispatcher: Dispatcher | None = None,
     from shop.kit.i18n import set_locale
     set_locale(config.LOCALE)
 
-    app = web.Application(middlewares=[api_middleware_errorhandler_factory()])
+    # client_max_size — потолок multipart-тела загрузки (видео до 50 МБ); без него
+    # aiohttp обрезает тело на 1 МиБ, и крупные файлы падали бы раньше валидатора.
+    app = web.Application(
+        middlewares=[api_middleware_errorhandler_factory()],
+        client_max_size=MAX_REQUEST_BODY_BYTES,
+    )
     app.router.add_get("/", handle_health)
     app[DISPATCHER_KEY] = dispatcher or Dispatcher()
     app[DB_KEY] = database or Database()

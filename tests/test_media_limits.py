@@ -1,7 +1,7 @@
 """Лимиты медиа (shop.media.limits) — чистые, без сети и БД.
 
 Проверяем оба входа (bytes и size+head), сигнатуры jpeg/png/webp/heic и mp4,
-а также отсечение по размеру 10 МБ / 20 МБ.
+а также отсечение по размеру 10 МБ / 50 МБ.
 """
 from __future__ import annotations
 
@@ -116,11 +116,16 @@ def test_video_rejects_empty():
 
 def test_video_rejects_oversize():
     err = validate_video(size=MAX_VIDEO_BYTES + 1, head=MP4)
-    assert err is not None and "слишком большое" in err and "20 МБ" in err
+    assert err is not None and "слишком большое" in err and "50 МБ" in err
 
 
-def test_video_boundary_exactly_20mb_ok():
+def test_video_boundary_exactly_50mb_ok():
     assert validate_video(size=MAX_VIDEO_BYTES, head=MP4) is None
+
+
+def test_video_21mb_now_ok():
+    # Раньше 21 МБ отбивался лимитом 20 МБ; теперь проходит (лимит 50 МБ).
+    assert validate_video(size=21 * 1024 * 1024, head=MP4) is None
 
 
 def test_video_ftyp_wrong_brand_rejected():

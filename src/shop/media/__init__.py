@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from shop.media.limits import (
     MAX_PHOTO_BYTES,
+    MAX_REQUEST_BODY_BYTES,
     MAX_VIDEO_BYTES,
     detect_content_type,
     validate_photo,
@@ -34,6 +35,7 @@ from shop.media.proxy import (
 
 __all__ = [
     "MAX_PHOTO_BYTES",
+    "MAX_REQUEST_BODY_BYTES",
     "MAX_VIDEO_BYTES",
     "detect_content_type",
     "validate_photo",

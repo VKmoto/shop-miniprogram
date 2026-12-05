@@ -17,9 +17,19 @@ from __future__ import annotations
 
 from typing import Optional, Union
 
-# Лимиты из задания/SPEC: фото ≤10 МБ, видео ≤20 МБ.
+# Лимиты из задания/SPEC: фото ≤10 МБ, видео ≤50 МБ.
+# Видео ограничивает сам Telegram Bot API на приём (send_video — ≤50 МБ), а НЕ
+# getFile: видео в мини-аппе отдаётся временной ссылкой (SPEC §5 п.4), поэтому
+# «узкое горло getFile ≤20 МБ» к видео неприменимо. MAX тоже принимает ≤50 МБ.
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
-MAX_VIDEO_BYTES = 20 * 1024 * 1024
+MAX_VIDEO_BYTES = 50 * 1024 * 1024
+
+# Потолок тела одного HTTP-запроса (multipart-загрузка). aiohttp по умолчанию
+# режет тело на 1 МиБ — явно поднимаем под самый крупный файл (видео) + запас на
+# границы multipart. Применяется в create_app как web.Application(client_max_size).
+MAX_REQUEST_BODY_BYTES = MAX_VIDEO_BYTES + (2 * 1024 * 1024)
+
+_MIB = 1024 * 1024
 
 # Сколько байт заголовка достаточно для всех сигнатур ниже.
 HEAD_NEEDED = 12
@@ -102,8 +112,9 @@ def validate_photo(
     if real_size <= 0:
         return "Файл пустой"
     if real_size > MAX_PHOTO_BYTES:
-        mb = real_size / (1024 * 1024)
-        return f"Фото слишком большое: {mb:.1f} МБ, максимум 10 МБ"
+        mb = real_size / _MIB
+        cap = MAX_PHOTO_BYTES // _MIB
+        return f"Фото слишком большое: {mb:.1f} МБ, максимум {cap} МБ"
     if not (_looks_jpeg(h) or _looks_png(h) or _looks_webp(h) or _looks_heic(h)):
         hint = f" «{fname}»" if fname else ""
         return (
@@ -129,8 +140,9 @@ def validate_video(
     if real_size <= 0:
         return "Файл пустой"
     if real_size > MAX_VIDEO_BYTES:
-        mb = real_size / (1024 * 1024)
-        return f"Видео слишком большое: {mb:.1f} МБ, максимум 20 МБ"
+        mb = real_size / _MIB
+        cap = MAX_VIDEO_BYTES // _MIB
+        return f"Видео слишком большое: {mb:.1f} МБ, максимум {cap} МБ"
     if not _looks_mp4(h):
         hint = f" «{fname}»" if fname else ""
         return (
