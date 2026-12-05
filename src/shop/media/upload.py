@@ -15,7 +15,7 @@ TelegramAdapter/MaxAdapter по platform (и закрываем его посл�
 """
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, Callable, Optional, Sequence
 
 from shop.db import catalog_repo, media_repo
 from shop.media.limits import validate_photo, validate_video
@@ -265,3 +265,107 @@ async def upload_chat_photo(
     if not tg_file_id and not max_token:
         raise MediaUploadError("мессенджер не вернул идентификатор файла")
     return {"kind": "photo", "tg_file_id": tg_file_id, "max_token": max_token}
+
+
+# ------------------------------------------------------------------ обложка промо
+# Платформы, в которые грузим обложку: TG (пересылка владелицей) и MAX (постинг в
+# целевые чаты). Промо отправляется на обе включённые платформы, поэтому байты
+# грузим в каждую, а строка ProductMedia одна с product_id=None (не привязана к
+# товару — SPEC §6.6).
+
+
+def _enabled_promo_platforms() -> list[str]:
+    """Включённые платформы для обложки: telegram и/или max (есть токен + owner-id).
+
+    Тот же критерий включённости, что в services.promo._platform_enabled.
+    """
+    from shop import config
+
+    out: list[str] = []
+    if config.TELEGRAM_BOT_TOKEN and config.TELEGRAM_OWNER_ID:
+        out.append("telegram")
+    if config.MAX_BOT_TOKEN and config.MAX_OWNER_ID:
+        out.append("max")
+    return out
+
+
+async def save_promo_cover(
+    database: Any,
+    *,
+    data: bytes,
+    filename: str,
+    platforms: Optional[Sequence[str]] = None,
+    owner_chat_ids: Optional[dict[str, str]] = None,
+    adapter_factory: Optional[Callable[[str], Any]] = None,
+) -> dict:
+    """Загрузить обложку промо-сообщения и вернуть dict новой строки ProductMedia.
+
+    Отличие от товарной загрузки: товар не требуется (product_id=None), байты грузим
+    СРАЗУ во все включённые платформы, чтобы в строке были и tg_file_id (для TG), и
+    max_token (для MAX) — иначе при отправке на «другую» платформу обложка молча
+    пропала бы. Выключенная платформа (нет токена/owner-id) пропускается.
+
+    Инъектируемость (без сети): `platforms` — какие платформы трогать (по умолчанию
+    — включённые по конфигурации); `owner_chat_ids` — {platform: chat_id} (по умолчанию
+    из notify.owner_chat_id); `adapter_factory(platform)` — фабрика адаптера (в тестах
+    — фейк). При реальном вызове все три не передаются и берутся из конфигурации.
+
+    Бросает MediaUploadError, если нет ни одной включённой платформы или ни одна не
+    вернула идентификатор.
+    """
+    _validate("photo", data, filename)
+
+    if platforms is None:
+        chosen = _enabled_promo_platforms()
+    else:
+        chosen = [p for p in platforms if p in ("telegram", "max")]
+    if not chosen:
+        raise MediaUploadError("нет ни одной включённой платформы для обложки")
+
+    if owner_chat_ids is None:
+        from shop.bot.notify import owner_chat_id as _owner_chat_id
+        owner_chat_ids = {p: _owner_chat_id(p) for p in chosen}
+
+    tg_file_id: Optional[str] = None
+    max_token: Optional[str] = None
+    for platform in chosen:
+        # Каждый итерационный адаптер создан именно здесь (фабрикой или по умолчанию) —
+        # значит его жизненный цикл принадлежит этой функции, закрываем в finally всегда.
+        adapter = adapter_factory(platform) if adapter_factory is not None else _make_adapter(platform)
+        try:
+            try:
+                ref = await adapter.upload_media(data, filename, "photo", owner_chat_ids.get(platform, ""))
+            except NotImplementedError:
+                # Платформа не умеет фото — не фатально, если вторая дала id.
+                continue
+            except MediaUploadError:
+                raise
+            except Exception as exc:
+                raise MediaUploadError(f"не удалось загрузить обложку в {platform}: {exc}") from exc
+            if getattr(ref, "tg_file_id", None):
+                tg_file_id = ref.tg_file_id
+            if getattr(ref, "max_token", None):
+                max_token = ref.max_token
+        finally:
+            close = getattr(adapter, "close", None)
+            if callable(close):
+                await close()
+
+    if not tg_file_id and not max_token:
+        raise MediaUploadError("мессенджеры не вернули идентификатор файла обложки")
+
+    async with database.session() as session:
+        media = await media_repo.add_media(
+            session, None, "photo",
+            tg_file_id=tg_file_id, max_token=max_token, sort_order=0,
+        )
+        new_id = int(media.id)
+
+    return {
+        "id": new_id,
+        "product_id": None,
+        "kind": "photo",
+        "sort_order": 0,
+        "tg_file_id": tg_file_id,
+        "max_token": max_token,
+    }

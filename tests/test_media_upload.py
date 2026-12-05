@@ -17,6 +17,7 @@ from shop.media.upload import (
     mark_broken,
     replace_media,
     save_product_media,
+    save_promo_cover,
 )
 from shop.messengers.base import MediaRef
 
@@ -318,3 +319,127 @@ async def test_mark_broken_false_clears_flag(monkeypatch):
     monkeypatch.setattr(mr, "set_broken", fake_set_broken)
     assert await mark_broken(db, 9, broken=False) is True
     assert seen["args"] == (9, False)
+
+
+# ------------------------------ save_promo_cover -----------------------
+# Обложка промо: товар не нужен (product_id=None), байты грузим в обе платформы,
+# в строке должны быть и tg_file_id (для TG), и max_token (для MAX).
+
+def _cover_factory(platform):
+    return FakeAdapter(platform)
+
+
+async def test_save_promo_cover_both_platforms_one_row():
+    db = FakeDatabase()
+    adapters: list[FakeAdapter] = []
+
+    def factory(platform):
+        ad = FakeAdapter(platform)
+        adapters.append(ad)
+        return ad
+
+    result = await save_promo_cover(
+        db, data=JPEG, filename="cover.jpg",
+        platforms=("telegram", "max"),
+        owner_chat_ids={"telegram": "1", "max": "u:2"},
+        adapter_factory=factory,
+    )
+    # обе платформы дёрнуты, обе закрыты
+    assert [a.platform for a in adapters] == ["telegram", "max"]
+    assert all(a.closed for a in adapters)
+    # строка одна, product_id=None, оба идентификатора на месте
+    assert result["product_id"] is None
+    assert result["kind"] == "photo"
+    assert result["tg_file_id"] == "tg-file-123"
+    assert result["max_token"] == "max-token-123"
+    stored = db.media_rows[result["id"]]
+    assert stored.product_id is None
+    assert stored.tg_file_id == "tg-file-123" and stored.max_token == "max-token-123"
+
+
+async def test_save_promo_cover_only_one_platform_ok():
+    """Одна включённая платформа (например только TG) — обложка всё равно создаётся."""
+    db = FakeDatabase()
+    result = await save_promo_cover(
+        db, data=JPEG, filename="cover.jpg",
+        platforms=("telegram",),
+        owner_chat_ids={"telegram": "1"},
+        adapter_factory=_cover_factory,
+    )
+    assert result["tg_file_id"] == "tg-file-123"
+    assert result["max_token"] is None
+
+
+async def test_save_promo_cover_rejects_bad_file_before_adapter():
+    db = FakeDatabase()
+    called = []
+
+    def factory(platform):
+        called.append(platform)
+        return FakeAdapter(platform)
+
+    with pytest.raises(MediaUploadError):
+        await save_promo_cover(
+            db, data=b"not a file", filename="x.mp4",
+            platforms=("telegram",),
+            owner_chat_ids={"telegram": "1"},
+            adapter_factory=factory,
+        )
+    assert called == []          # валидация ДО сети
+    assert db.media_rows == {}
+
+
+async def test_save_promo_cover_no_platform():
+    db = FakeDatabase()
+    with pytest.raises(MediaUploadError):
+        await save_promo_cover(
+            db, data=JPEG, filename="cover.jpg",
+            platforms=(), owner_chat_ids={},
+            adapter_factory=_cover_factory,
+        )
+
+
+async def test_save_promo_cover_no_identifier_returns_error():
+    """Ни одна платформа не вернула идентификатор → MediaUploadError, строки нет."""
+    db = FakeDatabase()
+
+    class DeadAdapter:
+        async def upload_media(self, data, filename, kind, owner_chat_id):
+            return MediaRef(kind="photo")   # ни tg_file_id, ни max_token
+
+        async def close(self):
+            pass
+
+    with pytest.raises(MediaUploadError):
+        await save_promo_cover(
+            db, data=JPEG, filename="cover.jpg",
+            platforms=("telegram",), owner_chat_ids={"telegram": "1"},
+            adapter_factory=lambda platform: DeadAdapter(),
+        )
+    assert db.media_rows == {}
+
+
+async def test_save_promo_cover_default_owner_chat_ids():
+    """owner_chat_ids не передан → берём из notify.owner_chat_id(platform)."""
+    db = FakeDatabase()
+    seen: list[tuple] = []
+
+    def factory(platform):
+        ad = FakeAdapter(platform)
+        orig = ad.upload_media  # сохранить оригинал ДО подмены (иначе рекурсия)
+
+        async def wrapped(data, filename, kind, owner_chat_id):
+            seen.append((platform, owner_chat_id))
+            return await orig(data, filename, kind, owner_chat_id)
+
+        ad.upload_media = wrapped  # type: ignore[method-assign]
+        return ad
+
+    from shop.bot.notify import owner_chat_id
+    await save_promo_cover(
+        db, data=JPEG, filename="cover.jpg",
+        platforms=("telegram", "max"),
+        adapter_factory=factory,
+    )
+    assert ("telegram", owner_chat_id("telegram")) in seen
+    assert ("max", owner_chat_id("max")) in seen

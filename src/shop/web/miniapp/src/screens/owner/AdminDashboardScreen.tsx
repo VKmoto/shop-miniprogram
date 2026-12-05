@@ -1,4 +1,4 @@
-import { Plus, ArrowUp } from "@phosphor-icons/react";
+import { Plus, ArrowUp, Megaphone } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { formatMoney } from "../../lib/format";
@@ -130,6 +130,35 @@ export function AdminDashboardScreen() {
                 ))}
               </div>
             </div>
+
+            <button
+              type="button"
+              className="pressable"
+              onClick={() => router.navigate("/admin/promo")}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 12,
+                width: "100%",
+                padding: 16,
+                borderRadius: "var(--radius)",
+                border: "1px solid var(--border)",
+                background: "var(--surface)",
+                color: "var(--text)",
+                cursor: "pointer",
+                textAlign: "left",
+              }}
+            >
+              <span style={{ color: "var(--brand-leaf)", flex: "0 0 auto" }}>
+                <Megaphone size={26} weight="duotone" />
+              </span>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <span style={{ display: "block", fontWeight: 700 }}>Промо-рассылка</span>
+                <span style={{ display: "block", fontSize: 13, color: "var(--text-muted)", marginTop: 2 }}>
+                  Готовые тексты для покупателей. Заказы придут с пометкой источника — видно в «Источниках» выше.
+                </span>
+              </span>
+            </button>
           </div>
         )}
       />

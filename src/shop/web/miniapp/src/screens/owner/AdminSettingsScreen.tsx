@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Plus, Trash, Bell, Clock, CalendarDots } from "@phosphor-icons/react";
+import { Plus, Trash, Bell, Clock, CalendarDots, Megaphone } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { hapticNotify } from "../../lib/host";
+import { useRouter } from "../../router";
 import { AdminShell } from "./AdminShell";
 import { Button } from "../../components/Button";
 import { Field } from "../../components/Field";
@@ -32,6 +33,7 @@ export function AdminSettingsScreen() {
 }
 
 function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => void }) {
+  const router = useRouter();
   const [remValue, setRemValue] = useState(String(initial.reminder_value ?? 4));
   const [remUnit, setRemUnit] = useState<ReminderUnit>(
     initial.reminder_unit === "days" ? "days" : "hours",
@@ -68,6 +70,26 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
 
   return (
     <div className="stack" style={{ gap: 16 }}>
+      {/* Промо-рассылка — отделена от настроек, но вход здесь тоже (как договорились). */}
+      <button
+        type="button"
+        className="pressable"
+        onClick={() => router.navigate("/admin/promo")}
+        style={{
+          display: "flex", alignItems: "center", gap: 12, width: "100%", padding: 14,
+          borderRadius: "var(--radius)", border: "1px solid var(--border)",
+          background: "var(--surface)", color: "var(--text)", cursor: "pointer", textAlign: "left",
+        }}
+      >
+        <Megaphone size={24} weight="duotone" color="var(--brand-leaf)" />
+        <span style={{ flex: 1, minWidth: 0 }}>
+          <span style={{ display: "block", fontWeight: 700 }}>Промо-рассылка</span>
+          <span style={{ display: "block", fontSize: 13, color: "var(--text-muted)", marginTop: 2 }}>
+            Готовые тексты для покупателей и публикация в MAX-каналы.
+          </span>
+        </span>
+      </button>
+
       {/* Напоминание: владелица сама выбирает единицу — часы или дни. */}
       <div className="card stack" style={{ padding: 14, gap: 12 }}>
         <div className="row" style={{ gap: 8 }}>

@@ -113,7 +113,10 @@ class ProductMedia(Base):
     __tablename__ = "product_media"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"))
+    # product_id NULL ⇒ это не медиа товара, а обложка промо-сообщения (SPEC §6.6):
+    # её на себя ссылает promo_messages.cover_media_id и она не должна удаляться
+    # вместе с товаром (у неё товара просто нет).
+    product_id: Mapped[Optional[int]] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"))
     kind: Mapped[str] = mapped_column(String(8))               # photo | video
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     tg_file_id: Mapped[Optional[str]] = mapped_column(Text)

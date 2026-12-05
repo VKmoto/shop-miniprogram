@@ -108,6 +108,12 @@ def _patch_repo(monkeypatch, store):
     async def _delete(session, pid):
         return store.rows.pop(pid, None) is not None
 
+    async def _cover_used_by_other(session, cover_media_id, *, exclude_id=None):
+        for oid, o in store.rows.items():
+            if oid != exclude_id and o.cover_media_id == cover_media_id:
+                return True
+        return False
+
     monkeypatch.setattr(repo, "list_all", _list_all)
     monkeypatch.setattr(repo, "get", _get)
     monkeypatch.setattr(repo, "get_by_code", _get_by_code)
@@ -115,6 +121,7 @@ def _patch_repo(monkeypatch, store):
     monkeypatch.setattr(repo, "update", _update)
     monkeypatch.setattr(repo, "set_targets", _set_targets)
     monkeypatch.setattr(repo, "delete", _delete)
+    monkeypatch.setattr(repo, "cover_used_by_other", _cover_used_by_other)
 
 
 class FakeDatabase:
@@ -328,3 +335,76 @@ def test_serialize_promo_none_cover():
     d = ph.serialize_promo(p)
     assert d["cover_media_id"] is None and d["targets"] == []
     assert d["created_at"] == "" and d["is_active"] is False
+
+
+# ------------------------------------------------------------------ обложка (загрузка + очистка)
+def _multipart_image(filename="cover.jpg"):
+    """multipart/form-data с одним файлом-«фото» (aiohttp.FormData для TestClient)."""
+    from aiohttp import FormData
+
+    form = FormData()
+    form.add_field("file", b"\xff\xd8\xff" + b"\x00" * 64,
+                   filename=filename, content_type="image/jpeg")
+    return form
+
+
+def _patch_get_media_orphan(monkeypatch):
+    """get_media → строка-обложка (product_id=None): тогда очистка реально срабатывает."""
+    async def _get_media(session, mid):
+        return SimpleNamespace(id=mid, product_id=None, kind="photo", is_broken=False)
+    monkeypatch.setattr(catalog_repo, "get_media", _get_media)
+
+
+async def test_promo_upload_cover_sets_cover_and_returns(client, store, monkeypatch):
+    """POST /promo/{id}/cover: загрузили обложку → промо получил cover_media_id."""
+    r = await client.post("/api/owner/promo", json={"text": "Мёд"})
+    pid = (await r.json())["id"]
+    # save_promo_cover → новая строка product_media id=500 (без сети).
+    async def _fake_save(database, *, data, filename, **kw):
+        return {"id": 500, "product_id": None, "kind": "photo",
+                "sort_order": 0, "tg_file_id": "t", "max_token": None}
+    monkeypatch.setattr("shop.media.upload.save_promo_cover", _fake_save)
+
+    r = await client.post(f"/api/owner/promo/{pid}/cover", data=_multipart_image())
+    assert r.status == 200
+    assert (await r.json())["cover_media_id"] == "500"
+
+
+async def test_promo_upload_cover_not_found(client):
+    r = await client.post("/api/owner/promo/999999/cover", data=_multipart_image())
+    assert r.status == 404
+
+
+async def test_promo_delete_removes_orphan_cover(client, store, monkeypatch):
+    """Удаление промо с обложкой-промо → старая строка медиа удалена (осиротела)."""
+    _patch_get_media_orphan(monkeypatch)
+    deleted: list[int] = []
+
+    async def _fake_delete_media(session, media_id):
+        deleted.append(media_id)
+        return True
+    monkeypatch.setattr(ph.media_repo, "delete_media", _fake_delete_media)
+
+    r = await client.post("/api/owner/promo", json={"text": "t", "cover_media_id": 42})
+    pid = (await r.json())["id"]
+    r = await client.delete(f"/api/owner/promo/{pid}")
+    assert r.status == 200
+    assert deleted == [42]   # обложка убрана
+
+
+async def test_promo_update_new_cover_deletes_old(client, store, monkeypatch):
+    """Смена обложки → старая осиротевшая строка удалена, новая осталась."""
+    _patch_get_media_orphan(monkeypatch)
+    deleted: list[int] = []
+
+    async def _fake_delete_media(session, media_id):
+        deleted.append(media_id)
+        return True
+    monkeypatch.setattr(ph.media_repo, "delete_media", _fake_delete_media)
+
+    r = await client.post("/api/owner/promo", json={"text": "t", "cover_media_id": 42})
+    pid = (await r.json())["id"]
+    r = await client.patch(f"/api/owner/promo/{pid}", json={"cover_media_id": 43})
+    assert r.status == 200
+    assert (await r.json())["cover_media_id"] == "43"
+    assert deleted == [42]   # старая обложка убрана

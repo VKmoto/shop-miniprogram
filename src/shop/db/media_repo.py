@@ -19,7 +19,7 @@ from shop.db.models import ProductMedia
 
 async def add_media(
     session: AsyncSession,
-    product_id: int,
+    product_id: Optional[int],
     kind: str,
     *,
     tg_file_id: Optional[str] = None,
@@ -29,7 +29,10 @@ async def add_media(
     height: Optional[int] = None,
     duration: Optional[int] = None,
 ) -> ProductMedia:
-    """Создать строку ProductMedia (flush — чтобы id был доступен сразу)."""
+    """Создать строку ProductMedia (flush — чтобы id был доступен сразу).
+
+    product_id=None — это обложка промо-сообщения, не привязанная к товару (SPEC §6.6).
+    """
     media = ProductMedia(
         product_id=product_id,
         kind=kind,

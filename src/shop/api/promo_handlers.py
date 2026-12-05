@@ -16,6 +16,7 @@ from typing import Any, Optional
 
 from aiohttp import web
 
+from shop.db import promo_repo
 from shop.api.dispatcher import DISPATCHER_KEY
 from shop.api.handlers import (
     DB_KEY,
@@ -24,8 +25,27 @@ from shop.api.handlers import (
     _json_body,
     _require_owner,
 )
-from shop.db import promo_repo
+from shop.db import catalog_repo, media_repo
 from shop.services import promo as promo_svc
+
+
+# ------------------------------------------------------------------ обложка: очистка осиротевших
+async def _delete_orphan_cover(session, cover_media_id: Optional[int]) -> None:
+    """Удалить строку обложки, если она больше нигде не нужна.
+
+    Удаляем ТОЛЬКО обложки промо (product_id IS NULL) — фото товара не трогаем.
+    Если на эту же строку ссылается другое промо-сообщение — не удаляем.
+    """
+    if cover_media_id is None:
+        return
+    media = await catalog_repo.get_media(session, cover_media_id)
+    if media is None or getattr(media, "product_id", None) is not None:
+        return  # нет строки или это медиа товара — удаляем только обложки промо
+    # Ещё одно промо ссылается на ту же обложку? Тогда оставляем.
+    still_used = await promo_repo.cover_used_by_other(session, cover_media_id)
+    if still_used:
+        return
+    await media_repo.delete_media(session, cover_media_id)
 
 
 # ------------------------------------------------------------------ сериализация промо
@@ -137,28 +157,76 @@ async def promo_update(request: web.Request) -> web.Response:
 
     database = request.app[DB_KEY]
     async with database.session() as session:
-        if await promo_repo.get(session, pid) is None:
+        promo = await promo_repo.get(session, pid)
+        if promo is None:
             return _err(404, "not_found", "Промо-сообщение не найдено")
+        old_cover = promo.cover_media_id
         if "code" in fields:
             clash = await promo_repo.get_by_code(session, fields["code"])
             if clash is not None and clash.id != pid:
                 fields["code"] = promo_repo.generate_code()
         if fields:
             await promo_repo.update(session, pid, **fields)
+        # Сменили обложку — убираем старую, если она осиротела (была обложкой промо).
+        if "cover_media_id" in fields and fields["cover_media_id"] != old_cover:
+            await _delete_orphan_cover(session, old_cover)
         promo = await promo_repo.get(session, pid)
         return web.json_response(serialize_promo(promo))
 
 
 async def promo_delete(request: web.Request) -> web.Response:
-    """DELETE /api/owner/promo/{id} — удалить промо-сообщение."""
+    """DELETE /api/owner/promo/{id} — удалить промо-сообщение и его обложку."""
     await _require_owner(request)
     pid = _int(request.match_info["id"])
     database = request.app[DB_KEY]
     async with database.session() as session:
-        ok = await promo_repo.delete(session, pid)
-        if not ok:
+        promo = await promo_repo.get(session, pid)
+        if promo is None:
             return _err(404, "not_found", "Промо-сообщение не найдено")
+        old_cover = promo.cover_media_id
+        await promo_repo.delete(session, pid)
+        await _delete_orphan_cover(session, old_cover)
         return web.json_response({"ok": True})
+
+
+async def promo_upload_cover(request: web.Request) -> web.Response:
+    """POST /api/owner/promo/{id}/cover (multipart: file) — загрузить обложку промо.
+
+    Байты уходят в обе включённые платформы, в БД — одна строка ProductMedia с
+    product_id=None; она же становится cover_media_id этого промо. Старая обложка,
+    если была, удаляется (осиротевшая). kind всегда photo.
+    """
+    from shop.media import upload as media_upload
+
+    await _require_owner(request)
+    pid = _int(request.match_info["id"])
+    reader = await request.multipart()
+    part = await reader.next()
+    if part is None:
+        return _err(400, "bad_request", "Ожидается multipart-файл")
+    data = await part.read(decode=False)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        promo = await promo_repo.get(session, pid)
+        if promo is None:
+            return _err(404, "not_found", "Промо-сообщение не найдено")
+        old_cover = promo.cover_media_id
+    try:
+        info = await media_upload.save_promo_cover(
+            database, data=data, filename=part.filename or "cover",
+        )
+    except media_upload.MediaUploadError as exc:
+        return _err(400, "media", str(exc))
+    new_cover = info["id"]
+    async with database.session() as session:
+        if await promo_repo.get(session, pid) is None:
+            return _err(404, "not_found", "Промо-сообщение не найдено")
+        await promo_repo.update(session, pid, cover_media_id=new_cover)
+        # Старая обложка больше не нужна (её заменили) — убираем, если осиротела.
+        if old_cover is not None and old_cover != new_cover:
+            await _delete_orphan_cover(session, old_cover)
+        promo = await promo_repo.get(session, pid)
+        return web.json_response(serialize_promo(promo))
 
 
 async def promo_send_me(request: web.Request) -> web.Response:
@@ -218,4 +286,5 @@ def setup_promo_routes(app: web.Application) -> None:
     add("DELETE", "/api/owner/promo/{id}", promo_delete)
     add("POST", "/api/owner/promo/{id}/send-me", promo_send_me)
     add("POST", "/api/owner/promo/{id}/publish", promo_publish)
+    add("POST", "/api/owner/promo/{id}/cover", promo_upload_cover)
     add("PUT", "/api/owner/promo/{id}/targets", promo_set_targets)

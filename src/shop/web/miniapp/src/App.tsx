@@ -22,6 +22,7 @@ import { AdminProductEditScreen } from "./screens/owner/AdminProductEditScreen";
 import { AdminCategoriesScreen } from "./screens/owner/AdminCategoriesScreen";
 import { AdminPaymentDetailsScreen } from "./screens/owner/AdminPaymentDetailsScreen";
 import { AdminSettingsScreen } from "./screens/owner/AdminSettingsScreen";
+import { AdminPromoScreen } from "./screens/owner/AdminPromoScreen";
 
 function Routes() {
   const { path, navigate } = useRouter();
@@ -57,6 +58,7 @@ function Routes() {
   if (path === "/admin/products") return <OwnerGate><AdminProductsScreen /></OwnerGate>;
   if ((m = matchRoute("/admin/product/:id", path))) return <OwnerGate><AdminProductEditScreen id={m.id} /></OwnerGate>;
   if (path === "/admin/categories") return <OwnerGate><AdminCategoriesScreen /></OwnerGate>;
+  if (path === "/admin/promo") return <OwnerGate><AdminPromoScreen /></OwnerGate>;
   if (path === "/admin/payment-details") return <OwnerGate><AdminPaymentDetailsScreen /></OwnerGate>;
   if (path === "/admin/settings") return <OwnerGate><AdminSettingsScreen /></OwnerGate>;
 

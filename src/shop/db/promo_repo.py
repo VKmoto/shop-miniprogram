@@ -164,3 +164,17 @@ async def delete(session: AsyncSession, promo_id: int) -> bool:
         sql_delete(PromoMessage).where(PromoMessage.id == promo_id)
     )
     return bool(result.rowcount)
+
+
+async def cover_used_by_other(
+    session: AsyncSession, cover_media_id: int, *, exclude_id: Optional[int] = None
+) -> bool:
+    """Ссылается ли какое-нибудь промо на эту обложку (кроме exclude_id).
+
+    Нужна очистке осиротевших обложек: перед удалением строки ProductMedia
+    проверяем, что на неё не опирается другое промо-сообщение.
+    """
+    stmt = select(PromoMessage.id).where(PromoMessage.cover_media_id == cover_media_id)
+    if exclude_id is not None:
+        stmt = stmt.where(PromoMessage.id != exclude_id)
+    return (await session.scalars(stmt)).first() is not None

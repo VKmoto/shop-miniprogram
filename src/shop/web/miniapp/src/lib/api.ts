@@ -23,6 +23,8 @@ import type {
   OwnerStats,
   PaymentDetail,
   Product,
+  PromoMessage,
+  PromoTarget,
 } from "./types";
 
 export class ApiRequestError extends Error {
@@ -278,6 +280,52 @@ export const api = {
       `/api/owner/orders/${encodeURIComponent(number)}/payment-details`,
       {},
     ),
+
+  /* ---------------- Промо (SPEC §6.6) ---------------- */
+
+  ownerPromoList: () => request<{ promo: PromoMessage[] }>("/api/owner/promo"),
+  ownerPromoCreate: (payload: {
+    text: string;
+    code?: string;
+    is_active?: boolean;
+    cover_media_id?: string | null;
+    targets?: PromoTarget[];
+  }) => post<PromoMessage>("/api/owner/promo", payload),
+  ownerPromoPatch: (
+    id: string,
+    payload: Partial<{
+      text: string;
+      code: string;
+      is_active: boolean;
+      cover_media_id: string | null;
+    }>,
+  ) => patch<PromoMessage>(`/api/owner/promo/${encodeURIComponent(id)}`, payload),
+  ownerPromoDelete: (id: string) =>
+    del<{ ok: true }>(`/api/owner/promo/${encodeURIComponent(id)}`),
+  ownerPromoSetTargets: (id: string, targets: PromoTarget[]) =>
+    request<PromoMessage>(`/api/owner/promo/${encodeURIComponent(id)}/targets`, {
+      method: "PUT",
+      body: JSON.stringify({ targets }),
+    }),
+  /** «Отправить мне»: бот пришлёт готовое сообщение владелице, она перешлёт сама. */
+  ownerPromoSendMe: (id: string) =>
+    post<{ ok: true; delivered: boolean }>(
+      `/api/owner/promo/${encodeURIComponent(id)}/send-me`, {},
+    ),
+  /** Опубликовать в целевые MAX-чаты (бот постит и крепит). Сводка в ответе. */
+  ownerPromoPublish: (id: string) =>
+    post<{ ok: true; sent: number; pinned: number; errors: string[] }>(
+      `/api/owner/promo/${encodeURIComponent(id)}/publish`, {},
+    ),
+  /** Загрузить/заменить обложку промо (multipart). */
+  ownerPromoUploadCover: (id: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<PromoMessage>(
+      `/api/owner/promo/${encodeURIComponent(id)}/cover`,
+      { method: "POST", body: form },
+    );
+  },
 
   ownerSettings: () => request<OwnerSettings>("/api/owner/settings"),
   ownerPatchSettings: (

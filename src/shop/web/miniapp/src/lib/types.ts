@@ -281,3 +281,24 @@ export interface ApiError {
     message: string;
   };
 }
+
+/* ---------------- Промо (SPEC §6.6) ---------------- */
+
+/** Целевой MAX-чат, куда бот сам постит и крепит промо. */
+export interface PromoTarget {
+  platform: string;       // «max»
+  chat_id: string;
+  message_id?: string | null;
+  pinned?: boolean;
+  title?: string;         // необязательная подсказка для владелицы
+}
+
+export interface PromoMessage {
+  id: string;
+  code: string;                 // код атрибуции promo_<код> (идёт в Order.source)
+  text: string;
+  cover_media_id: string | null;
+  targets: PromoTarget[];
+  is_active: boolean;
+  created_at: string;
+}
