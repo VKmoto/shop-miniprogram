@@ -8,7 +8,16 @@ import { Button } from "../../components/Button";
 import { Field } from "../../components/Field";
 import { ScreenState } from "../../components/ScreenState";
 import { SkeletonText } from "../../components/Skeleton";
-import type { DeliveryOption, OwnerSettings, ReminderUnit } from "../../lib/types";
+import type { DeliveryKind, DeliveryOption, OwnerSettings, ReminderUnit } from "../../lib/types";
+
+// Типы вариантов доставки (docs/DELIVERY.md): text — адрес словами; остальные —
+// покупатель выбирает пункт выдачи кнопками (данные берём из открытых API служб).
+const KIND_CHOICES: { value: DeliveryKind; label: string; hint: string }[] = [
+  { value: "text", label: "Обычная (адрес словами)", hint: "Покупатель впишет адрес текстом" },
+  { value: "pochta", label: "Почта России (отделения)", hint: "Покупатель выберет отделение кнопками" },
+  { value: "cdek", label: "СДЭК (пункты выдачи)", hint: "Покупатель выберет ПВЗ кнопками" },
+  { value: "fivepost", label: "5Post (Пятёрочка)", hint: "Покупатель выберет ПВЗ кнопками" },
+];
 
 export function AdminSettingsScreen() {
   const { data, loading, error, reload } = useApi(() => api.ownerSettings(), []);
@@ -135,7 +144,7 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
         <div className="row row--between" style={{ marginBottom: 4 }}>
           <div className="section-title" style={{ marginBottom: 0 }}>Доставки</div>
           <Button size="sm" variant="secondary" icon={<Plus size={16} />}
-            onClick={() => setOptions((o) => [...o, { id: `opt-${Date.now()}`, label: "", approx_price: "", note: "" }])}>
+            onClick={() => setOptions((o) => [...o, { id: `opt-${Date.now()}`, label: "", approx_price: "", note: "", kind: "text" }])}>
             Добавить
           </Button>
         </div>
@@ -143,6 +152,28 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
         {options.map((o, i) => (
           <div key={o.id} className="card stack" style={{ padding: 12, gap: 8, background: "var(--surface-2)" }}>
             <Field label="Название" value={o.label} onChange={(v) => update(i, { label: v })} />
+            {/* Тип = откуда брать точки выдачи (см. KIND_CHOICES и docs/DELIVERY.md) */}
+            <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-muted)" }}>
+                Тип доставки
+              </span>
+              <select
+                value={o.kind ?? "text"}
+                onChange={(e) => update(i, { kind: e.target.value as DeliveryKind })}
+                style={{
+                  minHeight: 48, padding: "10px 12px", fontSize: 16,
+                  borderRadius: "var(--radius-sm)", border: "1px solid var(--border)",
+                  background: "var(--surface)", color: "var(--text)",
+                }}
+              >
+                {KIND_CHOICES.map((c) => (
+                  <option key={c.value} value={c.value}>{c.label}</option>
+                ))}
+              </select>
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                {KIND_CHOICES.find((c) => c.value === (o.kind ?? "text"))?.hint}
+              </span>
+            </label>
             <Field label="Ориентировочная цена" inputMode="decimal" value={o.approx_price} onChange={(v) => update(i, { approx_price: v })} />
             <Field label="Примечание" value={o.note ?? ""} onChange={(v) => update(i, { note: v })} />
             <button type="button" className="pressable" style={{ alignSelf: "flex-start", display: "inline-flex", alignItems: "center", gap: 6, minHeight: 44, padding: "0 10px", border: 0, background: "transparent", color: "var(--danger)", fontWeight: 600, cursor: "pointer" }}

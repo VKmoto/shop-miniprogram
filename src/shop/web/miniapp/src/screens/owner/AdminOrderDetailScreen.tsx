@@ -115,7 +115,24 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
 
       <div className="card stack" style={{ padding: 16, gap: 8 }}>
         <div className="section-title" style={{ marginBottom: 0 }}>Доставка</div>
-        <div>{order.delivery.address}</div>
+        {order.delivery.point ? (
+          <>
+            {/* ПВЗ выбран покупателем кнопками — показываем службу, название и адрес точки */}
+            <div style={{ fontWeight: 600 }}>
+              {[order.delivery.point.kind_label, order.delivery.point.title]
+                .filter(Boolean)
+                .join(" · ")}
+            </div>
+            <div>{order.delivery.point.address}</div>
+            {order.delivery.point.work_time ? (
+              <div className="muted" style={{ fontSize: 13 }}>
+                Часы: {order.delivery.point.work_time}
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <div>{order.delivery.address}</div>
+        )}
         {order.delivery.comment ? <div className="muted" style={{ fontSize: 14 }}>«{order.delivery.comment}»</div> : null}
       </div>
 

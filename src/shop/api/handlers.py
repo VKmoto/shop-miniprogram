@@ -35,13 +35,18 @@ from shop.kit.miniapp import MiniAppAuthError, validate_init_data
 from shop.api import serialize as S
 from shop.api.dispatcher import DISPATCHER_KEY
 from shop.services import chat as chat_svc
+from shop.services import delivery as delivery_svc
 from shop.services import orders as orders_svc
 
 logger = logging.getLogger("shop.api")
 
 DB_KEY = web.AppKey("db", object)  # shop.db.session.Database
+HTTP_KEY = web.AppKey("http", object)  # aiohttp.ClientSession для внешних API
 
 STATUS_KEYS = ["new", "approved", "assembling", "shipped", "completed", "cancelled"]
+# Типы вариантов доставки (docs/DELIVERY.md): text — просто текст; pochta/cdek/
+# fivepost — мини-апп показывает выбор ПВЗ кнопками (сервис shop.services.delivery).
+DELIVERY_KINDS = {"", "text", "pochta", "cdek", "fivepost"}
 
 
 # ------------------------------------------------------------------ auth
@@ -506,6 +511,66 @@ async def owner_send_payment_details(request: web.Request) -> web.Response:
     return web.json_response(view)
 
 
+# ------------------------------------------------------------------ buyer: settings / delivery
+async def _get_http_session(request: web.Request):
+    """Общая исходящая сессия для внешних API доставки. Ленивая: создаётся в
+    первом запросе (в правильном event loop — и на проде, и у TestClient) и
+    переиспользуется; закрывается в on_shutdown (main.py)."""
+    import aiohttp
+    session = request.app.get(HTTP_KEY)
+    if session is None or session.closed:
+        session = aiohttp.ClientSession()
+        request.app[HTTP_KEY] = session
+    return session
+
+
+async def delivery_options(request: web.Request) -> web.Response:
+    """Публичные варианты доставки для мини-аппа (раньше фронт звал этот адрес,
+    но маршрута не было — выбор всегда молча скрывался). Без initData: варианты
+    не секретны, они и на витрине показаны."""
+    from shop.db.models import Setting
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        s = await session.get(Setting, "settings")
+        val = (s.value if s else {}) or {}
+        opts = val.get("delivery_options", []) or []
+    # наружу — только публичные поля (вдруг админка когда-нить хранит служебное)
+    out = [
+        {k: o.get(k, "") for k in ("id", "label", "approx_price", "note", "kind")}
+        for o in opts if isinstance(o, dict) and o.get("id")
+    ]
+    return web.json_response(out)
+
+
+async def delivery_points(request: web.Request) -> web.Response:
+    """Подбор пунктов выдачи службы по городу. kind берём из НАСТРОЙКИ варианта
+    (а не от клиента) — сервер решает, к какому внешнему сервису идти."""
+    await _authenticate(request)  # любой авторизованный (покупатель/владелец)
+    body = await _json_body(request)
+    city = str(body.get("city") or "").strip()
+    option_id = str(body.get("option_id") or "").strip()
+    if len(city) < 2:
+        return _err(400, "bad_request", "Укажите город")
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        from shop.db.models import Setting
+        s = await session.get(Setting, "settings")
+        val = (s.value if s else {}) or {}
+        opt = next((o for o in (val.get("delivery_options") or [])
+                    if isinstance(o, dict) and o.get("id") == option_id), None)
+    kind = str((opt or {}).get("kind") or "")
+    if kind not in ("pochta", "cdek", "fivepost"):
+        return _err(400, "bad_request", "Этот вариант доставки не выбирает ПВЗ")
+    try:
+        points = await delivery_svc.find_points(
+            await _get_http_session(request), kind, city)
+    except delivery_svc.DeliveryLookupError as exc:
+        return _err(502, "delivery_unavailable",
+                    f"Служба доставки не ответила ({exc}). Попробуйте позже или "
+                    "укажите адрес текстом в комментарии.")
+    return web.json_response({"points": points})
+
+
 # ------------------------------------------------------------------ owner
 async def _require_owner(request: web.Request) -> Authed:
     a = await _authenticate(request)
@@ -950,6 +1015,18 @@ async def owner_patch_settings(request: web.Request) -> web.Response:
             val["reminder_value"] = rv
         for k in ("n_days_reminder", "retention_days", "delivery_options"):
             if k in body:
+                if k == "delivery_options":
+                    # вариант = {id,label,approx_price,note,kind}; kind — из белого
+                    # списка, иначе опечатка в админке сломала бы оформление.
+                    opts = body[k]
+                    if not isinstance(opts, list):
+                        return _err(400, "bad_request", "delivery_options — список")
+                    for o in opts:
+                        if not isinstance(o, dict) or not str(o.get("id") or "").strip():
+                            return _err(400, "bad_request", "у варианта должен быть id")
+                        if str(o.get("kind") or "") not in DELIVERY_KINDS:
+                            return _err(400, "bad_request",
+                                        f"неизвестный тип доставки «{o.get('kind')}»")
                 val[k] = body[k]
         if s is None:
             session.add(Setting(key="settings", value=val))
@@ -981,6 +1058,9 @@ def setup_api_routes(app: web.Application) -> None:
     # фото в чат: загрузка (initData) и отдача байтов (подписанный токен, <img>)
     add("POST", "/api/orders/{number}/messages/photo", order_message_photo)
     add("GET", "/api/chat/photo/{id}", chat_photo)
+    # публичные варианты доставки + подбор ПВЗ выбранной службы по городу
+    add("GET", "/api/delivery-options", delivery_options)
+    add("POST", "/api/delivery/points", delivery_points)
     # owner
     add("GET", "/api/owner/stats", owner_stats)
     add("GET", "/api/owner/orders", owner_orders)

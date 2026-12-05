@@ -8,7 +8,11 @@ import { useCart } from "../../state/cart";
 import { TopBar } from "../../components/TopBar";
 import { Button } from "../../components/Button";
 import { Field } from "../../components/Field";
-import type { DeliveryOption } from "../../lib/types";
+import type { DeliveryOption, DeliveryPoint } from "../../lib/types";
+import { DeliveryPointPicker } from "../../components/DeliveryPointPicker";
+
+/** Варианты, у которых покупатель выбирает пункт выдачи кнопками. */
+const POINT_KINDS = new Set(["pochta", "cdek", "fivepost"]);
 
 interface FormState {
   name: string;
@@ -39,6 +43,7 @@ export function CheckoutScreen() {
   });
   const [optionId, setOptionId] = useState<string | undefined>(undefined);
   const [options, setOptions] = useState<DeliveryOption[]>([]);
+  const [selectedPoint, setSelectedPoint] = useState<DeliveryPoint | null>(null);
   const [consent, setConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   // attempt_id is generated once per checkout screen and REUSED on retry so a
@@ -75,12 +80,20 @@ export function CheckoutScreen() {
     [touched, form],
   );
 
-  const isValid = useMemo(
-    () =>
-      (Object.keys(validators) as (keyof FormState)[]).every((k) => !validators[k](form[k])) &&
-      consent,
-    [form, consent],
+  const selectedOption = useMemo(
+    () => options.find((o) => o.id === optionId) ?? null,
+    [options, optionId],
   );
+  const pointMode = !!selectedOption && POINT_KINDS.has(selectedOption.kind ?? "text");
+
+  const isValid = useMemo(() => {
+    const keys: (keyof FormState)[] = pointMode
+      ? (["name", "phone", "comment"] as (keyof FormState)[])
+      : (Object.keys(validators) as (keyof FormState)[]);
+    const fieldsOk = keys.every((k) => !validators[k](form[k]));
+    // Для ПВЗ-вариантов обязательна выбранная точка (адрес придёт из неё)
+    return fieldsOk && consent && (!pointMode || selectedPoint !== null);
+  }, [form, consent, pointMode, selectedPoint]);
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -93,9 +106,10 @@ export function CheckoutScreen() {
         {
           name: form.name.trim(),
           phone: form.phone.trim(),
-          address: form.address.trim(),
+          address: pointMode && selectedPoint ? selectedPoint.address : form.address.trim(),
           comment: form.comment.trim(),
           option_id: optionId,
+          point: pointMode ? selectedPoint ?? undefined : undefined,
         },
         consent,
         attemptId,
@@ -167,16 +181,18 @@ export function CheckoutScreen() {
             validate={validators.phone}
             placeholder="+7 900 000-00-00"
           />
-          <Field
-            label="Адрес доставки"
-            required
-            value={form.address}
-            onChange={set("address")}
-            autoComplete="street-address"
-            error={fieldError("address")}
-            validate={validators.address}
-            placeholder="Город, улица, дом, квартира"
-          />
+          {!pointMode ? (
+            <Field
+              label="Адрес доставки"
+              required
+              value={form.address}
+              onChange={set("address")}
+              autoComplete="street-address"
+              error={fieldError("address")}
+              validate={validators.address}
+              placeholder="Город, улица, дом, квартира"
+            />
+          ) : null}
           <Field
             label="Комментарий"
             hint="Например: подъезд, домофон, удобное время"
@@ -198,7 +214,10 @@ export function CheckoutScreen() {
                   key={opt.id}
                   type="button"
                   className="pressable"
-                  onClick={() => setOptionId(activeOpt ? undefined : opt.id)}
+                  onClick={() => {
+                    setOptionId(activeOpt ? undefined : opt.id);
+                    setSelectedPoint(null); // смена способа — ПВЗ пересобрать
+                  }}
                   style={{
                     textAlign: "left",
                     padding: 12,
@@ -224,6 +243,24 @@ export function CheckoutScreen() {
                 </button>
               );
             })}
+
+            {/* Для служб с сетью ПВЗ — выбор точки кнопками (решение владелицы) */}
+            {pointMode && selectedOption ? (
+              <div
+                style={{
+                  borderTop: "1px solid var(--border)",
+                  marginTop: 4,
+                  paddingTop: 12,
+                }}
+              >
+                <DeliveryPointPicker
+                  optionId={selectedOption.id}
+                  serviceLabel={selectedOption.label}
+                  value={selectedPoint}
+                  onSelect={setSelectedPoint}
+                />
+              </div>
+            ) : null}
           </div>
         ) : null}
 

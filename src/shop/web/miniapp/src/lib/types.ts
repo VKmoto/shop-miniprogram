@@ -138,6 +138,8 @@ export interface CheckoutDelivery {
   comment: string;
   option_id?: string;
   tracking?: string;
+  /** Выбранный ПВЗ (для служб с выбором точками); address тогда = адрес точки. */
+  point?: DeliveryPoint;
 }
 
 export interface CheckoutResponse {
@@ -185,6 +187,8 @@ export interface Delivery {
   comment: string;
   option_id?: string;
   tracking?: string;
+  /** Выбранный ПВЗ (для служб с выбором точками). */
+  point?: DeliveryPoint;
 }
 
 export interface OrderItem {
@@ -237,11 +241,27 @@ export interface PaymentDetail {
   is_active: boolean;
 }
 
+export type DeliveryKind = "text" | "pochta" | "cdek" | "fivepost";
+
 export interface DeliveryOption {
   id: string;
   label: string;
   approx_price: string;
   note?: string;
+  /** text — адрес словами; служебные — мини-апп показывает выбор ПВЗ кнопками. */
+  kind?: DeliveryKind;
+}
+
+/** Карточка пункта выдачи от службы доставки (единый вид всех трёх служб). */
+export interface DeliveryPoint {
+  provider: string;
+  id: string;
+  title: string;
+  address: string;
+  lat: number;
+  lon: number;
+  work_time?: string;
+  kind_label?: string;
 }
 
 export type ReminderUnit = "hours" | "days";

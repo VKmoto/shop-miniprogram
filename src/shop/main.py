@@ -14,6 +14,7 @@ from shop.api.handlers import (
     setup_api_routes,
     api_middleware_errorhandler_factory,
     DB_KEY,
+    HTTP_KEY,
 )
 from shop.api.promo_handlers import setup_promo_routes
 from shop.bot import setup_bot
@@ -47,6 +48,10 @@ def create_app(dispatcher: Dispatcher | None = None,
     app.router.add_get("/", handle_health)
     app[DISPATCHER_KEY] = dispatcher or Dispatcher()
     app[DB_KEY] = database or Database()
+    # Общая исходящая HTTP-сессия для подбора ПВЗ (shop.services.delivery):
+    # лениво создаётся в обработчике _get_http_session при первом запросе —
+    # так TestClient получает сессию в своём loop, а прод переиспользует соединения.
+    app[HTTP_KEY] = None
     # Прокси /media: ленивые сетевые клиенты (поднимаются при первом запросе),
     # MAX-клиент общий с адаптером через MaxAPI (свой токен).
     lazy_tg = LazyTGDownload()
@@ -65,6 +70,9 @@ def create_app(dispatcher: Dispatcher | None = None,
         mc = _app[MEDIA_DEPS_KEY].max_client
         if mc is not None:
             await mc.close()
+        hs = _app.get(HTTP_KEY)
+        if hs is not None and not hs.closed:
+            await hs.close()
         await _app[DB_KEY].dispose()
 
     app.on_startup.append(_on_startup)

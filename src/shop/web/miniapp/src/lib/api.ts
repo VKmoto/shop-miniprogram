@@ -134,6 +134,13 @@ export const api = {
   deliveryOptions: () =>
     request<import("./types").DeliveryOption[]>("/api/delivery-options"),
 
+  // Подбор пунктов выдачи: сервер резолвит город и ходит в открытое API службы.
+  deliveryPoints: (option_id: string, city: string) =>
+    post<{ points: import("./types").DeliveryPoint[] }>("/api/delivery/points", {
+      option_id,
+      city,
+    }),
+
   consentContact: (number: string, attempt_id: string) =>
     post<{ ok: true }>(
       `/api/orders/${encodeURIComponent(number)}/consent-contact`,

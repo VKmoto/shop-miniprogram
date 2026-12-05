@@ -3,6 +3,7 @@ import {
   useState,
   type ChangeEvent,
   type CSSProperties,
+  type KeyboardEvent,
 } from "react";
 
 type InputMode =
@@ -32,6 +33,8 @@ interface BaseProps {
   multiline?: boolean;
   rows?: number;
   type?: string;
+  /** Перехват клавиш (например Enter для поиска, чтобы не сабмитить форму). */
+  onKeyDown?: (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
 }
 
 export function Field({
@@ -50,6 +53,7 @@ export function Field({
   multiline,
   rows,
   type,
+  onKeyDown,
 }: BaseProps) {
   const id = useId();
   const [touched, setTouched] = useState(false);
@@ -88,6 +92,7 @@ export function Field({
           disabled={disabled}
           maxLength={maxLength}
           rows={rows ?? 3}
+          onKeyDown={onKeyDown}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? `${id}-err` : hint ? `${id}-hint` : undefined}
           style={style}
@@ -104,6 +109,7 @@ export function Field({
           disabled={disabled}
           inputMode={inputMode}
           maxLength={maxLength}
+          onKeyDown={onKeyDown}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? `${id}-err` : hint ? `${id}-hint` : undefined}
           style={style}
