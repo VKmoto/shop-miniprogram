@@ -70,6 +70,17 @@ function queryInitData(): string {
   return fromHashOrSearch(window.location.search) || fromHashOrSearch(window.location.hash);
 }
 
+/* Fallback для deep-link: если хост не передал start_param через SDK (демо,
+   прямая ссылка, капризный webview), читаем startapp/start_param из query или хеша.
+   Кнопка бота ведёт на /app?startapp=chat-<номер> (SPEC §6.6). */
+function queryStartParam(): string {
+  const fromHashOrSearch = (s: string) => {
+    const m = /[?&](?:startapp|start_param)=([^&]*)/.exec(s);
+    return m ? decodeURIComponent(m[1]) : "";
+  };
+  return fromHashOrSearch(window.location.search) || fromHashOrSearch(window.location.hash);
+}
+
 let cached: HostInfo | null = null;
 
 /** Detect host and read initData once; memoized. */
@@ -96,6 +107,7 @@ export function detectHost(): HostInfo {
   if (!initData && import.meta.env.VITE_MOCK_INIT_DATA) {
     initData = import.meta.env.VITE_MOCK_INIT_DATA;
   }
+  if (!startParam) startParam = queryStartParam();
 
   cached = { kind, initData, startParam };
   return cached;

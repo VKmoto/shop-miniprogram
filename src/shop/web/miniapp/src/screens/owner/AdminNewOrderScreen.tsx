@@ -37,7 +37,7 @@ export function AdminNewOrderScreen() {
         delivery: { name: name.trim(), phone: phone.trim(), address: address.trim(), comment: comment.trim() },
       });
       hapticNotify("success");
-      router.navigate(`/admin/order/${res.order_number}`, { replace: true });
+      router.navigate(`/admin/order/${encodeURIComponent(res.order_number)}`, { replace: true });
     } catch (e) {
       hapticNotify("error");
       alert(e instanceof Error ? e.message : "Ошибка");

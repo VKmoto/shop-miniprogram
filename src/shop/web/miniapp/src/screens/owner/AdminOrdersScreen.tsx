@@ -3,7 +3,7 @@ import { MagnifyingGlass } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { useDebounce } from "../../hooks/useDebounce";
-import { formatMoney, formatRelative } from "../../lib/format";
+import { formatMoney, formatRelative, orderNo } from "../../lib/format";
 import { useRouter } from "../../router";
 import { AdminShell } from "./AdminShell";
 import { ListRow } from "../../components/ListRow";
@@ -76,8 +76,8 @@ export function AdminOrdersScreen() {
               {d.orders.map((o, idx) => (
                 <ListRow
                   key={o.number}
-                  onClick={() => router.navigate(`/admin/order/${o.number}`)}
-                  title={`${o.customer_name || "Клиент"} · №${o.number}`}
+                  onClick={() => router.navigate(`/admin/order/${encodeURIComponent(o.number)}`)}
+                  title={`${o.customer_name || "Клиент"} · №${orderNo(o.number)}`}
                   subtitle={`${formatMoney(o.total)} · ${formatRelative(o.last_activity_at)}${o.checklist_total ? ` · чек-лист ${o.checklist_done}/${o.checklist_total}` : ""}`}
                   right={<OrderStatusPill status={o.status} label={o.status_label} />}
                   style={{ borderBottom: idx === d.orders.length - 1 ? "none" : "1px solid var(--border)", borderRadius: 0 }}

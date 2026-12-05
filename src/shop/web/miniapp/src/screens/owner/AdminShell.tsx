@@ -13,13 +13,14 @@ import { useSession } from "../../state/session";
 import { ErrorState } from "../../components/ErrorState";
 import { TopBar } from "../../components/TopBar";
 
+// exact есть у всех вкладок: тогда уния объектов однообразна и деструктурируется без ошибок.
 const ADMIN_TABS = [
   { path: "/admin", label: "Обзор", Icon: ChartBar, exact: true },
-  { path: "/admin/orders", label: "Заказы", Icon: ClipboardText },
-  { path: "/admin/products", label: "Товары", Icon: Package },
-  { path: "/admin/categories", label: "Разделы", Icon: Tag },
-  { path: "/admin/payment-details", label: "Оплата", Icon: CreditCard },
-  { path: "/admin/settings", label: "Настройки", Icon: Sliders },
+  { path: "/admin/orders", label: "Заказы", Icon: ClipboardText, exact: false },
+  { path: "/admin/products", label: "Товары", Icon: Package, exact: false },
+  { path: "/admin/categories", label: "Разделы", Icon: Tag, exact: false },
+  { path: "/admin/payment-details", label: "Оплата", Icon: CreditCard, exact: false },
+  { path: "/admin/settings", label: "Настройки", Icon: Sliders, exact: false },
 ] as const;
 
 export function OwnerGate({ children }: { children: ReactNode }) {

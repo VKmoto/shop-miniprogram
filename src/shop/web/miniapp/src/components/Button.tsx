@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ButtonHTMLAttributes, CSSProperties, ReactNode } from "react";
 import { hapticImpact } from "../lib/host";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger" | "brand";
@@ -20,10 +20,12 @@ const VARIANTS: Record<Variant, { bg: string; fg: string; border: string }> = {
   danger: { bg: "var(--danger)", fg: "#FFFFFF", border: "transparent" },
 };
 
-const SIZES: Record<Size, string> = {
-  sm: "padding:8px 12px; font-size:13px; min-height:40px;",
-  md: "padding:0 16px; font-size:15px; min-height:48px;",
-  lg: "padding:0 20px; font-size:16px; min-height:52px;",
+// CSSProperties (а не CSS-строка): объект корректно раскрывается в style;
+// раньше строка «раскрывалась» в индексные ключи и размеры не применялись.
+const SIZES: Record<Size, CSSProperties> = {
+  sm: { padding: "8px 12px", fontSize: 13, minHeight: 40 },
+  md: { padding: "0 16px", fontSize: 15, minHeight: 48 },
+  lg: { padding: "0 20px", fontSize: 16, minHeight: 52 },
 };
 
 export function Button({

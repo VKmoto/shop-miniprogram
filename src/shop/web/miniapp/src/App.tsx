@@ -1,6 +1,8 @@
+import { useEffect, useRef } from "react";
 import { RouterProvider, useRouter, matchRoute } from "./router";
-import { SessionProvider } from "./state/session";
+import { SessionProvider, useSession } from "./state/session";
 import { CartProvider } from "./state/cart";
+import { detectHost } from "./lib/host";
 
 import { CatalogScreen } from "./screens/buyer/CatalogScreen";
 import { ProductScreen } from "./screens/buyer/ProductScreen";
@@ -22,7 +24,28 @@ import { AdminPaymentDetailsScreen } from "./screens/owner/AdminPaymentDetailsSc
 import { AdminSettingsScreen } from "./screens/owner/AdminSettingsScreen";
 
 function Routes() {
-  const { path } = useRouter();
+  const { path, navigate } = useRouter();
+  const { me } = useSession();
+  const redirected = useRef(false);
+
+  // Deep-link из кнопки бота: start_param = "chat-<номер>" открывает чат заказа
+  // сразу на нужной стороне (минимум бота — максимум мини-аппа).
+  useEffect(() => {
+    if (redirected.current || !me) return;
+    redirected.current = true;
+    const sp = detectHost().startParam;
+    if (sp && sp.startsWith("chat-")) {
+      const number = sp.slice("chat-".length).trim();
+      if (number) {
+        navigate(
+          me.role === "owner"
+            ? `/admin/order/${encodeURIComponent(number)}`
+            : `/order/${encodeURIComponent(number)}`,
+          { replace: true },
+        );
+      }
+    }
+  }, [me, navigate]);
 
   let m: Record<string, string> | null;
 

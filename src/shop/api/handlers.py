@@ -752,9 +752,9 @@ async def owner_payment_list(request: web.Request) -> web.Response:
     from sqlalchemy import select
     database = request.app[DB_KEY]
     async with database.session() as session:
+        # Справочник владелицы: показываем ВСЕ реквизиты, а не только актуальный.
         rows = (await session.scalars(
-            select(PaymentDetail).where(PaymentDetail.is_active.is_(True))
-            .order_by(PaymentDetail.sort_order)
+            select(PaymentDetail).order_by(PaymentDetail.sort_order, PaymentDetail.id)
         )).all()
         return web.json_response([
             {"id": str(r.id), "label": r.label, "value": r.value, "is_active": bool(r.is_active)}
@@ -766,8 +766,18 @@ async def owner_payment_create(request: web.Request) -> web.Response:
     await _require_owner(request)
     body = await _json_body(request)
     database = request.app[DB_KEY]
+    from sqlalchemy import func as _func, select as _select
     async with database.session() as session:
-        r = PaymentDetail(label=str(body.get("label") or ""), value=str(body.get("value") or ""))
+        # Актуальный ровно один: первый добавленный реквизит становится актуальным,
+        # остальные — нет (переключает владелица radio-кнопкой).
+        has_active = (await session.scalar(
+            _select(_func.count()).select_from(PaymentDetail).where(PaymentDetail.is_active.is_(True))
+        )) or 0
+        r = PaymentDetail(
+            label=str(body.get("label") or ""),
+            value=str(body.get("value") or ""),
+            is_active=(has_active == 0),
+        )
         session.add(r)
         await session.flush()
         return web.json_response({"id": str(r.id)})
@@ -778,13 +788,23 @@ async def owner_payment_patch(request: web.Request) -> web.Response:
     rid = _int(request.match_info["id"])
     body = await _json_body(request)
     database = request.app[DB_KEY]
+    from sqlalchemy import select as _select, update as _update
     async with database.session() as session:
         r = await session.get(PaymentDetail, rid)
         if r is None:
             return _err(404, "not_found", "Реквизит не найден")
         if "label" in body: r.label = str(body["label"])
         if "value" in body: r.value = str(body["value"])
-        if "is_active" in body: r.is_active = bool(body["is_active"])
+        if "is_active" in body:
+            want = bool(body["is_active"])
+            if want:
+                # radio-семантика: актуальный ровно один — снимаем флаг с остальных.
+                await session.execute(
+                    _update(PaymentDetail)
+                    .where(PaymentDetail.id != rid)
+                    .values(is_active=False)
+                )
+            r.is_active = want
         await session.flush()
         return web.json_response({"ok": True})
 

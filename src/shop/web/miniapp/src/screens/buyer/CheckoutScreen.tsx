@@ -102,7 +102,7 @@ export function CheckoutScreen() {
       );
       hapticNotify("success");
       clear();
-      router.navigate(`/order/${res.order_number}`, { replace: true });
+      router.navigate(`/order/${encodeURIComponent(res.order_number)}`, { replace: true });
     } catch (err) {
       hapticNotify("error");
       setSubmitError(err instanceof Error ? err.message : "Не удалось отправить заказ");

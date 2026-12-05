@@ -3,7 +3,8 @@ import type { CSSProperties } from "react";
 interface SkeletonProps {
   width?: number | string;
   height?: number | string;
-  radius?: number;
+  /** Число px или CSS-значение («var(--radius-sm)») — уходит в borderRadius. */
+  radius?: number | string;
   style?: CSSProperties;
 }
 

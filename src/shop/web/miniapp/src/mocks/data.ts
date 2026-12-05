@@ -1,5 +1,5 @@
 import type {
-  Cart, Category, CheckoutDelivery, Delivery, OrderStatus, OrderSummary,
+  Cart, Category, ChatMessage, CheckoutDelivery, Delivery, OrderStatus, OrderSummary,
   OwnerOrderFull, OwnerProduct, OwnerSettings, PaymentDetail, Product,
 } from "../lib/types";
 
@@ -21,18 +21,38 @@ export const state = {
   orders: [] as (OwnerOrderFull & { customer_name: string })[],
   payment: [
     { id: "p1", label: "Карта", value: "2202 2036 1234 5678", is_active: true },
-    { id: "p2", label: "СБП по телефону", value: "+7 900 000-00-00", is_active: true },
+    { id: "p2", label: "СБП по телефону", value: "+7 900 000-00-00", is_active: false },
   ] as PaymentDetail[],
   settings: {
     n_days_reminder: 3,
+    reminder_value: 4,
+    reminder_unit: "hours",
     retention_days: 30,
     delivery_options: [
       { id: "d-courier", label: "Курьер", approx_price: "300.00", note: "по городу" },
       { id: "d-pickup", label: "Самовывоз", approx_price: "0.00", note: "м. Рыбная" },
     ],
   } as OwnerSettings,
+  /** Чаты заказов по номеру; карточка заказа добавляется лениво при первом открытии. */
+  chats: {} as Record<string, ChatMessage[]>,
   attempts: new Map<string, string>(),
 };
+
+/** Сообщение чата для мока: карточка заказа (is_system) при первом открытии. */
+export function ensureChat(number: string): ChatMessage[] | null {
+  if (state.chats[number]) return state.chats[number];
+  const o = state.orders.find((x) => x.number === number || `#${x.number}` === number);
+  if (!o) return null;
+  const card = [
+    `Заказ №${o.number.replace(/^#/, "")}`,
+    ...o.items.map((i) => `${i.title_snap} × ${i.qty} — ${i.price_snap}`),
+    `Итого: ${o.total}`,
+  ].join("\n");
+  state.chats[number] = [
+    { id: nid(), author: "buyer", text: card, is_system: true, created_at: o.created_at },
+  ];
+  return state.chats[number];
+}
 
 function mk(
   title: string, price: string, category_id: string, description: string, stock: number | null, emoji: string,

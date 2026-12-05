@@ -1,0 +1,349 @@
+/* Чат заказа внутри мини-аппа (Этап «чат»). Один компонент на обе стороны:
+   `me` решает, чьи сообщения прижимаются вправо. Обновление — polling (в webview
+   WebSocket ненадёжен), отправка — POST. Реализованы все 4 состояния (DESIGN.md §4):
+   loading (скелетон) / empty / error+retry / content. Никаких эмодзи-иконок. */
+
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  ChatCenteredDots,
+  PaperPlaneRight,
+  Receipt,
+} from "@phosphor-icons/react";
+import { api, ApiRequestError } from "../lib/api";
+import { formatDateTimeShort } from "../lib/format";
+import { hapticNotify } from "../lib/host";
+import { Button } from "./Button";
+import { ErrorState } from "./ErrorState";
+import { SkeletonText } from "./Skeleton";
+import type { ChatMessage } from "../lib/types";
+
+interface ChatThreadProps {
+  /** Полный номер заказа (как в БД, может начинаться с «#»). */
+  number: string;
+  /** Кто «я»: покупатель или владелица — задаёт выравнивание пузырей и кнопку оплаты. */
+  me: "buyer" | "owner";
+}
+
+/** Интервал опроса новых сообщений, мс. */
+const POLL_MS = 5000;
+
+export function ChatThread({ number, me }: ChatThreadProps) {
+  const [messages, setMessages] = useState<ChatMessage[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const seq = useRef(0);
+
+  const load = useCallback(
+    async (opts: { silent?: boolean } = {}) => {
+      if (!opts.silent) {
+        setLoading(true);
+        setError(null);
+      }
+      const my = ++seq.current;
+      try {
+        const res = await api.orderMessages(number);
+        if (my === seq.current) {
+          setMessages(res.messages);
+          setError(null);
+        }
+      } catch (e) {
+        if (my === seq.current && !opts.silent) {
+          setError(
+            e instanceof ApiRequestError && e.message
+              ? e.message
+              : "Не удалось загрузить чат",
+          );
+        }
+      } finally {
+        if (my === seq.current) setLoading(false);
+      }
+    },
+    [number],
+  );
+
+  // Первичная загрузка + опрос, пока экран виден.
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load({ silent: true });
+    }, POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  // Держим прокрутку у последнего сообщения.
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ block: "end" });
+  }, [messages, loading]);
+
+  const append = useCallback((m: ChatMessage) => {
+    setMessages((prev) => {
+      if (!prev) return [m];
+      if (prev.some((x) => x.id === m.id)) return prev;
+      return [...prev, m];
+    });
+  }, []);
+
+  const send = useCallback(async () => {
+    const text = draft.trim();
+    if (!text || busy) return;
+    setBusy(true);
+    try {
+      const m = await api.orderSendMessage(number, text);
+      append(m);
+      setDraft("");
+      hapticNotify("success");
+    } catch (e) {
+      hapticNotify("error");
+      if (e instanceof ApiRequestError && e.message) alert(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }, [append, busy, draft, number]);
+
+  const sendPayment = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const m = await api.ownerSendPaymentDetails(number);
+      append(m);
+      hapticNotify("success");
+    } catch (e) {
+      hapticNotify("error");
+      if (e instanceof ApiRequestError && e.message) alert(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }, [append, busy, number]);
+
+  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Enter — отправить, Shift+Enter — перенос строки (удобно на десктопе).
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      void send();
+    }
+  };
+
+  let body: ReactNode;
+  if (loading) {
+    body = (
+      <div style={{ padding: 16 }}>
+        <SkeletonText lines={4} />
+      </div>
+    );
+  } else if (error) {
+    body = (
+      <ErrorState message={error} onRetry={() => void load()} />
+    );
+  } else if (!messages || messages.length === 0) {
+    body = (
+      <div
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: 8,
+          padding: "36px 24px",
+          textAlign: "center",
+          color: "var(--text-muted)",
+        }}
+      >
+        <ChatCenteredDots size={36} weight="duotone" color="var(--primary)" />
+        <div style={{ fontSize: 15, fontWeight: 600, color: "var(--text)" }}>
+          Сообщений пока нет
+        </div>
+        <div style={{ fontSize: 13, maxWidth: 260 }}>
+          Напишите первым — владелица получит уведомление и ответит здесь.
+        </div>
+      </div>
+    );
+  } else {
+    body = (
+      <div
+        role="log"
+        aria-live="polite"
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          gap: 8,
+          padding: 16,
+          overflowY: "auto",
+          overscrollBehavior: "contain",
+        }}
+      >
+        {messages.map((m) =>
+          m.is_system ? (
+            <SystemBubble key={m.id} text={m.text} createdAt={m.created_at} />
+          ) : (
+            <Bubble key={m.id} text={m.text} mine={m.author === me} createdAt={m.created_at} />
+          ),
+        )}
+        <div ref={bottomRef} />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="card"
+      style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}
+    >
+      <div style={{ minHeight: 120, maxHeight: "46vh", overflowY: "auto" }}>{body}</div>
+
+      {/* Поле ввода */}
+      <div
+        style={{
+          borderTop: "1px solid var(--border)",
+          padding: "10px 12px",
+          display: "flex",
+          flexDirection: "column",
+          gap: 8,
+          background: "var(--surface)",
+        }}
+      >
+        {me === "owner" ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<Receipt size={16} weight="duotone" />}
+            disabled={busy}
+            onClick={() => void sendPayment()}
+            style={{ alignSelf: "flex-start" }}
+          >
+            Отправить реквизиты
+          </Button>
+        ) : null}
+        <div style={{ display: "flex", alignItems: "flex-end", gap: 8 }}>
+          <textarea
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={onKey}
+            placeholder="Сообщение…"
+            rows={1}
+            maxLength={4000}
+            aria-label="Текст сообщения"
+            style={{
+              flex: 1,
+              minHeight: 48,
+              maxHeight: 120,
+              padding: "12px 14px",
+              fontSize: 16,
+              borderRadius: "var(--radius-sm)",
+              border: "1px solid var(--border)",
+              background: "var(--bg)",
+              color: "var(--text)",
+              resize: "none",
+              lineHeight: 1.4,
+            }}
+          />
+          <button
+            type="button"
+            aria-label="Отправить"
+            disabled={busy || draft.trim().length === 0}
+            onClick={() => void send()}
+            className="pressable"
+            style={{
+              width: 48,
+              height: 48,
+              flexShrink: 0,
+              border: 0,
+              borderRadius: "var(--radius-sm)",
+              background:
+                busy || draft.trim().length === 0 ? "var(--surface-2)" : "var(--primary)",
+              color:
+                busy || draft.trim().length === 0 ? "var(--text-muted)" : "var(--primary-contrast)",
+              cursor: busy || draft.trim().length === 0 ? "default" : "pointer",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              touchAction: "manipulation",
+            }}
+          >
+            {busy ? (
+              <span
+                aria-hidden
+                style={{
+                  width: 20,
+                  height: 20,
+                  borderRadius: "50%",
+                  border: "2px solid var(--text-muted)",
+                  borderTopColor: "transparent",
+                  display: "inline-block",
+                  animation: "spin 0.7s linear infinite",
+                }}
+              />
+            ) : (
+              <PaperPlaneRight size={20} weight="fill" />
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Bubble({ text, mine, createdAt }: { text: string; mine: boolean; createdAt: string }) {
+  return (
+    <div style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start" }}>
+      <div
+        style={{
+          maxWidth: "78%",
+          padding: "10px 12px",
+          borderRadius: "var(--radius-2)",
+          borderTopRightRadius: mine ? 4 : "var(--radius-2)",
+          borderTopLeftRadius: mine ? "var(--radius-2)" : 4,
+          background: mine ? "var(--primary)" : "var(--surface-2)",
+          color: mine ? "var(--primary-contrast)" : "var(--text)",
+          border: mine ? "none" : "1px solid var(--border)",
+          fontSize: 15,
+          lineHeight: 1.4,
+          whiteSpace: "pre-wrap",
+          wordBreak: "break-word",
+        }}
+      >
+        {text}
+        <div
+          style={{
+            marginTop: 4,
+            fontSize: 11,
+            opacity: 0.7,
+            textAlign: "right",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {formatDateTimeShort(createdAt)}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SystemBubble({ text, createdAt }: { text: string; createdAt: string }) {
+  return (
+    <div style={{ display: "flex", justifyContent: "center" }}>
+      <div
+        style={{
+          maxWidth: "92%",
+          padding: "10px 12px",
+          borderRadius: "var(--radius-2)",
+          background: "var(--bg)",
+          border: "1px dashed var(--border)",
+          color: "var(--text)",
+          fontSize: 13,
+          lineHeight: 1.45,
+          whiteSpace: "pre-wrap",
+          wordBreak: "break-word",
+        }}
+      >
+        {text}
+        <div
+          style={{ marginTop: 4, fontSize: 11, color: "var(--text-muted)", textAlign: "right" }}
+        >
+          {formatDateTimeShort(createdAt)}
+        </div>
+      </div>
+    </div>
+  );
+}

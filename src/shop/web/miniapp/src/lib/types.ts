@@ -115,6 +115,20 @@ export interface OrderTimeline {
   contact: OrderContact | null;
 }
 
+/** Сообщение чата заказа. author="buyer"|"owner"; is_system — карточка заказа и
+ *  служебные реплики (не в bubble). created_at — ISO. */
+export interface ChatMessage {
+  id: string;
+  author: "buyer" | "owner";
+  text: string;
+  is_system: boolean;
+  created_at: string;
+}
+
+export interface ChatMessagesResponse {
+  messages: ChatMessage[];
+}
+
 export interface CheckoutDelivery {
   name: string;
   phone: string;
@@ -228,8 +242,13 @@ export interface DeliveryOption {
   note?: string;
 }
 
+export type ReminderUnit = "hours" | "days";
+
 export interface OwnerSettings {
   n_days_reminder: number;
+  /** Интервал напоминания: число + единица (владелица выбирает часы или дни). */
+  reminder_value: number;
+  reminder_unit: ReminderUnit;
   retention_days: number;
   delivery_options: DeliveryOption[];
 }

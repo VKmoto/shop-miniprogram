@@ -1,11 +1,13 @@
 import { http, HttpResponse } from "msw";
 import {
-  addToCart, catalogProducts, centsToStr, createOrder, fullProduct, priceToCents,
+  addToCart, catalogProducts, centsToStr, createOrder, ensureChat, fullProduct, priceToCents,
   recalcCart, removeFromCart, setCart, state, STATUS_LABELS, summaryOf,
 } from "./data";
 import type { OrderStatus } from "../lib/types";
 
-const json = (v: unknown, status = 200) => HttpResponse.json(v, { status });
+// Тело ответа ограничено JSON-типами msw: моки отдают только plain-данные.
+type JsonBody = NonNullable<Parameters<typeof HttpResponse.json>[0]>;
+const json = (v: JsonBody, status = 200) => HttpResponse.json(v, { status });
 const notFound = (code = "not_found", message = "Не найдено") => json({ error: { code, message } }, 404);
 
 // Buyer "me" toggles role via ?role=buyer for demos; default owner to exercise admin.
@@ -71,6 +73,33 @@ export const handlers = [
     return o ? json(timelineFor(o)) : notFound();
   }),
   http.post("/api/orders/:number/consent-contact", () => json({ ok: true })),
+
+  // ---- Чат заказа ----
+  http.get("/api/orders/:number/messages", ({ params }) => {
+    const msgs = ensureChat(String(params.number));
+    return msgs ? json({ messages: msgs }) : notFound();
+  }),
+  http.post("/api/orders/:number/messages", async ({ params, request }) => {
+    const msgs = ensureChat(String(params.number));
+    if (!msgs) return notFound();
+    const b = (await request.json()) as { text: string };
+    const text = (b.text ?? "").trim();
+    if (!text) return json({ error: { code: "empty_message", message: "Пустое сообщение" } }, 400);
+    const author: "buyer" | "owner" = state.role === "owner" ? "owner" : "buyer";
+    const m = { id: "m-" + Math.random().toString(36).slice(2, 8), author, text, is_system: false, created_at: new Date().toISOString() };
+    msgs.push(m);
+    return json(m);
+  }),
+  http.post("/api/owner/orders/:number/payment-details", async ({ params }) => {
+    const msgs = ensureChat(String(params.number));
+    if (!msgs) return notFound();
+    const active = state.payment.find((x) => x.is_active);
+    if (!active) return json({ error: { code: "no_payment_details", message: "Нет актуальных реквизитов — добавьте в настройках" } }, 400);
+    const body = active.label ? `${active.label}\n${active.value}` : active.value;
+    const m = { id: "m-" + Math.random().toString(36).slice(2, 8), author: "owner" as const, text: `Реквизиты для оплаты:\n${body}`, is_system: false, created_at: new Date().toISOString() };
+    msgs.push(m);
+    return json(m);
+  }),
 
   // ---- Owner ----
   http.get("/api/owner/stats", () => {
@@ -171,13 +200,20 @@ export const handlers = [
   http.post("/api/owner/payment-details", async ({ request }) => {
     const b = (await request.json()) as { label: string; value: string };
     const id = "p-" + Math.random().toString(36).slice(2, 7);
-    state.payment.push({ id, label: b.label, value: b.value, is_active: true });
+    // актуальный ровно один: если активных нет — первый становится актуальным.
+    const hasActive = state.payment.some((x) => x.is_active);
+    state.payment.push({ id, label: b.label, value: b.value, is_active: !hasActive });
     return json({ id });
   }),
   http.patch("/api/owner/payment-details/:id", async ({ params, request }) => {
     const b = (await request.json()) as any;
     const d = state.payment.find((x) => x.id === String(params.id));
-    if (d) Object.assign(d, b);
+    if (d) {
+      if ("is_active" in b && b.is_active) {
+        state.payment.forEach((x) => { x.is_active = false; });
+      }
+      Object.assign(d, b);
+    }
     return json({ ok: true });
   }),
   http.delete("/api/owner/payment-details/:id", ({ params }) => { state.payment = state.payment.filter((x) => x.id !== String(params.id)); return json({ ok: true }); }),

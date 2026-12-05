@@ -78,8 +78,14 @@ export function formatRelative(iso: string | null | undefined): string {
   return `${days} дн назад`;
 }
 
-/** RFC4122 uuid with a safe fallback for older WebViews. */
-export function uuid(): string {
+/** Номер заказа для вывода: без ведущего «#» (в БД хранится как «#2026-000001»,
+ *  но покупателю/владелице показываем «2026-000001»). */
+export function orderNo(number: string | null | undefined): string {
+  if (!number) return "";
+  return number.startsWith("#") ? number.slice(1) : number;
+}
+
+/** RFC4122 uuid with a safe fallback for older WebViews. */export function uuid(): string {
   const c = globalThis.crypto as Crypto | undefined;
   if (c && typeof c.randomUUID === "function") return c.randomUUID();
   // Fallback: manual v4-ish. Not used for security, only as an idempotency key.

@@ -1,7 +1,7 @@
 import { Receipt } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
-import { formatMoney, formatRelative } from "../../lib/format";
+import { formatMoney, formatRelative, orderNo } from "../../lib/format";
 import { useRouter } from "../../router";
 import { TopBar } from "../../components/TopBar";
 import { BottomNav } from "../../components/BottomNav";
@@ -43,7 +43,7 @@ export function OrdersScreen() {
                   key={o.number}
                   order={o}
                   last={idx === d.orders.length - 1}
-                  onOpen={() => router.navigate(`/order/${o.number}`)}
+                  onOpen={() => router.navigate(`/order/${encodeURIComponent(o.number)}`)}
                 />
               ))}
             </div>
@@ -67,7 +67,7 @@ function OrderRow({
   return (
     <ListRow
       onClick={onOpen}
-      title={`Заказ №${order.number}`}
+      title={`Заказ №${orderNo(order.number)}`}
       subtitle={`${order.items.length} поз. · ${formatRelative(order.last_activity_at)}`}
       style={{
         borderBottom: last ? "none" : "1px solid var(--border)",

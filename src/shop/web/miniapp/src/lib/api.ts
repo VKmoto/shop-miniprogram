@@ -8,6 +8,8 @@ import type {
   Cart,
   Catalog,
   Category,
+  ChatMessage,
+  ChatMessagesResponse,
   CheckoutDelivery,
   CheckoutResponse,
   Delivery,
@@ -138,6 +140,17 @@ export const api = {
       { attempt_id },
     ),
 
+  /* ---------------- Чат заказа (доступен обеим сторонам) ---------------- */
+
+  orderMessages: (number: string) =>
+    request<ChatMessagesResponse>(
+      `/api/orders/${encodeURIComponent(number)}/messages`,
+    ),
+  orderSendMessage: (number: string, text: string) =>
+    post<ChatMessage>(`/api/orders/${encodeURIComponent(number)}/messages`, {
+      text,
+    }),
+
   /* ---------------- Owner ---------------- */
 
   ownerStats: () => request<OwnerStats>("/api/owner/stats"),
@@ -244,9 +257,18 @@ export const api = {
   ownerDeletePaymentDetail: (id: string) =>
     del<{ ok: true }>(`/api/owner/payment-details/${encodeURIComponent(id)}`),
 
+  /** Владелица шлёт актуальные реквизиты как сообщение чата. */
+  ownerSendPaymentDetails: (number: string) =>
+    post<ChatMessage>(
+      `/api/owner/orders/${encodeURIComponent(number)}/payment-details`,
+      {},
+    ),
+
   ownerSettings: () => request<OwnerSettings>("/api/owner/settings"),
   ownerPatchSettings: (
     payload: Partial<{
+      reminder_value: number;
+      reminder_unit: OwnerSettings["reminder_unit"];
       n_days_reminder: number;
       retention_days: number;
       delivery_options: OwnerSettings["delivery_options"];

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Plus, Trash } from "@phosphor-icons/react";
+import { Plus, Trash, Bell, Clock, CalendarDots } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { hapticNotify } from "../../lib/host";
@@ -8,7 +8,7 @@ import { Button } from "../../components/Button";
 import { Field } from "../../components/Field";
 import { ScreenState } from "../../components/ScreenState";
 import { SkeletonText } from "../../components/Skeleton";
-import type { DeliveryOption } from "../../lib/types";
+import type { DeliveryOption, OwnerSettings, ReminderUnit } from "../../lib/types";
 
 export function AdminSettingsScreen() {
   const { data, loading, error, reload } = useApi(() => api.ownerSettings(), []);
@@ -22,20 +22,25 @@ export function AdminSettingsScreen() {
   );
 }
 
-function Body({ initial, onSaved }: { initial: { n_days_reminder: number; retention_days: number; delivery_options: DeliveryOption[] }; onSaved: () => void }) {
-  const [nDays, setNDays] = useState(String(initial.n_days_reminder));
+function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => void }) {
+  const [remValue, setRemValue] = useState(String(initial.reminder_value ?? 4));
+  const [remUnit, setRemUnit] = useState<ReminderUnit>(
+    initial.reminder_unit === "days" ? "days" : "hours",
+  );
   const [retention, setRetention] = useState(String(initial.retention_days));
   const [options, setOptions] = useState<DeliveryOption[]>(initial.delivery_options);
   const [busy, setBusy] = useState(false);
 
-  const valid = /^\d+$/.test(nDays) && /^\d+$/.test(retention);
+  const remOk = /^\d+$/.test(remValue) && Number(remValue) >= 1;
+  const valid = remOk && /^\d+$/.test(retention);
 
   const save = async () => {
     if (!valid || busy) return;
     setBusy(true);
     try {
       await api.ownerPatchSettings({
-        n_days_reminder: Number(nDays),
+        reminder_value: Number(remValue),
+        reminder_unit: remUnit,
         retention_days: Number(retention),
         delivery_options: options,
       });
@@ -54,9 +59,76 @@ function Body({ initial, onSaved }: { initial: { n_days_reminder: number; retent
 
   return (
     <div className="stack" style={{ gap: 16 }}>
+      {/* Напоминание: владелица сама выбирает единицу — часы или дни. */}
       <div className="card stack" style={{ padding: 14, gap: 12 }}>
-        <Field label="Напоминание через (дней)" inputMode="numeric" value={nDays} onChange={setNDays} />
-        <Field label="Хранение (дней)" inputMode="numeric" value={retention} onChange={setRetention} />
+        <div className="row" style={{ gap: 8 }}>
+          <Bell size={18} weight="duotone" color="var(--brand-leaf)" />
+          <div className="section-title" style={{ marginBottom: 0 }}>
+            Напоминание о неотвеченном заказе
+          </div>
+        </div>
+        <div className="muted" style={{ fontSize: 13, marginTop: -4 }}>
+          Если покупатель написал, а вы не ответили — бот пришлёт напоминание.
+        </div>
+        <div className="row" style={{ gap: 10, alignItems: "flex-end" }}>
+          <div style={{ flex: 1 }}>
+            <Field
+              label="Через"
+              inputMode="numeric"
+              value={remValue}
+              onChange={setRemValue}
+              error={remOk ? null : "Целое число от 1"}
+            />
+          </div>
+          <div
+            role="radiogroup"
+            aria-label="Единица интервала"
+            style={{
+              display: "flex",
+              border: "1px solid var(--border)",
+              borderRadius: "var(--radius-sm)",
+              overflow: "hidden",
+              marginBottom: remOk ? 0 : 22,
+            }}
+          >
+            {(
+              [
+                { key: "hours", label: "часов", Icon: Clock },
+                { key: "days", label: "дней", Icon: CalendarDots },
+              ] as const
+            ).map(({ key, label, Icon }) => {
+              const active = remUnit === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => setRemUnit(key)}
+                  className="pressable"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    minHeight: 48,
+                    padding: "0 14px",
+                    border: 0,
+                    background: active ? "var(--primary)" : "var(--surface)",
+                    color: active ? "var(--primary-contrast)" : "var(--text-muted)",
+                    fontWeight: 650,
+                    fontSize: 14,
+                    cursor: "pointer",
+                    touchAction: "manipulation",
+                  }}
+                >
+                  <Icon size={16} weight={active ? "fill" : "regular"} />
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <Field label="Хранение заказов (дней)" inputMode="numeric" value={retention} onChange={setRetention} />
       </div>
 
       <div className="card stack" style={{ padding: 14, gap: 10 }}>

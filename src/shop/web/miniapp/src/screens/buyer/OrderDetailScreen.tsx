@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChatCircle, Copy, Package, Truck } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
-import { formatMoney, formatDateTime, uuid } from "../../lib/format";
+import { formatMoney, formatDateTime, orderNo, uuid } from "../../lib/format";
 import { hapticNotify, openExternal } from "../../lib/host";
 import { TopBar } from "../../components/TopBar";
 import { Button } from "../../components/Button";
@@ -10,6 +10,7 @@ import { ScreenState } from "../../components/ScreenState";
 import { SkeletonText } from "../../components/Skeleton";
 import { EmptyState } from "../../components/EmptyState";
 import { OrderStatusPill } from "../../components/OrderStatusPill";
+import { ChatThread } from "../../components/ChatThread";
 import type { OrderTimeline } from "../../lib/types";
 
 export function OrderDetailScreen({ number }: { number: string }) {
@@ -20,7 +21,7 @@ export function OrderDetailScreen({ number }: { number: string }) {
 
   return (
     <div className="screen" style={{ paddingBottom: "calc(var(--safe-bottom) + 16px)" }}>
-      <TopBar title={`Заказ №${number}`} back />
+      <TopBar title={`Заказ №${orderNo(number)}`} back />
       <div className="screen__inner" style={{ paddingTop: 12 }}>
         <ScreenState
           loading={loading}
@@ -91,6 +92,14 @@ function OrderBody({ order, onReload }: { order: OrderTimeline; onReload: () => 
             </button>
           </div>
         ) : null}
+      </div>
+
+      {/* Чат с продавцом — основной канал связи (минимум бота, максимум мини-аппа). */}
+      <div className="stack" style={{ gap: 8 }}>
+        <div className="section-title" style={{ marginBottom: 0 }}>
+          Чат с продавцом
+        </div>
+        <ChatThread number={order.number} me="buyer" />
       </div>
 
       {/* Timeline */}

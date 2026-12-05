@@ -52,9 +52,17 @@ def _now() -> datetime:
 
 
 async def get_order(session: AsyncSession, number: str) -> Optional[Order]:
+    """Заказ по номеру. Номер в БД хранится с ведущим «#» («#2026-000001»), но
+    compact deep-link из кнопки бота приходит без «#» (startapp=chat-2026-000001),
+    а фронт может прислать любой из вариантов — ищем устойчиво по обоим."""
+    variants = [number]
+    if number.startswith("#"):
+        variants.append(number[1:])
+    else:
+        variants.append(f"#{number}")
     stmt = (
         select(Order)
-        .where(Order.number == number)
+        .where(Order.number.in_(variants))
         .options(
             selectinload(Order.items).selectinload(OrderItem.checklist),
             selectinload(Order.history),

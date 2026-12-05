@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Check, Phone, Truck } from "@phosphor-icons/react";
 import { api, ApiRequestError } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
-import { formatMoney, formatDateTime } from "../../lib/format";
+import { formatMoney, formatDateTime, orderNo } from "../../lib/format";
 import { hapticNotify } from "../../lib/host";
 import { AdminShell } from "./AdminShell";
 import { Button } from "../../components/Button";
@@ -10,6 +10,7 @@ import { Field } from "../../components/Field";
 import { ScreenState } from "../../components/ScreenState";
 import { SkeletonText } from "../../components/Skeleton";
 import { OrderStatusPill } from "../../components/OrderStatusPill";
+import { ChatThread } from "../../components/ChatThread";
 import type { OrderStatus, OwnerOrderFull } from "../../lib/types";
 
 // Allowed transitions per DESIGN/flow.
@@ -38,7 +39,7 @@ export function AdminOrderDetailScreen({ number }: { number: string }) {
   );
 
   return (
-    <AdminShell title={`Заказ №${number}`} back>
+    <AdminShell title={`Заказ №${orderNo(number)}`} back>
       <ScreenState
         loading={loading}
         error={error}
@@ -134,6 +135,14 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
             </div>
           </label>
         ))}
+      </div>
+
+      {/* Чат с покупателем + кнопка «отправить реквизиты» внутри ChatThread. */}
+      <div className="stack" style={{ gap: 8 }}>
+        <div className="section-title" style={{ marginBottom: 0 }}>
+          Чат с покупателем
+        </div>
+        <ChatThread number={order.number} me="owner" />
       </div>
 
       <div className="card stack" style={{ padding: 16, gap: 10 }}>
