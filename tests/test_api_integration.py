@@ -357,3 +357,48 @@ async def test_chat_pushes_go_to_the_right_side(client, monkeypatch):
                       json={}, headers=_hdr(OWNER))
     assert len(pushes) == 3
     assert pushes[2]["to_owner"] is False and pushes[2]["chat_id"] == str(BUYER)
+
+
+# ---------------- owner stats (регрессия: раньте period=total, repeat=0, clients=new)
+async def _order_as(client, uid: int, *, price: str, attempt: str) -> str:
+    """Товар → корзина → checkout от произвольного покупателя; вернуть номер заказа."""
+    pid = await _mk_product(client, price)
+    await client.post("/api/cart/add", json={"product_id": int(pid), "qty": 1}, headers=_hdr(uid))
+    r = await client.post("/api/orders/checkout", json={
+        "delivery": {"name": "Иван", "phone": "+7", "address": "Мира 2", "comment": ""},
+        "consent_contact": False, "attempt_id": attempt,
+    }, headers=_hdr(uid))
+    assert r.status == 200, await r.text()
+    return (await r.json())["order_number"]
+
+
+async def test_owner_stats_counts_clients_repeat_and_period(client):
+    """Выручка за период ≠ общая; клиенты/повторные считаются по аккаунтам, а не «new»."""
+    from datetime import datetime, timedelta, timezone as dt_timezone
+    from sqlalchemy import select
+    from shop.db.models import Order
+
+    OTHER_UID = 999
+    # заказ1 (BUYER) — потом сдвинем его в прошлое; заказ2 (BUYER) — повторный; заказ3 (OTHER).
+    await _order_as(client, BUYER, price="100.00", attempt="st-att-1")
+    await _order_as(client, BUYER, price="100.00", attempt="st-att-2")
+    await _order_as(client, OTHER_UID, price="100.00", attempt="st-att-3")
+
+    # Самый первый заказ (BUYER, заказ1) переносим на 40 дней назад — он выпадет из «30 дней».
+    db = Database(TEST_URL)
+    async with db.session() as s:
+        first = (await s.execute(select(Order).order_by(Order.id).limit(1))).scalar_one()
+        first.created_at = datetime.now(dt_timezone.utc) - timedelta(days=40)
+        await s.commit()
+    await db.dispose()
+
+    r = await client.get("/api/owner/stats", headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+    st = await r.json()
+    # Три заказа по 100 → всего 300; за 30 дней — только заказ2+заказ3 = 200.
+    assert st["revenue_total"] == "300.00"
+    assert st["revenue_period"] == "200.00"
+    assert st["revenue_period"] != st["revenue_total"]   # суть бага: period не копия total
+    # Клиенты — 2 уникальных аккаунта (BUYER + OTHER); один покупатель брал дважды → повторный.
+    assert st["total_customers"] == 2
+    assert st["repeat_customers"] == 1

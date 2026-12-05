@@ -613,12 +613,34 @@ async def owner_stats(request: web.Request) -> web.Response:
         merged = {"telegram": 0, "max": 0, "miniapp": 0, "phone": 0, "other": 0}
         for k, v in by_source.items():
             merged[k if k in merged else "other"] = merged.get(k, 0) + v if k in merged else merged["other"] + v
+        # Выручка за период (последние 30 дней) и реальные клиенты: считаем по
+        # привязанным аккаунтам (manual-заказы без account_id клиентами НЕ считаются).
+        from datetime import datetime, timedelta, timezone as dt_timezone
+        period_from = datetime.now(dt_timezone.utc) - timedelta(days=30)
+        period_total = (await session.execute(
+            select(func.coalesce(func.sum(Order.total), 0))
+            .where(Order.created_at >= period_from)
+        )).scalar()
+        total_customers = (await session.execute(
+            select(func.count(func.distinct(Order.account_id)))
+            .where(Order.account_id.is_not(None))
+        )).scalar()
+        repeat_customers = (await session.execute(
+            select(func.count()).select_from(
+                select(Order.account_id)
+                .where(Order.account_id.is_not(None))
+                .group_by(Order.account_id)
+                .having(func.count() > 1)
+                .subquery()
+            )
+        )).scalar()
     return web.json_response({
         "orders_by_status": by_status,
         "revenue_total": S.money(revenue_total),
-        "revenue_period": S.money(revenue_total),
+        "revenue_period": S.money(Decimal(str(period_total or 0))),
         "top_products": [{"title": t, "qty": int(q or 0), "unit": "шт"} for t, q in top_rows],
-        "repeat_customers": 0, "total_customers": by_status.get("new", 0),
+        "repeat_customers": int(repeat_customers or 0),
+        "total_customers": int(total_customers or 0),
         "by_source": merged,
     })
 
