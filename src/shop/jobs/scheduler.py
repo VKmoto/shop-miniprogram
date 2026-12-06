@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -47,8 +48,8 @@ def build_scheduler(
     tz: Optional[str] = None,
 ) -> AsyncIOScheduler:
     """Построить AsyncIOScheduler с 3 job'ами, НЕ запуская его."""
-    timezone = tz or config.TIMEZONE
-    scheduler = AsyncIOScheduler(timezone=timezone)
+    tz_name = tz or config.TIMEZONE
+    scheduler = AsyncIOScheduler(timezone=tz_name)
 
     scheduler.add_job(
         _guard(lambda: run_reminders(dispatcher, database), name="reminder"),
@@ -64,6 +65,9 @@ def build_scheduler(
         _guard(lambda: check_webhooks(build_default_adapters()), name="watchdog"),
         "interval", minutes=watchdog_min, id="watchdog",
         coalesce=True, max_instances=1, replace_existing=True,
+        # первый прогон — сразу при старте, далее по интервалу: после деплоя
+        # вебхув выставляется сам, без 15-минутного молчания бота
+        next_run_time=datetime.now(timezone.utc),
     )
     return scheduler
 

@@ -22,6 +22,23 @@ from shop import config
 
 logger = logging.getLogger("shop.jobs.watchdog")
 
+# Куда каждое приложение принимает вебхуки (см. shop.api.webhooks.setup_webhook_routes).
+# WEBHOOK_URL в env — БАЗОВЫЙ домен (он же идёт в ссылки мини-аппа …/app), поэтому
+# путь платформы достраиваем здесь, а не заставляем оператора вписывать его в env.
+_WEBHOOK_SUFFIX = {"telegram": "/webhooks/telegram", "max": "/webhooks/max"}
+
+
+def webhook_url_for(base: str, platform: str) -> str:
+    """Полный URL вебхува платформы из базового домена: база + суффикс маршрута.
+
+    Суффикс известен только приложению (это наши маршруты в aiohttp), поэтому
+    сторож обязан достраивать его сам — иначе register_webhook укажет Telegram
+    на корень, где висит лишь health, и апдейты дадут 404 (реальный баг, из-за
+    которого бот молчал на Amvera).
+    """
+    suffix = _WEBHOOK_SUFFIX.get(platform, "")
+    return f"{base.rstrip('/')}{suffix}"
+
 
 def enabled_platforms() -> list[str]:
     """Платформы с выставленным токеном (одинаковые правила, что у Dispatcher)."""
@@ -74,10 +91,13 @@ async def check_webhooks(adapters: dict[str, Any], *,
 
         # Идемпотентно переустанавливаем вебхув: и когда бот «слетел», и для
         # профилактики (API-метод set_webhook просто перезаписывает текущий URL).
+        # Платформенный суффикс маршрута достраиваем из базового домена — см.
+        # webhook_url_for (без него Telegram/MAX получали URL без пути и молчали).
         if url:
+            full_url = webhook_url_for(url, platform)
             try:
-                res = await adapter.register_webhook(url, secret)
-                logger.info("watchdog %s: register_webhook → %s", platform, res)
+                res = await adapter.register_webhook(full_url, secret)
+                logger.info("watchdog %s: register_webhook(%s) → %s", platform, full_url, res)
             except Exception:  # noqa: BLE001
                 logger.exception("watchdog %s: register_webhook упал", platform)
                 ok = False

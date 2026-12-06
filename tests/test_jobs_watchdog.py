@@ -4,7 +4,17 @@
 """
 from __future__ import annotations
 
-from shop.jobs.watchdog import check_webhooks, enabled_platforms
+from shop.jobs.watchdog import check_webhooks, enabled_platforms, webhook_url_for
+
+
+def test_webhook_url_for_appends_platform_route():
+    """Сторож обязан ставить вебхув на маршрут приложения, а не на корень домена."""
+    assert webhook_url_for("https://shop.amvera.ru", "telegram") == \
+        "https://shop.amvera.ru/webhooks/telegram"
+    assert webhook_url_for("https://shop.amvera.ru/", "max") == \
+        "https://shop.amvera.ru/webhooks/max"
+    # неизвестной платформе суффикс не придумываем — только база
+    assert webhook_url_for("https://shop.amvera.ru/", "unknown") == "https://shop.amvera.ru"
 
 
 class FakeAdapter:
@@ -35,7 +45,8 @@ async def test_watchdog_registers_when_get_me_empty():
     ad = FakeAdapter("telegram", me_result=("", ""))
     ok = await check_webhooks({"telegram": ad}, url="https://x.amvera.ru", secret="s3cr3t")
     assert ok is False
-    assert ad.register_calls == [("https://x.amvera.ru", "s3cr3t")]
+    # сторож достраивает платформенный маршрут, а не ставит голый домен
+    assert ad.register_calls == [("https://x.amvera.ru/webhooks/telegram", "s3cr3t")]
     assert ad.closed is True
 
 
@@ -43,7 +54,7 @@ async def test_watchdog_reconnects_when_get_me_raises():
     ad = FakeAdapter("max", get_me_raises=True)
     ok = await check_webhooks({"max": ad}, url="https://x.amvera.ru", secret="s")
     assert ok is False
-    assert len(ad.register_calls) == 1
+    assert ad.register_calls == [("https://x.amvera.ru/webhooks/max", "s")]
     assert ad.closed is True
 
 
