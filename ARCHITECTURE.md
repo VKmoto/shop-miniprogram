@@ -217,7 +217,7 @@ hash       = HEX(HMAC_SHA256(secret_key, sorted "k=v" joined "\n"))   # без h
 | `POST /api/owner/promo/{id}/publish` | владелец | пост+pin промо в явный список MAX-чатов | 🟢 |
 | `PUT /api/owner/promo/{id}/targets` | владелец | задать список MAX-чатов для постинга | 🟢 |
 | `GET /legal`, `/legal/{doc}` | все | юридические документы (белый список) | 🔵 |
-| `GET /app/*` | все | статика мини-аппа | 🔵 (Этап 6) |
+| `GET /app/*` | все | статика мини-аппа (React SPA из `web/miniapp/dist`, коммитится в repo; сборка — GitHub Actions `build.yml`) | 🟢 |
 
 **Атрибуция источника (промо).** Deep-link кнопки «Открыть магазин» несёт
 `startapp=promo_<код>`; он приходит в подписанном `initData.start_param`. Бэкенд
