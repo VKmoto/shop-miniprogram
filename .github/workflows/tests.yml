@@ -16,6 +16,10 @@ permissions:
 
 jobs:
   pytest:
+    # проускаем авто-коммиты ботосборки (меняется только dist/ — статика,
+    # Python-код не тронут; на реальном коммите тесты уже прогнаны).
+    # Экономия минут CI на приватном репо.
+    if: github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 

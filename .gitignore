@@ -4,7 +4,16 @@ __pycache__/
 .pytest_cache/
 .venv/
 node_modules/
-dist/
+**/dist/**
 .npm-cache/
+.DS_Store
+# Бандл мини-аппа — исключение из правила выше: он КОММИТИТСЯ в repo, потому
+# что Amvera (python-toolchain) не собирает фронт, а aiohttp раздаёт
+# web/miniapp/dist как есть (src/shop/api/static_app.py). Собирает и коммитит
+# GitHub Actions (.github/workflows/build.yml).
+!src/shop/web/miniapp/dist/**
+# dev-зеркало msw-сервис-воркера в прод-бандле не нужен (правило ПОСЛЕ
+# реинклюда — последнее выигрывает)
+src/shop/web/miniapp/dist/mockServiceWorker.js
 .DS_Store
 

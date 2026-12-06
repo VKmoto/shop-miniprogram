@@ -1,0 +1,63 @@
+name: build-miniapp
+
+# Собирает React-мини-апп на GitHub (ноутбук заказчика слабый) и коммитит
+# готовый бандл web/miniapp/dist прямо в main. Amvera крутит python-toolchain,
+# npm не запускает, и aiohttp раздаёт dist как есть (src/shop/api/static_app.py),
+# поэтому собранный бандл ОБЯЗАН лежать в git.
+#
+# Рекурсии нет: коммит делает github-actions[bot], а job пропускается по
+# github.actor — ни этот workflow, ни tests.yml на собственные коммиты не
+# реагируют.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-miniapp-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: src/shop/web/miniapp/package-lock.json
+
+      - name: Зависимости фронтенда
+        working-directory: src/shop/web/miniapp
+        run: npm ci
+
+      - name: Типы
+        working-directory: src/shop/web/miniapp
+        run: npm run typecheck
+
+      - name: Сборка (vite build → dist/)
+        working-directory: src/shop/web/miniapp
+        run: npm run build
+
+      - name: Коммит бандла в main (если он изменился)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A src/shop/web/miniapp/dist
+          if git diff --staged --quiet; then
+            echo "Бандл не изменился — коммитить нечего."
+          else
+            git commit -m "build(miniapp): собранный бандл мини-аппа"
+            git pull --rebase --autostash origin main
+            git push origin HEAD:main
+          fi

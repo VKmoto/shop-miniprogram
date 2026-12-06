@@ -9,7 +9,9 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
     outDir: "dist",
-    sourcemap: true,
+    // dist коммитится в repo (Amvera крутит python-toolchain и npm не запускает) —
+    // source maps на 2+ МБ в прод-бандле не нужны
+    sourcemap: false,
   },
   server: {
     proxy: {

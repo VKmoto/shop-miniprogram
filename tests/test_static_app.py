@@ -1,0 +1,87 @@
+"""Раздача мини-аппа: /app отдаёт SPA, /assets — только белые списки файлов.
+
+Тесты НЕ зависят от реального dist/ (его может ещё не быть в дереве до
+сборки на GitHub Actions) — подкладываем фиктивный бандл в tmp_path и
+подменяем static_app.DIST_DIR.
+"""
+from __future__ import annotations
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+
+from shop.api import static_app
+
+_FAKE_INDEX = '<!doctype html><div id="root"></div><script src="./assets/index-abc.js"></script>'
+
+
+@pytest.fixture
+def dist(tmp_path, monkeypatch):
+    """Фиктивный собранный бандл: index.html + assets/index-abc.js."""
+    (tmp_path / "assets").mkdir(parents=True)
+    (tmp_path / "index.html").write_text(_FAKE_INDEX, encoding="utf-8")
+    (tmp_path / "assets" / "index-abc.js").write_text("console.log(1)", encoding="utf-8")
+    monkeypatch.setattr(static_app, "DIST_DIR", tmp_path)
+    return tmp_path
+
+
+def _app() -> web.Application:
+    app = web.Application()
+    static_app.setup_miniapp_routes(app)
+    return app
+
+
+async def test_app_index_returns_html(dist):
+    async with TestClient(TestServer(_app())) as c:
+        r = await c.get("/app")
+        assert r.status == 200
+        assert r.headers["Content-Type"].startswith("text/html")
+        assert 'id="root"' in await r.text()
+
+
+async def test_app_deep_link_serves_index(dist):
+    """Deep-link /app?startapp=… и любые пути внутри /app — тоже SPA."""
+    async with TestClient(TestServer(_app())) as c:
+        for url in ("/app/", "/app/?startapp=chat-9", "/app/orders/5"):
+            r = await c.get(url)
+            assert r.status == 200, url
+            assert r.headers["Content-Type"].startswith("text/html")
+
+
+async def test_assets_serves_bundle_file(dist):
+    js = dist / "assets" / "index-abc.js"
+    async with TestClient(TestServer(_app())) as c:
+        r = await c.get("/assets/index-abc.js")
+        assert r.status == 200
+        assert int(r.headers["Content-Length"]) == js.stat().st_size
+        assert "immutable" in r.headers["Cache-Control"]
+        # тот же файл доступен и по /app/assets/… (слайш-вариант index.html)
+        r2 = await c.get("/app/assets/index-abc.js")
+        assert r2.status == 200
+
+
+async def test_assets_unknown_and_bad_extension_rejected(dist):
+    async with TestClient(TestServer(_app())) as c:
+        r = await c.get("/assets/main.py")            # расширение не из белого списка
+        assert r.status == 404
+        r = await c.get("/assets/missing-abc123.js")  # файла нет
+        assert r.status == 404
+        r = await c.get("/assets/%2e%2e%2fsecret.txt")  # точка-точка в имени
+        assert r.status == 404
+
+
+async def test_assets_no_path_traversal(dist):
+    """Нельзя вытащить файл за пределы assets/ (имя фильтруется + is_relative_to)."""
+    (dist / "secret.txt").write_text("top-secret", encoding="utf-8")
+    async with TestClient(TestServer(_app())) as c:
+        # прямое имя с «..» не проходит regex; закодированное канонизируется aiohttp
+        r = await c.get("/assets/..%2Fsecret.txt")
+        assert r.status == 404
+
+
+async def test_missing_dist_degrades_to_503(tmp_path, monkeypatch):
+    """Если dist удалён из repo — понятный 503 вместо падения приложения."""
+    monkeypatch.setattr(static_app, "DIST_DIR", tmp_path)  # пустая папка без index.html
+    async with TestClient(TestServer(_app())) as c:
+        r = await c.get("/app")
+        assert r.status == 503

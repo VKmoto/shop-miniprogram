@@ -124,9 +124,10 @@ class TelegramAdapter:
                               buttons: Optional[list[list[ButtonSpec]]] = None) -> bool:
         toast = notification or text
         if toast:
-            await self.bot.answer_callback(callback_id, text=toast[:200])
+            # aiogram 3: метод Bot называется answer_callback_query (не answer_callback)
+            await self.bot.answer_callback_query(callback_id, text=toast[:200])
         else:
-            await self.bot.answer_callback(callback_id)
+            await self.bot.answer_callback_query(callback_id)
         return True
 
     async def pin(self, chat_id: str, message_id: str) -> bool:

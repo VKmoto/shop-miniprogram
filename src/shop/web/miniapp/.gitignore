@@ -1,4 +1,7 @@
-﻿node_modules
-dist
+node_modules
+# dist НЕ игнорируем: собранный бандл коммитится в repo — Amvera крутит
+# python-toolchain и npm не запускает, aiohttp раздаёт dist из git
+# (src/shop/api/static_app.py). Пересобирает и коммитит GitHub Actions
+# (.github/workflows/build.yml).
 .vite
 public/mockServiceWorker.js

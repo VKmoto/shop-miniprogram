@@ -17,6 +17,7 @@ from shop.api.handlers import (
     HTTP_KEY,
 )
 from shop.api.promo_handlers import setup_promo_routes
+from shop.api.static_app import setup_miniapp_routes
 from shop.bot import setup_bot
 from shop.db.session import Database
 from shop.media.lazy import LazyTGDownload
@@ -81,7 +82,7 @@ def create_app(dispatcher: Dispatcher | None = None,
     setup_webhook_routes(app, app[DISPATCHER_KEY])
     setup_api_routes(app)
     setup_promo_routes(app)
-    # /app (статика мини-аппа) — Этап 6/8
+    setup_miniapp_routes(app)  # /app — React SPA из web/miniapp/dist (коммитится в repo)
     return app
 
 
