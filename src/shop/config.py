@@ -126,3 +126,17 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
 )
 logger = logging.getLogger("shop")
+
+# Типичная ошибка деплоя на Amvera: домен задали, секрет забыли — бот при этом
+# молчит (Telegram не пришлёт X-Telegram-Bot-Api-Secret-Token, приложение
+# отклоняет такие запросы). Прячем загадку в понятную строку лога на старте.
+if WEBHOOK_URL and not WEBHOOK_SECRET:
+    logger.warning(
+        "WEBHOOK_URL задан, а WEBHOOK_SECRET пуст — бот НЕ сможет принимать "
+        "вебхуки (запросы отклоняются). Задайте WEBHOOK_SECRET в панели Amvera."
+    )
+if not WEBHOOK_URL:
+    logger.warning(
+        "WEBHOOK_URL пуст — вебхуки не регистрируются, бот будет молчать. "
+        "Задайте публичный https-домен проекта (без пути) в панели Amvera."
+    )
