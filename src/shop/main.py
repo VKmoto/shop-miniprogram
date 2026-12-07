@@ -88,6 +88,15 @@ def create_app(dispatcher: Dispatcher | None = None,
 
 def main() -> None:
     config.logger.info("shop v%s, tz=%s", config.APP_VERSION, config.TIMEZONE)
+
+    # Схема БД: контейнер на Amvera эфемерный, руками `alembic upgrade` там не
+    # запустить. Накатываем миграции до head при старте (идемпотентно). Ошибку
+    # не пробрасываем: бот и вебхуки должны подняться даже с «просевшей» базой —
+    # API в этом случае и так отвечает 503 и пишет причину в лог.
+    from shop.db.migrate import upgrade_to_head
+
+    upgrade_to_head()
+
     app = create_app()
     dispatcher = app[DISPATCHER_KEY]
     dispatcher.start()
