@@ -35,7 +35,11 @@ DIST_DIR = Path(__file__).resolve().parents[1] / "web" / "miniapp" / "dist"
 
 # Именованные ассеты vite содержат хэш в имени → можно кэшировать надолго.
 _ASSET_CACHE = "public, max-age=31536000, immutable"
-_HTML_CACHE = "no-cache"  # index.html всегда свежий: в нём ссылки на новые хэши
+# index.html — ТОЧКА ВХОДА: имя файла одно и то же, а ссылки внутри ведут на
+# assets с новыми хэшами после каждой пересборки. Кэшировать его нельзя НИКАК:
+# вебвью Telegram/MAX кэширует agressивно, и старый index ссылается на удалённые
+# ассеты → белый экран. no-store + no-transform запрещают кэш и подмену контента.
+_HTML_CACHE = "no-store, no-cache, max-age=0, must-revalidate, no-transform"
 
 
 def _index_response(*, status: int = 200) -> web.Response:
