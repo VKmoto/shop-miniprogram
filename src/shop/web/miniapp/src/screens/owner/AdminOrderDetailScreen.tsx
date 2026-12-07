@@ -4,6 +4,7 @@ import { api, ApiRequestError } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { formatMoney, formatDateTime, orderNo } from "../../lib/format";
 import { hapticNotify } from "../../lib/host";
+import { showToast } from "../../lib/toast";
 import { AdminShell } from "./AdminShell";
 import { Button } from "../../components/Button";
 import { Field } from "../../components/Field";
@@ -179,7 +180,8 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
       >
         <div className="stack" style={{ gap: 12 }}>
           <div className="muted" style={{ fontSize: 13 }}>
-            Отметьте собранные позиции, затем нажмите «Готово».
+            Отметьте собранные позиции. Отметки сохраняются сразу, поэтому окно
+            можно закрыть и вернуться к сборке позже.
           </div>
           {order.items.map((it) => (
             <label
@@ -199,9 +201,38 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
               </div>
             </label>
           ))}
-          <Button block onClick={() => setChecklistOpen(false)}>
-            Готово
-          </Button>
+          {/* Две кнопки: сборку не всегда можно закончить сразу — «Отложить»
+              закрывает окно, ничего не теряя (отметки уже в базе). */}
+          <div className="row" style={{ gap: 8 }}>
+            <div style={{ flex: 1 }}>
+              <Button
+                variant="secondary"
+                block
+                onClick={() => {
+                  setChecklistOpen(false);
+                  showToast("Отложено — вернётесь к сборке позже");
+                }}
+              >
+                Отложить
+              </Button>
+            </div>
+            <div style={{ flex: 1 }}>
+              <Button
+                block
+                onClick={() => {
+                  setChecklistOpen(false);
+                  hapticNotify("success");
+                  showToast(
+                    doneCount === itemsCount && itemsCount > 0
+                      ? "Сборка завершена"
+                      : "Чек-лист сохранён",
+                  );
+                }}
+              >
+                Готово
+              </Button>
+            </div>
+          </div>
         </div>
       </Modal>
 
