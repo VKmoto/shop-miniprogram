@@ -341,6 +341,28 @@ class MaxAPI:
             "GET", "/messages", params={"message_ids": ",".join(ids)}
         )
 
+    @staticmethod
+    def _messages_from(result: dict) -> list[dict]:
+        """Массив сообщений из ответа GET /messages в ЛЮБОЙ из известных форм.
+
+        Документация говорит «Результат: Массив сообщений», но по факту MAX
+        может отдать и `{"messages": [...]}`, и голый массив (наш `_request`
+        заворачивает не-dict в `{"data": ...}`). Разбираем все варианты: иначе
+        ссылка на фото не находится, хотя ответ 200 (реальный прод-инцидент).
+        """
+        for candidate in (
+            result.get("messages"),
+            result.get("data"),
+            result.get("result"),
+        ):
+            if isinstance(candidate, list):
+                return [item for item in candidate if isinstance(item, dict)]
+            if isinstance(candidate, dict):
+                inner = candidate.get("messages")
+                if isinstance(inner, list):
+                    return [item for item in inner if isinstance(item, dict)]
+        return []
+
     async def get_messages(self, message_ids) -> list[dict]:
         """Сообщения по их mid: нужны свежие ссылки на фото.
 
@@ -352,10 +374,15 @@ class MaxAPI:
         if "error" in result:
             logger.warning("get_messages failed: %s", result.get("error"))
             return []
-        messages = result.get("messages")
-        if not isinstance(messages, list):
-            return []
-        return [item for item in messages if isinstance(item, dict)]
+        messages = self._messages_from(result)
+        if not messages:
+            # Ответ 200, но сообщений нет: печатаем форму ответа, чтобы это не
+            # выглядело как «фото пропало» без причины.
+            logger.warning(
+                "get_messages: пустой ответ (ключи %s), запрашивали %s",
+                list(result.keys())[:8], list(message_ids or [])[:3],
+            )
+        return messages
 
     async def update_message_result(
         self, message_id, text, attachments=None, format: Optional[str] = None

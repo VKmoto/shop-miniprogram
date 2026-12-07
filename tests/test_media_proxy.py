@@ -146,7 +146,7 @@ async def test_fetch_media_max_returns_redirect():
     db = FakeDatabase({2: media_row(id=2, kind="photo", max_token=MAX_TOK,
                                     messenger_mid="m9")})
 
-    async def fake_fetch_max(client, token, *, message_ids=None):
+    async def fake_fetch_max(client, token, *, message_ids=None, kind="photo"):
         assert token == MAX_TOK
         # messenger_mid строки должен доходить до fetch_max как message_ids.
         assert message_ids == ["m9"]
@@ -215,7 +215,7 @@ async def test_fetch_media_tg_without_bot_returns_none():
 async def test_fetch_media_max_url_none_returns_none():
     db = FakeDatabase({7: media_row(id=7, max_token=MAX_TOK)})
 
-    async def no_url(client, token, *, message_ids=None):
+    async def no_url(client, token, *, message_ids=None, kind="photo"):
         return None
 
     deps = MediaDeps(database=db, max_client="CLIENT", fetch_max=no_url)
@@ -245,7 +245,7 @@ async def test_fetch_media_max_photo_without_mid_self_heals(monkeypatch):
             assert token == MAX_TOK
             return {"message": {"body": {"mid": "m21"}}}
 
-    async def fake_fetch_max(client, token, *, message_ids=None):
+    async def fake_fetch_max(client, token, *, message_ids=None, kind="photo"):
         assert message_ids == ["m21"]
         return "https://fs.updatecdn.ru/img/21.jpg"
 
@@ -264,7 +264,7 @@ async def test_fetch_media_max_photo_heal_failure_returns_none():
         async def send_photo_message(self, user_id, filename, token):
             return {"error": "attachment.not.ready"}
 
-    async def no_url(client, token, *, message_ids=None):
+    async def no_url(client, token, *, message_ids=None, kind="photo"):
         return None
 
     deps = MediaDeps(database=db, max_client=Client(), fetch_max=no_url)
@@ -362,8 +362,43 @@ async def test_fetch_max_url_photo_goes_to_messages_first():
     assert calls == ["messages"]
 
 
+def test_max_messages_from_any_response_shape():
+    """GET /messages у MAX приходит то обёрткой, то голым массивом.
+
+    Наш _request заворачивает не-dict в {"data": ...}, поэтому разбор обязан
+    понимать все формы — иначе 200-ответ «теряется» и фото не показывается.
+    """
+    from shop.messengers.max_client import MaxAPI
+
+    msg = {"body": {"mid": "m1", "attachments": []}}
+    assert MaxAPI._messages_from({"messages": [msg]}) == [msg]
+    assert MaxAPI._messages_from({"data": [msg]}) == [msg]
+    assert MaxAPI._messages_from({"data": {"messages": [msg]}}) == [msg]
+    assert MaxAPI._messages_from({"result": [msg]}) == [msg]
+    assert MaxAPI._messages_from({}) == []
+    assert MaxAPI._messages_from({"messages": None}) == []
+
+
+async def test_max_get_messages_accepts_bare_array(monkeypatch):
+    """Голый массив в ответе (а не {"messages": [...]}) тоже должен читаться."""
+    from shop.messengers.max_client import MaxAPI
+
+    api = MaxAPI("test-token")
+    msg = {"body": {"mid": "m1", "attachments": [
+        {"type": "image", "payload": {"token": MAX_TOK, "url": "https://fs/x.jpg"}}]}}
+
+    async def fake_request(method, path, **kwargs):
+        assert path == "/messages"
+        return {"data": [msg]}   # как вернул бы _request на голый массив
+
+    monkeypatch.setattr(api, "_request", fake_request)
+    assert await api.get_messages(["m1"]) == [msg]
+    await api.close()
+
+
 async def test_fetch_max_url_video_endpoint():
-    """Видео: GET /videos/{token} (через client._request) даёт прямую ссылку."""
+    """Видео: GET /videos/{token} (через client._request) даёт прямую ссылку.
+    Для фото этот эндпоинт не дёргается вовсе — он отвечает 400."""
     class FakeClient:
         async def _request(self, method, path):
             assert method == "GET" and path == f"/videos/{MAX_TOK}"
@@ -372,8 +407,10 @@ async def test_fetch_max_url_video_endpoint():
         async def get_messages(self, message_ids):
             return []
 
-    url = await fetch_max_url(FakeClient(), MAX_TOK)
+    url = await fetch_max_url(FakeClient(), MAX_TOK, kind="video")
     assert url == "https://v.updatecdn.ru/v.mp4?sig=1"
+    # А для фото тот же клиент ссылку не отдаёт: /videos не вызывается.
+    assert await fetch_max_url(FakeClient(), MAX_TOK, kind="photo") is None
 
 
 async def test_fetch_max_url_nothing_found_returns_none():

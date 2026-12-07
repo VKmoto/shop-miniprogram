@@ -164,14 +164,14 @@ async def fetch_max_url(
     token: str,
     *,
     message_ids: Optional[list[str]] = None,
+    kind: str = "photo",
 ) -> Optional[str]:
     """Свежая ссылка MAX по токену вложения. None — если получить не удалось.
 
-    Два источника, порядок важен (по документации dev.max.ru):
+    Источники (по документации dev.max.ru):
     1) GET /messages по message_ids — поиск вложения с payload.token == token.
-       Это единственный путь для ФОТО: эндпоинт GET /videos/{token} принимает
-       ТОЛЬКО видео-токены и на фото-токен отвечает 400 «Invalid video token»
-       (реальный прод-инцидент: фото товара не показывалось).
+       Единственный путь для ФОТО: у эндпоинта GET /videos/{token} только
+       видео-токены, на фото он отвечает 400 «Invalid video token».
     2) GET /videos/{token} — прямая ссылка, только для ВИДЕО.
     client — ЛЮБОЙ объект с get_messages/_request: в тестах подаём фейк.
     """
@@ -184,6 +184,14 @@ async def fetch_max_url(
         url = _pick_attachment_url(messages or [], token)
         if url:
             return url
+        if messages:
+            logger.warning(
+                "MAX: сообщение %s найдено, но ссылки на фото нет (вложения: %s)",
+                list(message_ids)[:2], _attachment_shape(messages),
+            )
+
+    if kind != "video":
+        return None
 
     request = getattr(client, "_request", None)
     if callable(request):
@@ -195,6 +203,28 @@ async def fetch_max_url(
         if url:
             return url
     return None
+
+
+def _attachment_shape(messages: list[dict]) -> str:
+    """Короткое описание вложений для лога: типы и ключи payload (без значений).
+
+    Нужно, чтобы отличить «MAX не отдал url боту» от «мы искали не там»:
+    печатаем только структуру, без токенов и ссылок.
+    """
+    parts: list[str] = []
+    for msg in messages[:3]:
+        body = msg.get("body") if isinstance(msg, dict) else None
+        atts = (body or {}).get("attachments") if isinstance(body, dict) else None
+        if not atts:
+            parts.append("нет вложений")
+            continue
+        for att in atts[:3]:
+            if not isinstance(att, dict):
+                continue
+            payload = att.get("payload")
+            keys = sorted(payload.keys()) if isinstance(payload, dict) else []
+            parts.append(f"{att.get('type')}:{keys}")
+    return "; ".join(parts) or "пусто"
 
 
 # ------------------------------------------------------------------ оркестратор
@@ -348,7 +378,10 @@ async def fetch_media_bytes(
             mid = await _heal_max_mid(deps, media_id, token)
         ids = [str(mid)] if mid else (message_ids or [])
         try:
-            url = await deps.fetch_max(deps.max_client, token, message_ids=ids)
+            url = await deps.fetch_max(
+                deps.max_client, token, message_ids=ids,
+                kind=getattr(media, "kind", "photo"),
+            )
         except Exception:
             url = None
         if not url:
