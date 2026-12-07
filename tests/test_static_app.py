@@ -48,6 +48,17 @@ async def test_app_deep_link_serves_index(dist):
             assert r.headers["Content-Type"].startswith("text/html")
 
 
+async def test_app_no_slash_rewrites_asset_links(dist):
+    """/app (без слэша) — ссылки ./assets/… переписываются в ./app/assets/…,
+    чтобы браузер не резолвил их как /assets/… вне /app."""
+    async with TestClient(TestServer(_app())) as c:
+        r = await c.get("/app")
+        assert r.status == 200
+        html = await r.text()
+        assert "./app/assets/" in html
+        assert "./assets/" not in html
+
+
 async def test_assets_serves_bundle_file(dist):
     js = dist / "assets" / "index-abc.js"
     async with TestClient(TestServer(_app())) as c:

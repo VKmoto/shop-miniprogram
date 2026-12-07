@@ -70,13 +70,37 @@ def _index_response(*, status: int = 200) -> web.Response:
         )
     return web.Response(
         status=status, body=index.read_bytes(),
-        content_type="text/html", charset="utf-8", headers={"Cache-Control": _HTML_CACHE},
+        content_type="text/html", charset="utf-8",
+        headers={"Cache-Control": _HTML_CACHE},
+    )
+
+
+def _index_response_rewritten() -> web.Response:
+    """/app (БЕЗ завершающего слэша): переписываем ссылки ./assets → ./app/assets.
+
+    Без этого браузер открывает /app и резолвит ./assets/… как /assets/… —
+    то есть вне /app, что ломает deep-link с кнопки бота (там URL /app без слэша).
+    """
+    index = DIST_DIR / "index.html"
+    if not index.is_file():
+        return _index_response(status=503)
+    html = index.read_text(encoding="utf-8")
+    # ./assets → ./app/assets (все ссылки внутри /app)
+    html = html.replace('./assets/', './app/assets/')
+    return web.Response(
+        status=200, body=html.encode("utf-8"),
+        content_type="text/html", charset="utf-8",
+        headers={"Cache-Control": _HTML_CACHE},
     )
 
 
 async def handle_app_index(request: web.Request) -> web.Response:
-    """/app и всё внутри — SPA (роутер хешевый, deep-link читает query)."""
-    return _index_response()
+    """/app/ (со слэшем) — обычный index; /app (без слэша) — переписанный."""
+    # если путь заканчивается на слэш — отдаём как есть (ссылки ./assets резолвятся в /app/assets)
+    if request.path.endswith("/"):
+        return _index_response()
+    # иначе (чистый /app) — переписываем ссылки, чтобы они вели внутрь /app
+    return _index_response_rewritten()
 
 
 async def handle_app_asset(request: web.Request) -> web.Response:
