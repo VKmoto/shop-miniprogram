@@ -107,9 +107,16 @@ def normalize_max_update(raw: dict) -> Optional[NormalizedUpdate]:
     if ev in ("bot_started", "bot_added"):
         user = raw.get("user", {}) or {}
         user_id = str(user.get("user_id") or raw.get("user_id") or "")
+        chat_id = str(raw.get("chat_id") or user.get("chat_id") or "")
+        # В MAX user_id и chat_id — разные поля. Раньше chat_id всегда строился
+        # как f"u:{user_id}", и приветствие уходило «в пустоту» — пользователь
+        # ничего не получал. Пусто оставляем, если оба не пришли: отправлять
+        # некуда.
+        if not chat_id and user_id:
+            chat_id = f"u:{user_id}"
         return NormalizedUpdate(
             kind="started", platform="max",
-            chat_id=f"u:{user_id}", user_id=user_id,
+            chat_id=chat_id, user_id=user_id,
             is_owner=bool(user_id) and user_id == str(MAX_OWNER_ID),
         )
     return None

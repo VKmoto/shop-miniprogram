@@ -16,10 +16,14 @@ build_shop_button различает платформы:
 """
 from __future__ import annotations
 
+import logging
+
 from shop.bot.owner_handlers import _full_number  # noqa: F401  (переиспользуем хелпер номера)
 from shop.db import account_repo
 from shop.kit.i18n import status_label, t
 from shop.messengers.base import ButtonSpec
+
+logger = logging.getLogger("shop.bot")
 
 # Ленивый кэш (id, username) по платформе — get_me() не дёргаем на каждый апдейт.
 _ME_CACHE: dict[str, tuple[str, str]] = {}
@@ -58,6 +62,15 @@ async def build_greeting_buttons(api) -> list[list[ButtonSpec]]:
 
 
 async def _send_greeting(api, upd) -> None:
+    # Если мессенджер не передал chat_id (бывает у MAX в bot_started), сообщаем
+    # об этом в лог: раньше приветствие уходило в никуда и пользователь видел
+    # молчание.
+    if not upd.chat_id:
+        logger.warning(
+            "greeting: пустой chat_id для %s user=%s — приветствие не отправлено",
+            upd.platform, upd.user_id,
+        )
+        return
     buttons = await build_greeting_buttons(api)
     await api.send_text(upd.chat_id, t("greeting.text"), buttons)
 

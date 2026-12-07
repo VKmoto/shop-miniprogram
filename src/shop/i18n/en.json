@@ -2,7 +2,7 @@
   "app.shop_button": "🛍 Open shop",
   "app.my_orders_button": "📦 My orders",
 
-  "greeting.text": "🍯 Welcome to the healthy-food shop!\nHoney, dried herbs, pastila and chocolate of our own production.\nOpen the shop to choose and place an order.",
+  "greeting.text": "Hello!\nHoney, herbs, pastila, chocolate.\nOpen the shop to place an order.",
 
   "orders.none": "You have no orders yet. Take a look at the shop 🍯",
   "orders.list_header": "📦 Your orders:",

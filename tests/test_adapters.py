@@ -131,6 +131,14 @@ def test_max_normalize_started_and_unknown():
     started = adapter.normalize_update({"event_type": "bot_started",
                                         "user": {"user_id": 42}})
     assert started.kind == "started" and started.chat_id == "u:42"
+    # MAX присылает и user_id, и chat_id в bot_started — chat_id важнее:
+    # по нему реально уходит ответ (личный диалог с ботом).
+    started2 = adapter.normalize_update({"event_type": "bot_started",
+                                         "user": {"user_id": 42},
+                                         "chat_id": "9000"})
+    assert started2.chat_id == "9000"
+    # совсем без chat_id и user_id — отправлять некуда, chat_id остаётся пустым
+    assert adapter.normalize_update({"event_type": "bot_added"}).chat_id == ""
     assert adapter.normalize_update({"event_type": "chat_title_changed"}) is None
 
 
