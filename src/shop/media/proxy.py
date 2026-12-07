@@ -136,12 +136,19 @@ def _pick_video_url(resp: Any) -> Optional[str]:
 
 
 def _pick_attachment_url(messages: list[dict], token: str) -> Optional[str]:
-    """Из массива сообщений GET /messages найти вложение с нашим токеном.
+    """Из массива сообщений GET /messages взять ссылку на картинку.
 
-    Формат вложения image/video (см. docs-api GET /messages):
-        {"type":"image","payload":{"token":...,"url":...,"expires":...}}
+    Формат вложения image (см. docs-api GET /messages):
+        {"type":"image","payload":{"photo_id":…,"token":…,"url":…,"expires":…}}
     Ссылка короткоживущая — именно поэтому отдаём 302, а не кэшируем URL.
+
+    Токен в payload сообщения НЕ обязан совпадать с токеном из POST /uploads:
+    MAX хранит вложения под своим идентификатором (проверено на проде — ключи
+    есть, а по токену не совпадало). Поэтому: сначала пробуем точное совпадение,
+    а если его нет — берём ссылку единственного изображения из запрошенного
+    сообщения (мы запрашиваем именно то сообщение-носитель, которое сами создали).
     """
+    fallback: Optional[str] = None
     for msg in messages or []:
         if not isinstance(msg, dict):
             continue
@@ -152,11 +159,17 @@ def _pick_attachment_url(messages: list[dict], token: str) -> Optional[str]:
             if not isinstance(att, dict):
                 continue
             payload = att.get("payload")
-            if isinstance(payload, dict) and payload.get("token") == token:
-                url = payload.get("url") or payload.get("downloadUrl")
-                if isinstance(url, str) and url.startswith("http"):
-                    return url
-    return None
+            if not isinstance(payload, dict):
+                continue
+            url = payload.get("url") or payload.get("downloadUrl")
+            usable = isinstance(url, str) and url.startswith("http")
+            if payload.get("token") == token and usable:
+                return url
+            if usable and fallback is None and att.get("type") == "image":
+                fallback = url
+    if fallback:
+        logger.info("MAX: ссылка на фото взята из сообщения без совпадения токена")
+    return fallback
 
 
 async def fetch_max_url(
@@ -206,10 +219,10 @@ async def fetch_max_url(
 
 
 def _attachment_shape(messages: list[dict]) -> str:
-    """Короткое описание вложений для лога: типы и ключи payload (без значений).
+    """Короткое описание вложений для лога: типы, ключи payload, состояние url.
 
-    Нужно, чтобы отличить «MAX не отдал url боту» от «мы искали не там»:
-    печатаем только структуру, без токенов и ссылок.
+    Нужно, чтобы отличать «MAX не отдал url боту» от «искали не там»:
+    печатаем только структуру и факт наличия ссылки, без самих токенов.
     """
     parts: list[str] = []
     for msg in messages[:3]:
@@ -223,7 +236,13 @@ def _attachment_shape(messages: list[dict]) -> str:
                 continue
             payload = att.get("payload")
             keys = sorted(payload.keys()) if isinstance(payload, dict) else []
-            parts.append(f"{att.get('type')}:{keys}")
+            url = payload.get("url") if isinstance(payload, dict) else None
+            state = (
+                f"url={len(url)} симв." if isinstance(url, str) and url
+                else "url пуст" if isinstance(url, str)
+                else "url нет"
+            )
+            parts.append(f"{att.get('type')}:{keys}:{state}")
     return "; ".join(parts) or "пусто"
 
 

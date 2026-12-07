@@ -338,9 +338,33 @@ async def test_fetch_max_url_from_messages_payload():
     assert url == "https://fs.updatecdn.ru/img/9.jpg?expires=123"
 
 
+async def test_fetch_max_url_photo_token_mismatch_still_found():
+    """Прод-случай: в payload сообщения свой token, а не токен из /uploads.
+
+    Ключи вложения image: photo_id/token/url — но token не совпадает. Ссылку
+    всё равно надо взять: сообщение-носитель мы создали сами, фото в нём одно.
+    """
+    class FakeClient:
+        async def get_messages(self, message_ids):
+            return [{"body": {"mid": "m1", "attachments": [
+                {"type": "image", "payload": {
+                    "photo_id": 123456,
+                    "token": "MAX-OWN-INTERNAL-TOKEN",
+                    "url": "https://fs.updatecdn.ru/img/42.jpg",
+                    "expires": 999,
+                }},
+            ]}}]
+
+        async def _request(self, method, path):
+            raise AssertionError("для фото /videos дёргать нельзя")
+
+    url = await fetch_max_url(FakeClient(), MAX_TOK, message_ids=["m1"])
+    assert url == "https://fs.updatecdn.ru/img/42.jpg"
+
+
 async def test_fetch_max_url_photo_goes_to_messages_first():
-    """Фото: GET /messages находится первым; /videos/{token} для фото не дёргается
-    (на фото-токен MAX отвечает 400 «Invalid video token»)."""
+    """Фото: GET /messages находится первым; /videos/{token} для фото не дёргается.
+    """
     calls: list[str] = []
 
     class FakeClient:
