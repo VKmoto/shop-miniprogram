@@ -54,18 +54,7 @@ async def build_greeting_buttons(api) -> list[list[ButtonSpec]]:
         kind="callback", text=t("app.my_orders_button"), payload={"a": ACTION_MINE}
     )
     # web_app — 1 «интерактивная» (лимит MAX ≤3 в ряду), callback не считается.
-    # ВРЕМЕННО (отладка ERR_TIMED_OUT мини-аппа на телефоне): дублируем ссылку
-    # обычным link-кнопкой — если web_app не грузится, текстовая ссылка покажет
-    # в логе, доходит ли запрос от телефона вообще. Убрать после отладки.
-    platform = getattr(api, "platform", "") or ""
-    rows: list[list[ButtonSpec]] = [[shop_btn, mine_btn]]
-    if platform == "telegram":
-        from shop.config import WEBHOOK_URL
-        if WEBHOOK_URL:
-            link_btn = ButtonSpec(kind="link", text=t("app.shop_button"),
-                                  url=f"{WEBHOOK_URL.rstrip('/')}/app")
-            rows.append([link_btn])
-    return rows
+    return [[shop_btn, mine_btn]]
 
 
 async def _send_greeting(api, upd) -> None:
