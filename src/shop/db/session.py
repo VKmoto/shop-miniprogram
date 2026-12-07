@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import logging
 import time
 from contextlib import asynccontextmanager
 from typing import AsyncIterator, Optional
@@ -28,9 +29,23 @@ from sqlalchemy.pool import NullPool
 
 from shop import config
 
+logger = logging.getLogger("shop.db")
+
 
 class DBUnavailable(RuntimeError):
     """База лежит — отдаём одну плашку, не «телепорт» экранов."""
+
+
+def _short(exc: BaseException, limit: int = 300) -> str:
+    """Текст ошибки без «шума» SQLAlchemy и без строки подключения (там пароль)."""
+    text = str(exc)
+    # asyncpg/SQLAlchemy кладут в текст DSN при ошибках соединения — вырезаем.
+    for marker in ("postgresql://", "postgres://"):
+        pos = text.find(marker)
+        if pos != -1:
+            end = text.find(" ", pos)
+            text = text[:pos] + "<строка подключения>" + text[end if end != -1 else len(text):]
+    return " ".join(text.split())[:limit]
 
 
 def to_async_url(url: str) -> str:
@@ -59,6 +74,15 @@ class Database:
     def __init__(self, url: Optional[str] = None, *, cooldown_s: float = 15.0) -> None:
         self.url = url or config.DATABASE_URL
         self._cooldown_s = cooldown_s
+        # хост/база для понятного лога при отказе (пароль сюда не попадает)
+        try:
+            from urllib.parse import urlparse
+
+            parsed = urlparse(self.url)
+            self._host = parsed.hostname or "?"
+            self._database = (parsed.path or "/?").lstrip("/") or "?"
+        except Exception:  # noqa: BLE001 — диагностика не должна ломать старт
+            self._host, self._database = "?", "?"
         # NullPool — осознанный выбор под «один движок, много event loop'ов».
         # Бот-хендлеры исполняются в пуле потоков UpdateWorkers (у каждого свой
         # asyncio loop), а HTTP-мини-апп — в главном loop. asyncpg-соединение
@@ -108,6 +132,14 @@ class Database:
                     pass
                 if _is_db_error(exc):
                     self.mark_down()
+                    # Без этой строки 503 в мини-аппе необъясним: в лог идёт
+                    # только «сервис недоступен». Пишем причину один раз на
+                    # срабатывание cooldown — с хостом/базой, но БЕЗ пароля.
+                    logger.warning(
+                        "БД недоступна: %s: %s (host=%s, db=%s) — пауза %.0f с",
+                        type(exc).__name__, _short(exc),
+                        self._host, self._database, self._cooldown_s,
+                    )
                     raise DBUnavailable("база данных временно недоступна") from exc
                 raise
 

@@ -65,11 +65,7 @@ class Authed:
 def _verify_init_data(raw: Optional[str]) -> tuple[str, int, str, str, str]:
     """Возвращает (platform, user_id, owner_id, display_name, start_param). Бросает MiniAppAuthError."""
     if not raw:
-        logger.warning("auth: X-Init-Data ПУСТОЙ (нет заголовка или пустой строки)")
         raise MiniAppAuthError("нет данных запуска")
-    # ВРЕМЕННО: диагностика 401 мини-аппа (убрать после отладки). Логируем форму
-    # данных, не саму подпись: есть ли hash/user/auth_date, длина, первые поля.
-    _diag_init_data(raw)
     # алгоритм TG и MAX идентичен; пробуем по каждому включённому токену
     candidates = []
     if config.TELEGRAM_BOT_TOKEN:
@@ -81,7 +77,6 @@ def _verify_init_data(raw: Optional[str]) -> tuple[str, int, str, str, str]:
         try:
             data = validate_init_data(raw, token)
         except MiniAppAuthError as exc:
-            logger.warning("auth: подпись не совпала для %s: %s", platform, exc)
             last = exc
             continue
         user_id = int(data["user_id"])
@@ -90,31 +85,9 @@ def _verify_init_data(raw: Optional[str]) -> tuple[str, int, str, str, str]:
         # initData; атрибутируем заказ на сервере, фронт его не передаёт.
         start_param = data.get("start_param") or ""
         return platform, user_id, owner_id, disp, start_param
-    logger.warning("auth: все токены не подошли; %s", last)
+    # Одна короткая строка в лог: без неё 401 в мини-аппе выглядит немым.
+    logger.warning("auth: данные запуска не прошли проверку (%s)", last)
     raise last or MiniAppAuthError("не удалось проверить подпись")
-
-
-def _diag_init_data(raw: str) -> None:
-    """ВРЕМЕННЫЙ лог формы initData для отладки 401 (без подписи/секретов)."""
-    import urllib.parse
-
-    keys = []
-    for chunk in raw.split("&"):
-        if not chunk:
-            continue
-        key = chunk.partition("=")[0]
-        if key not in keys:
-            keys.append(key)
-    has_hash = "hash" in keys
-    has_user = "user" in keys
-    has_auth = "auth_date" in keys
-    # показываем только имена полей и длину — не значения (безопасно для лога)
-    logger.warning(
-        "auth diag: len=%d keys=%s has_hash=%s has_user=%s has_auth_date=%s; "
-        "tg_token=%s max_token=%s",
-        len(raw), keys, has_hash, has_user, has_auth,
-        bool(config.TELEGRAM_BOT_TOKEN), bool(config.MAX_BOT_TOKEN),
-    )
 
 
 async def _authenticate(request: web.Request) -> Authed:
