@@ -85,6 +85,18 @@
   margin: 0 auto;
 }
 
+/* Экран, где снизу ДВЕ панели: кнопка действия и таб-бар. Кнопку поднимаем
+   над меню (иначе они накладываются), а контенту даём запас под обе панели —
+   иначе последняя карточка уезжает под кнопку. */
+.sticky-cta--above-tabbar {
+  bottom: calc(56px + var(--safe-bottom));
+  padding-bottom: 12px;
+}
+
+.screen--with-cta {
+  padding-bottom: calc(var(--safe-bottom) + 196px);
+}
+
 /* Top app bar */
 .appbar {
   position: sticky;

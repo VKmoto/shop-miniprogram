@@ -8,13 +8,18 @@ import { Stepper } from "../../components/Stepper";
 import { EmptyState } from "../../components/EmptyState";
 import { ErrorState } from "../../components/ErrorState";
 import { SkeletonList } from "../../components/Skeleton";
+import { BottomNav } from "../../components/BottomNav";
 
 export function CartScreen() {
   const router = useRouter();
   const { cart, loading, error, pending, set, remove, refresh } = useCart();
 
   return (
-    <div className="screen screen--with-nav">
+    <div
+      className={
+        "screen screen--with-nav" + (cart.items.length > 0 ? " screen--with-cta" : "")
+      }
+    >
       <TopBar title="Корзина" />
       <div className="screen__inner" style={{ paddingTop: 12 }}>
         {loading ? (
@@ -81,7 +86,7 @@ export function CartScreen() {
       </div>
 
       {cart.items.length > 0 ? (
-        <div className="sticky-cta">
+        <div className="sticky-cta sticky-cta--above-tabbar">
           <div className="sticky-cta__inner stack" style={{ gap: 10 }}>
             <div className="row row--between">
               <span className="muted">Итого · {cart.items_count} шт</span>
@@ -95,7 +100,9 @@ export function CartScreen() {
           </div>
         </div>
       ) : null}
-      {/* BottomNav intentionally hidden here; checkout CTA occupies the bottom. */}
+      {/* Меню остаётся и в корзине: уход с экрана не должен требовать «назад».
+          Кнопка оформления поднята над таб-баром (.sticky-cta--above-tabbar). */}
+      <BottomNav />
     </div>
   );
 }
