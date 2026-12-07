@@ -45,7 +45,25 @@ async def test_upload_chat_photo_tg_returns_file_id_only():
         owner_chat_id="111", adapter=ad,
     )
     assert ad.calls == [(JPEG, "IMG_1.jpg", "photo", "111")]
-    assert ref == {"kind": "photo", "tg_file_id": "tg-photo-1", "max_token": None}
+    assert ref == {
+        "kind": "photo", "tg_file_id": "tg-photo-1",
+        "max_token": None, "messenger_mid": None,
+    }
+
+
+async def test_upload_chat_photo_max_keeps_messenger_mid():
+    """mid сообщения-носителя нужен, чтобы мини-апп получил ссылку на фото.
+
+    Без него GET /messages нечем запросить (а /videos берёт только видео-токены),
+    и фото в чате не отображалось бы.
+    """
+    ad = FakeAdapter("max", ref=MediaRef(kind="photo", max_token="max-photo-2",
+                                       messenger_mid="mid.777"))
+    ref = await upload_chat_photo(
+        data=JPEG, filename="a.png", platform="max", owner_chat_id="u:9", adapter=ad,
+    )
+    assert ref["max_token"] == "max-photo-2"
+    assert ref["messenger_mid"] == "mid.777"
 
 
 async def test_upload_chat_photo_max_returns_token():

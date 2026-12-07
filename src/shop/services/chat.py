@@ -89,7 +89,7 @@ async def create_order_card(session: AsyncSession, order: Order) -> OrderMessage
 async def add_user_message(
     session: AsyncSession, order: Order, *, author: str, text: str, author_id: str = "",
     photo_tg_file_id: Optional[str] = None, photo_max_token: Optional[str] = None,
-    photo_platform: Optional[str] = None,
+    photo_platform: Optional[str] = None, photo_mid: Optional[str] = None,
 ) -> OrderMessage:
     """Сообщение от участника (buyer|owner). Пустой текст без фото не пишем."""
     text = (text or "").strip()
@@ -99,7 +99,7 @@ async def add_user_message(
     return await chat_repo.add_message(
         session, order.id, author=author, text=text[:4000], author_id=author_id,
         photo_tg_file_id=photo_tg_file_id, photo_max_token=photo_max_token,
-        photo_platform=photo_platform,
+        photo_platform=photo_platform, photo_mid=photo_mid,
     )
 
 

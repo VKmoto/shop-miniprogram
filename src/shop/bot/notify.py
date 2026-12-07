@@ -128,14 +128,20 @@ _ME_CACHE: dict[str, tuple[str, str]] = {}
 
 
 async def _get_me_cached(api) -> tuple[str, str]:
-    """(id, username) бота платформы с ленивым кэшем (get_me — сетевой вызов)."""
+    """(id, username) бота платформы с ленивым кэшем (get_me — сетевой вызов).
+
+    Пустой ответ НЕ кэшируем: разовый сбой сети иначе навсегда оставил бы бота
+    «без username», и все MAX-пуши с кнопкой open_app падали бы с
+    «Field 'webApp' cannot be null» (реальный прод-инцидент).
+    """
     platform = getattr(api, "platform", "") or ""
     cached = _ME_CACHE.get(platform)
     if cached is not None:
         return cached
     me = await api.get_me()
     pair = (str(me[0]), str(me[1]))
-    _ME_CACHE[platform] = pair
+    if pair[1]:   # кэшируем только осмысленный ответ (username получен)
+        _ME_CACHE[platform] = pair
     return pair
 
 
@@ -151,18 +157,23 @@ async def build_open_chat_button(
     Для Telegram `api` не нужен (url строится из WEBHOOK_URL).
     """
     sp = f"chat-{_bare(order_number or '')}"
+    base = (config.WEBHOOK_URL or "").rstrip("/")
     if platform == "max":
         uname = ""
         if api is not None:
             _, uname = await _get_me_cached(api)
             uname = (uname or "").lstrip("@")
-        link = f"https://max.ru/{uname}?startapp={sp}" if uname else ""
         payload: dict[str, Any] = {}
         if uname:
             payload["bot"] = uname
-        return ButtonSpec(kind="web_app", text=t("notify.open_chat_button"),
-                          url=link, payload=payload)
-    base = (config.WEBHOOK_URL or "").rstrip("/")
+            return ButtonSpec(
+                kind="web_app", text=t("notify.open_chat_button"),
+                url=f"https://max.ru/{uname}?startapp={sp}", payload=payload,
+            )
+        # username неизвестен (get_me не ответил) — open_app без bot/link MAX
+        # отвергает целиком, поэтому отдаём обычную ссылку на мини-апп.
+        url = f"{base}/app?startapp={sp}" if base else ""
+        return ButtonSpec(kind="link", text=t("notify.open_chat_button"), url=url)
     url = f"{base}/app?startapp={sp}" if base else ""
     return ButtonSpec(kind="web_app", text=t("notify.open_chat_button"), url=url)
 

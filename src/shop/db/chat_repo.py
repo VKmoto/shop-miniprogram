@@ -29,17 +29,19 @@ async def add_message(
     photo_tg_file_id: Optional[str] = None,
     photo_max_token: Optional[str] = None,
     photo_platform: Optional[str] = None,
+    photo_mid: Optional[str] = None,
 ) -> OrderMessage:
     """Добавить сообщение в чат заказа. Возвращает сохранённый объект (flush).
 
     Фото передаётся идентификаторами (фото физически в мессенджере): заполняем
     photo_* поля. Сообщение может быть и с текстом, и с фото, и только с фото.
+    photo_mid — mid сообщения-носителя в MAX (по нему берётся свежая ссылка).
     """
     msg = OrderMessage(
         order_id=order_id, author=author, text=text or "",
         author_id=author_id, is_system=is_system,
         photo_tg_file_id=photo_tg_file_id, photo_max_token=photo_max_token,
-        photo_platform=photo_platform,
+        photo_platform=photo_platform, photo_mid=photo_mid,
     )
     session.add(msg)
     await session.flush()

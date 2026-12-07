@@ -53,7 +53,8 @@ def _attachment_for(rows: list[list[ButtonSpec]]) -> dict:
                 line.append({"type": "callback", "text": b.text,
                              "payload": b.callback_payload_str()})
             elif b.kind == "link":
-                line.append({"type": "link", "text": b.text, "url": b.url})
+                if b.url:   # без ссылки кнопка невалидна — лучше её не слать
+                    line.append({"type": "link", "text": b.text, "url": b.url})
             elif b.kind == "web_app":
                 entry: dict = {"type": "open_app", "text": b.text}
                 if b.url:
@@ -62,7 +63,19 @@ def _attachment_for(rows: list[list[ButtonSpec]]) -> dict:
                     entry["bot"] = b.payload["bot"]
                 if b.payload.get("bot_id"):
                     entry["bot_id"] = b.payload["bot_id"]
-                line.append(entry)
+                # MAX требует, чтобы у open_app было чем открыть мини-апп
+                # (link/bot/bot_id). Иначе он отвечает 400 «Field 'webApp' cannot
+                # be null» и НЕ отправляет всё сообщение — на этом падал пуш
+                # «ответили в чате» с фото. Вырождаемся в обычную ссылку.
+                if entry.get("link") or entry.get("bot") or entry.get("bot_id"):
+                    line.append(entry)
+                elif b.url:
+                    line.append({"type": "link", "text": b.text, "url": b.url})
+                else:
+                    logger.warning(
+                        "MAX: кнопка «%s» пропущена — нет ни ссылки, ни username бота",
+                        b.text,
+                    )
             elif b.kind == "request_contact":
                 line.append({"type": "request_contact", "text": b.text})
         buttons.append(line)
@@ -179,6 +192,10 @@ class MaxAdapter:
                     attachments: Optional[list[dict]] = None) -> str:
         resp = await self.client.send_message(
             **_route(chat_id), text=text, attachments=attachments)
+        # Ошибку раньше проглатывали: сообщение «не ушло», а в логе только строка
+        # API. Теперь причина видна сразу рядом с чатом.
+        if isinstance(resp, dict) and resp.get("error"):
+            logger.warning("MAX: сообщение в %s не отправлено: %s", chat_id, resp.get("error"))
         return extract_message_id(resp) or ""
 
     # --- исходящие ---

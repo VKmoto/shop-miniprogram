@@ -268,9 +268,13 @@ async def upload_chat_photo(
 
     tg_file_id = getattr(ref, "tg_file_id", None)
     max_token = getattr(ref, "max_token", None)
+    messenger_mid = getattr(ref, "messenger_mid", None)
     if not tg_file_id and not max_token:
         raise MediaUploadError("мессенджер не вернул идентификатор файла")
-    return {"kind": "photo", "tg_file_id": tg_file_id, "max_token": max_token}
+    return {
+        "kind": "photo", "tg_file_id": tg_file_id,
+        "max_token": max_token, "messenger_mid": messenger_mid,
+    }
 
 
 # ------------------------------------------------------------------ обложка промо

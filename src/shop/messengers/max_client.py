@@ -467,7 +467,8 @@ class MaxAPI:
         if not self._bot_username:
             try:
                 me = await self._request("GET", "/me")
-                self._bot_username = str((me or {}).get("username") or "")
+                data = me.get("data") if isinstance(me, dict) and isinstance(me.get("data"), dict) else me
+                self._bot_username = str((data or {}).get("username") or "")
             except Exception:
                 logger.exception("Не удалось получить username бота")
                 return ""

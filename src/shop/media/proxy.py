@@ -468,11 +468,20 @@ async def fetch_chat_photo(
         token = plan["token"]
         if deps.max_client is None:
             return None
+        # mid сообщения-носителя (если сохранён) — единственный способ получить
+        # ссылку: GET /videos принимает только видео-токены.
+        mid = getattr(media, "messenger_mid", None) if not isinstance(media, dict) \
+            else media.get("messenger_mid")
         try:
-            url = await deps.fetch_max(deps.max_client, token)
+            url = await deps.fetch_max(
+                deps.max_client, token,
+                message_ids=[str(mid)] if mid else None, kind="photo",
+            )
         except Exception:
             url = None
         if not url:
+            logger.warning("фото чата %s: MAX не отдал ссылку (mid=%s)",
+                           message_id, mid or "нет")
             return None
         return RedirectInfo(url=url)
 

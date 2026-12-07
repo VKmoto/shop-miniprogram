@@ -126,6 +126,32 @@ async def test_open_chat_button_max_caches_getme():
     assert calls["n"] == 1
 
 
+async def test_open_chat_button_max_without_username_falls_back_to_link():
+    """get_me не дал username → кнопка-ссылка на мини-апп.
+
+    Прод-баг: open_app без link/bot MAX отвергает целиком
+    («Field 'webApp' cannot be null»), и пуш «ответили в чате» не доходил.
+    """
+    notify._ME_CACHE.clear()
+    api = _FakeApi(username="", platform="max")
+    btn = await notify.build_open_chat_button("max", "#2026-000007", api=api)
+    assert btn.kind == "link"
+    assert "startapp=chat-2026-000007" in btn.url
+    assert btn.url.startswith(notify.config.WEBHOOK_URL.rstrip("/"))
+
+
+async def test_open_chat_button_max_empty_getme_not_cached():
+    """Пустой ответ get_me не кэшируем: иначе бот навсегда останется без username."""
+    notify._ME_CACHE.clear()
+    empty = _FakeApi(username="", platform="max")
+    await notify.build_open_chat_button("max", "#1", api=empty)
+    assert "max" not in notify._ME_CACHE
+    # следующая попытка спрашивает get_me заново и получает рабочую кнопку
+    good = _FakeApi(username="healthy_shop_bot", platform="max")
+    btn = await notify.build_open_chat_button("max", "#2", api=good)
+    assert btn.kind == "web_app" and btn.payload.get("bot") == "healthy_shop_bot"
+
+
 async def test_open_chat_rows_pass_validation():
     notify._ME_CACHE.clear()
     rows = await notify.build_open_chat_rows("telegram", "#2026-000001")

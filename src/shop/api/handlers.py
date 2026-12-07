@@ -451,7 +451,7 @@ async def order_message_photo(request: web.Request) -> web.Response:
         m = await chat_svc.add_user_message(
             session, order, author=author, text="", author_id=str(a.user_id),
             photo_tg_file_id=ref["tg_file_id"], photo_max_token=ref["max_token"],
-            photo_platform=a.platform,
+            photo_platform=a.platform, photo_mid=ref.get("messenger_mid"),
         )
         await session.flush()
         push = await _chat_push_targets(session, order, author=author)
@@ -493,7 +493,12 @@ async def chat_photo(request: web.Request) -> web.StreamResponse:
     if m is None or not (m.photo_tg_file_id or m.photo_max_token):
         return web.Response(status=404, text="Фото недоступно")
 
-    media = {"tg_file_id": m.photo_tg_file_id, "max_token": m.photo_max_token}
+    media = {
+        "tg_file_id": m.photo_tg_file_id,
+        "max_token": m.photo_max_token,
+        # mid сообщения-носителя: по нему MAX отдаёт свежую ссылку на фото
+        "messenger_mid": m.photo_mid,
+    }
     result = await fetch_chat_photo(request.app, message_id, media, platform=platform)
     if result is None:
         return web.Response(status=404, text="Фото недоступно")

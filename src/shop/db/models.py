@@ -225,6 +225,9 @@ class OrderMessage(Base):
     photo_tg_file_id: Mapped[Optional[str]] = mapped_column(Text)
     photo_max_token: Mapped[Optional[str]] = mapped_column(Text)
     photo_platform: Mapped[Optional[str]] = mapped_column(String(16))  # telegram|max
+    # mid сообщения-носителя в MAX: по нему GET /messages отдаёт свежую ссылку
+    # на фото (у /videos только видео-токены). Без него фото в чате не показывает.
+    photo_mid: Mapped[Optional[str]] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
