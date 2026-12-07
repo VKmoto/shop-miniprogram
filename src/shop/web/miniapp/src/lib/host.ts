@@ -70,6 +70,50 @@ function queryInitData(): string {
   return fromHashOrSearch(window.location.search) || fromHashOrSearch(window.location.hash);
 }
 
+/* Telegram передаёт параметры запуска в ХЕШЕ URL:
+     #tgWebAppData=<urlencoded initData>&tgWebAppVersion=…&tgWebAppStartParam=…
+   Это независимый от внешних скриптов источник: официальный
+   telegram.org/js/telegram-web-app.js в РФ часто недоступен (домен режется),
+   и без него window.Telegram.WebApp просто не существует. Поэтому хеш читаем
+   как основной путь, а SDK — как дополнение (тема/хаптика/кнопка «назад»). */
+function hashLaunch(): URLSearchParams | null {
+  const raw = window.location.hash.replace(/^#/, "");
+  if (!raw) return null;
+  try {
+    return new URLSearchParams(raw);
+  } catch {
+    return null;
+  }
+}
+
+function hashInitData(): string {
+  const launch = hashLaunch();
+  const fromHash = launch?.get("tgWebAppData") ?? "";
+  if (fromHash) return fromHash;
+  // Перезагрузка страницы часто теряет хеш (Telegram не всегда повторяет
+  // параметры), но сессия жива — этого достаточно, данные уже подписаны и
+  // проверяются сервером по auth_date (устаревшие отвергаются).
+  try {
+    return window.sessionStorage.getItem("shop.tgInitData") ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function rememberInitData(raw: string): void {
+  try {
+    if (raw) window.sessionStorage.setItem("shop.tgInitData", raw);
+  } catch {
+    /* приватный режим вебвью может запрещать хранилище — не критично */
+  }
+}
+
+/* start_param лежит внутри самой initData (поле start_param, urlencoded). */
+function startParamFromInitData(raw: string): string {
+  const m = /(?:^|&)start_param=([^&]*)/.exec(raw);
+  return m ? decodeURIComponent(m[1]) : "";
+}
+
 /* Fallback для deep-link: если хост не передал start_param через SDK (демо,
    прямая ссылка, капризный webview), читаем startapp/start_param из query или хеша.
    Кнопка бота ведёт на /app?startapp=chat-<номер> (SPEC §6.6). */
@@ -88,6 +132,7 @@ export function detectHost(): HostInfo {
   if (cached) return cached;
   const tgApp = telegramWebApp();
   const maxApp = maxWebApp();
+  const hashInit = hashInitData();
 
   let kind: HostKind = "web";
   let initData = "";
@@ -97,17 +142,28 @@ export function detectHost(): HostInfo {
     kind = "telegram";
     initData = tgApp.initData ?? "";
     startParam = tgApp.initDataUnsafe?.start_param ?? "";
+  } else if (hashInit) {
+    // SDK не загрузился (нет сети до telegram.org / старый клиент), но Telegram
+    // всё равно положил подписанные данные запуска в хеш — этого достаточно.
+    kind = "telegram";
+    initData = hashInit;
   } else if (maxApp) {
     kind = "max";
     initData = maxApp.initData ?? "";
     startParam = maxApp.initDataUnsafe?.start_param ?? "";
   }
 
+  if (!startParam && initData) startParam = startParamFromInitData(initData);
+  if (!startParam) startParam = hashLaunch()?.get("tgWebAppStartParam") ?? "";
+  if (!initData && hashInit) initData = hashInit; // SDK есть, но данных не дал
   if (!initData) initData = queryInitData();
   if (!initData && import.meta.env.VITE_MOCK_INIT_DATA) {
     initData = import.meta.env.VITE_MOCK_INIT_DATA;
   }
   if (!startParam) startParam = queryStartParam();
+
+  // сохраняем подписанные данные запуска, чтобы они пережили перезагрузку
+  if (kind === "telegram") rememberInitData(initData);
 
   cached = { kind, initData, startParam };
   return cached;

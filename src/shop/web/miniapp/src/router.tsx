@@ -22,7 +22,10 @@ const RouterContext = createContext<RouterValue | null>(null);
 
 function currentHashPath(): string {
   const hash = window.location.hash.replace(/^#/, "");
-  if (!hash || hash === "/") return "/";
+  // Telegram кладёт в хеш параметры запуска (#tgWebAppData=…&tgWebAppVersion=…),
+  // а не маршрут. Маршруты у нас всегда начинаются со «/», поэтому всё прочее
+  // считаем корнем — иначе приложение стартовало бы «в никуда».
+  if (!hash || !hash.startsWith("/")) return "/";
   return hash;
 }
 
