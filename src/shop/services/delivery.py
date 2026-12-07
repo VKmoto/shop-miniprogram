@@ -19,11 +19,15 @@ fivepost_tver.json), сетевые функции — тонкая обёртк
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
 import math
 import time
 from typing import Any, Optional
 
 import aiohttp
+
+logger = logging.getLogger("shop.delivery")
 
 # Пользовательский агент для чужих открытых API: честный, с контактом —
 # того требует политика Nominatim (osm.org/Geocoding_policy), да и Почта/СДЭК
@@ -31,6 +35,18 @@ import aiohttp
 HTTP_USER_AGENT = (
     "shop-miniprogram/1.0 (+https://github.com/VKmoto/shop-miniprogram)"
 )
+
+# Браузерный набор заголовков для повторной попытки. Антибот-фильтры служб
+# (Qrator у Почты) отвечают 417 «Expectation Failed» на «ботоподобные» запросы
+# с дата-центровых адресов — с браузерными заголовками проходит чаще.
+BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8",
+}
 
 # Радиус «окрестностей города» при поиске точек, км. Для малого города хватает,
 # для Москвы центр ±25 км покрывает большую часть ПВЗ в черте (покупатель всё
@@ -284,20 +300,45 @@ _nominatim_lock = asyncio.Lock()
 
 async def _fetch_json(
     session: aiohttp.ClientSession, method: str, url: str,
-    *, timeout_s: float = 20, **kwargs: Any,
+    *, timeout_s: float = 20, retry_browser_headers: bool = False, **kwargs: Any,
 ) -> Any:
+    """Запрос к внешнему сервису с JSON-ответом. Не-200 → DeliveryLookupError.
+
+    retry_browser_headers: при 417/403 (антибот-фильтр) повторить запрос с
+    браузерными заголовками — на дата-центровых адресах это часто спасает.
+    """
+    async def _once(headers: Optional[dict]) -> tuple[int, str]:
+        try:
+            async with session.request(
+                method, url, timeout=aiohttp.ClientTimeout(total=timeout_s),
+                headers=headers, **kwargs,
+            ) as resp:
+                return resp.status, await resp.text()
+        except aiohttp.ClientError as exc:
+            raise DeliveryLookupError("сервис недоступен") from exc
+
+    extra = (kwargs.pop("headers", None) or {})
+    status, raw = await _once(extra or None)
+    if retry_browser_headers and status in (403, 417):
+        logger.warning(
+            "доставка: %s ответил %s — повторяю с браузерными заголовками",
+            url, status,
+        )
+        merged = {**extra, **BROWSER_HEADERS}
+        status, raw = await _once(merged)
+
+    if status != 200:
+        # Тело при ошибке — единственная зацепка, почему служба отказала
+        # (например, «417 Expectation Failed» от антибот-фильтра).
+        snippet = " ".join(raw.split())[:200]
+        logger.warning("доставка: %s ответил %s: %s", url, status, snippet[:160])
+        raise DeliveryLookupError(
+            f"сервис ответил {status}" + (f": {snippet}" if snippet else "")
+        )
     try:
-        async with session.request(
-            method, url, timeout=aiohttp.ClientTimeout(total=timeout_s), **kwargs,
-        ) as resp:
-            if resp.status != 200:
-                raise DeliveryLookupError(f"сервис ответил {resp.status}")
-            try:
-                return await resp.json(content_type=None)
-            except Exception as exc:  # JSONDecodeError и прочее
-                raise DeliveryLookupError("сервис прислал не JSON") from exc
-    except aiohttp.ClientError as exc:
-        raise DeliveryLookupError("сервис недоступен") from exc
+        return json.loads(raw)
+    except ValueError as exc:
+        raise DeliveryLookupError("сервис прислал не JSON") from exc
 
 
 async def geocode_city(session: aiohttp.ClientSession, city: str) -> tuple[float, float, str]:
@@ -350,7 +391,8 @@ async def _pochta_points(
         "precision": 42, "onlyCoordinate": False, "offset": 0, "limit": 10000,
     }
     data = await _fetch_json(session, "POST", _POCHTA_RECT_URL, json=body,
-                             headers={"User-Agent": HTTP_USER_AGENT}, timeout_s=25)
+                             headers={"User-Agent": HTTP_USER_AGENT}, timeout_s=25,
+                             retry_browser_headers=True)
     return parse_pochta_offices(data, lat, lon)
 
 
@@ -364,7 +406,8 @@ async def _cdek_points(
         "latitude_left_bottom": rect["bottom"], "longitude_left_bottom": rect["left"],
     }
     data = await _fetch_json(session, "GET", _CDEK_SERVICE_URL, params=params,
-                             headers={"User-Agent": HTTP_USER_AGENT}, timeout_s=25)
+                             headers={"User-Agent": HTTP_USER_AGENT}, timeout_s=25,
+                             retry_browser_headers=True)
     return parse_cdek_offices(data, lat, lon)
 
 
@@ -375,7 +418,8 @@ async def _fivepost_points(
     if dump is None:
         # Дамп всей сети ≈8 МБ — ходим раз в сутки (timeout щедрый).
         dump = await _fetch_json(session, "GET", _FIVEPOST_MARKERS_URL,
-                                 headers={"User-Agent": HTTP_USER_AGENT}, timeout_s=60)
+                                 headers={"User-Agent": HTTP_USER_AGENT}, timeout_s=60,
+                                 retry_browser_headers=True)
         if not isinstance(dump, dict) or not isinstance(dump.get("features"), list):
             raise DeliveryLookupError("5Post прислал неожиданный ответ")
         _fivepost_dump_cache.put("all", dump, ttl_s=86400)
