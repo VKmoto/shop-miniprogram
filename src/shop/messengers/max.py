@@ -74,16 +74,32 @@ def _route(chat_id: str) -> dict:
 
 
 def normalize_max_update(raw: dict) -> Optional[NormalizedUpdate]:
-    """Событие MAX → NormalizedUpdate. Чистая функция (вызывается до создания воркеров)."""
-    ev = raw.get("event_type") or raw.get("event") or ""
+    """Событие MAX → NormalizedUpdate. Чистая функция (вызывается до создания воркеров).
+
+    Формат вебхука MAX (docs-api/objects/Update): поле события — `update_type`.
+    `event_type`/`event` принимаются на всякий случай (старые версии API/прокси),
+    но по документации приходит именно `update_type`.
+    """
+    ev = raw.get("update_type") or raw.get("event_type") or raw.get("event") or ""
     if ev == "message_created":
         msg = raw.get("message", {}) or {}
         body = msg.get("body", {}) or {}
-        sender = (msg.get("sender") or {}).get("user", {}) or {}
+        sender = (msg.get("sender") or {})
         user_id = str(sender.get("user_id") or "")
-        chat_id = str(msg.get("chat_id") or "")
-        # Личный диалог с ботом: chat_id совпадает с user_id (паттерн MAX)
-        chat_ref = chat_id if chat_id and chat_id != user_id else f"u:{user_id}"
+        recipient = msg.get("recipient", {}) or {}
+        chat_id = str(recipient.get("chat_id") or msg.get("chat_id") or "")
+        # Личный диалог с ботом: в диалоге recipient.chat_id = id получателя (бота),
+        # а писать надо пользователю — поэтому в диалоге (chat_type == "dialog")
+        # целимся в sender.user_id. В чате/канале — в recipient.chat_id.
+        chat_type = recipient.get("chat_type") or ""
+        if chat_type == "dialog" and user_id:
+            chat_ref = f"u:{user_id}"
+        elif chat_id:
+            chat_ref = chat_id
+        elif user_id:
+            chat_ref = f"u:{user_id}"
+        else:
+            chat_ref = ""
         return NormalizedUpdate(
             kind="message", platform="max", chat_id=chat_ref, user_id=user_id,
             text=body.get("text", "") or "", message_id=str(body.get("mid") or ""),
@@ -96,27 +112,37 @@ def normalize_max_update(raw: dict) -> Optional[NormalizedUpdate]:
             data = json.loads(payload) if isinstance(payload, str) else dict(payload)
         except ValueError:
             data = {"raw": payload}
-        user_id = str(cb.get("user_id") or "")
-        return NormalizedUpdate(
-            kind="callback", platform="max",
-            chat_id=str(cb.get("chat_id") or f"u:{user_id}"), user_id=user_id,
-            data=data, callback_id=str(cb.get("callback_id") or ""),
-            message_id=str(cb.get("mid") or ""),
-            is_owner=bool(user_id) and user_id == str(MAX_OWNER_ID),
-        )
-    if ev in ("bot_started", "bot_added"):
-        user = raw.get("user", {}) or {}
-        user_id = str(user.get("user_id") or raw.get("user_id") or "")
-        chat_id = str(raw.get("chat_id") or user.get("chat_id") or "")
-        # В MAX user_id и chat_id — разные поля. Раньше chat_id всегда строился
-        # как f"u:{user_id}", и приветствие уходило «в пустоту» — пользователь
-        # ничего не получал. Пусто оставляем, если оба не пришли: отправлять
-        # некуда.
+        cb_user = cb.get("user", {}) or {}
+        user_id = str(cb_user.get("user_id") or cb.get("user_id") or "")
+        msg = raw.get("message", {}) or {}
+        recipient = msg.get("recipient", {}) or {}
+        chat_id = str(recipient.get("chat_id") or "")
         if not chat_id and user_id:
             chat_id = f"u:{user_id}"
         return NormalizedUpdate(
-            kind="started", platform="max",
+            kind="callback", platform="max",
             chat_id=chat_id, user_id=user_id,
+            data=data, callback_id=str(cb.get("callback_id") or ""),
+            message_id=str(msg.get("body", {}).get("mid") or ""),
+            is_owner=bool(user_id) and user_id == str(MAX_OWNER_ID),
+        )
+    if ev in ("bot_started", "bot_added"):
+        # Формат из документации: {"update_type":"bot_started","timestamp":…,
+        # "chat_id":…, "user":{user_id,…},"payload":…,"user_locale":…}
+        # В личном диалоге chat_id — это id ПОЛЬЗОВАТЕЛЯ, поэтому для отправки
+        # в диалог надёжнее user_id; chat_id оставляем как фолбэк для bot_added.
+        user = raw.get("user", {}) or {}
+        user_id = str(user.get("user_id") or raw.get("user_id") or "")
+        chat_id = str(raw.get("chat_id") or user.get("chat_id") or "")
+        if user_id:
+            chat_ref = f"u:{user_id}"
+        elif chat_id:
+            chat_ref = chat_id
+        else:
+            chat_ref = ""
+        return NormalizedUpdate(
+            kind="started", platform="max",
+            chat_id=chat_ref, user_id=user_id,
             is_owner=bool(user_id) and user_id == str(MAX_OWNER_ID),
         )
     return None

@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 
 from aiohttp import web
@@ -32,6 +33,10 @@ def make_webhook_handler(platform: str, dispatcher) -> web.View | object:
         except Exception:
             logger.warning("вебхук %s: не-JSON тело от %s", platform, request.remote)
             return web.Response(status=200)   # не провоцируем ретраи
+        if platform == "max":
+            # Диагностика: виден реальный формат события MAX (update_type, поля).
+            # Уберём, когда структура подтверждена прод-логами.
+            logger.info("max webhook: %s", json.dumps(raw, ensure_ascii=False)[:2000])
         submit = dispatcher.submit_max if platform == "max" else dispatcher.submit_telegram
         if not submit(raw):
             # очередь переполнена — попросим доставить позже

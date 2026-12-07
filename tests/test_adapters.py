@@ -80,24 +80,27 @@ def test_max_normalize_message_created():
     from shop.messengers.max import MaxAdapter
 
     adapter = MaxAdapter.__new__(MaxAdapter)   # без токена: normalize — чистая функция
-    raw = {"event_type": "message_created",
-           "message": {"chat_id": 777,
+    # Формат по документации MAX: поле события — update_type; получатель — recipient.
+    raw = {"update_type": "message_created",
+           "message": {"recipient": {"chat_id": 777, "chat_type": "chat"},
                        "body": {"mid": "mid-1", "text": "куплю велосипед"},
-                       "sender": {"user": {"user_id": 1001}}}}
+                       "sender": {"user_id": 1001}}}
     upd = adapter.normalize_update(raw)
     assert upd.kind == "message" and upd.platform == "max"
     assert upd.text == "куплю велосипед" and upd.message_id == "mid-1"
-    assert upd.user_id == "1001" and not upd.is_owner
+    assert upd.user_id == "1001" and upd.chat_id == "777" and not upd.is_owner
 
 
 def test_max_normalize_direct_dialog_becomes_user_route():
     from shop.messengers.max import MaxAdapter
 
     adapter = MaxAdapter.__new__(MaxAdapter)
-    # В личном диалоге chat_id == user_id — должен получиться маршрут u:
-    raw = {"event_type": "message_created",
-           "message": {"chat_id": 1001, "body": {"mid": "m", "text": "hi"},
-                       "sender": {"user": {"user_id": 1001}}}}
+    # Личный диалог: chat_type == "dialog" — писать надо пользователю (u:<user_id>),
+    # даже если recipient.chat_id присутствует.
+    raw = {"update_type": "message_created",
+           "message": {"recipient": {"chat_id": 1001, "chat_type": "dialog"},
+                       "body": {"mid": "m", "text": "hi"},
+                       "sender": {"user_id": 1001}}}
     upd = adapter.normalize_update(raw)
     assert upd.chat_id == "u:1001"
 
@@ -106,20 +109,24 @@ def test_max_normalize_callback_json_payload():
     from shop.messengers.max import MaxAdapter
 
     adapter = MaxAdapter.__new__(MaxAdapter)
-    raw = {"event_type": "message_callback",
-           "callback": {"callback_id": "c1", "user_id": 1001, "chat_id": 5,
-                        "mid": "m9", "payload": '{"act":"approve","order":42}'}}
+    # Формат по документации: callback.user — объект, chat_id живёт в message.recipient.
+    raw = {"update_type": "message_callback",
+           "callback": {"callback_id": "c1",
+                        "user": {"user_id": 1001},
+                        "payload": '{"act":"approve","order":42}'},
+           "message": {"recipient": {"chat_id": 5}, "body": {"mid": "m9"}}}
     upd = adapter.normalize_update(raw)
     assert upd.kind == "callback" and upd.data == {"act": "approve", "order": 42}
-    assert upd.callback_id == "c1"
+    assert upd.callback_id == "c1" and upd.message_id == "m9"
+    assert upd.user_id == "1001" and upd.chat_id == "5"
 
 
-def test_max_normalize_broken_payload_no_crash():
+def test_max_normalize_callback_broken_payload_no_crash():
     from shop.messengers.max import MaxAdapter
 
     adapter = MaxAdapter.__new__(MaxAdapter)
-    raw = {"event_type": "message_callback",
-           "callback": {"callback_id": "c", "user_id": 1, "payload": "не json"}}
+    raw = {"update_type": "message_callback",
+           "callback": {"callback_id": "c", "user": {"user_id": 1}, "payload": "не json"}}
     upd = adapter.normalize_update(raw)
     assert upd.data == {"raw": "не json"}
 
@@ -128,18 +135,22 @@ def test_max_normalize_started_and_unknown():
     from shop.messengers.max import MaxAdapter
 
     adapter = MaxAdapter.__new__(MaxAdapter)
-    started = adapter.normalize_update({"event_type": "bot_started",
-                                        "user": {"user_id": 42}})
+    # Точный формат bot_started из документации: update_type + user.user_id (+chat_id).
+    started = adapter.normalize_update({
+        "update_type": "bot_started", "timestamp": 1700000000000,
+        "chat_id": 424242,
+        "user": {"user_id": 42, "first_name": "Анна"},
+        "user_locale": "ru"})
+    # В диалоге пишем пользователю: u:<user_id>.
     assert started.kind == "started" and started.chat_id == "u:42"
-    # MAX присылает и user_id, и chat_id в bot_started — chat_id важнее:
-    # по нему реально уходит ответ (личный диалог с ботом).
-    started2 = adapter.normalize_update({"event_type": "bot_started",
-                                         "user": {"user_id": 42},
-                                         "chat_id": "9000"})
-    assert started2.chat_id == "9000"
+    assert started.user_id == "42"
+    # bot_added (без user) — используем chat_id события.
+    added = adapter.normalize_update({"update_type": "bot_added", "chat_id": 9000})
+    assert added.kind == "started" and added.chat_id == "9000"
     # совсем без chat_id и user_id — отправлять некуда, chat_id остаётся пустым
-    assert adapter.normalize_update({"event_type": "bot_added"}).chat_id == ""
-    assert adapter.normalize_update({"event_type": "chat_title_changed"}) is None
+    assert adapter.normalize_update({"update_type": "bot_added"}).chat_id == ""
+    # Неизвестное событие — None.
+    assert adapter.normalize_update({"update_type": "chat_title_changed"}) is None
 
 
 # ---------------- Telegram: нормализация ----------------
