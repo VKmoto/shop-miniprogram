@@ -160,12 +160,24 @@ async def fetch_max_url(
 ) -> Optional[str]:
     """Свежая ссылка MAX по токену вложения. None — если получить не удалось.
 
-    Два источника (по возможности):
-    1) видео: GET /videos/{token} — прямая ссылка (у клиента есть _request);
-    2) фото/фолбэк: GET /messages по message_ids и поиск вложения с payload.token
-       == token (ссылка живёт до expires, поэтому только редирект).
+    Два источника, порядок важен (по документации dev.max.ru):
+    1) GET /messages по message_ids — поиск вложения с payload.token == token.
+       Это единственный путь для ФОТО: эндпоинт GET /videos/{token} принимает
+       ТОЛЬКО видео-токены и на фото-токен отвечает 400 «Invalid video token»
+       (реальный прод-инцидент: фото товара не показывалось).
+    2) GET /videos/{token} — прямая ссылка, только для ВИДЕО.
     client — ЛЮБОЙ объект с get_messages/_request: в тестах подаём фейк.
     """
+    getter = getattr(client, "get_messages", None)
+    if callable(getter) and message_ids:
+        try:
+            messages = await getter(message_ids)
+        except Exception:
+            messages = []
+        url = _pick_attachment_url(messages or [], token)
+        if url:
+            return url
+
     request = getattr(client, "_request", None)
     if callable(request):
         try:
@@ -175,14 +187,6 @@ async def fetch_max_url(
         url = _pick_video_url(resp)
         if url:
             return url
-
-    getter = getattr(client, "get_messages", None)
-    if callable(getter) and message_ids:
-        try:
-            messages = await getter(message_ids)
-        except Exception:
-            messages = []
-        return _pick_attachment_url(messages or [], token)
     return None
 
 
@@ -288,8 +292,14 @@ async def fetch_media_bytes(
         token = plan["token"]
         if deps.max_client is None:
             return None
+        # Фото ищется через GET /messages по message_id сообщения-носителя
+        # (messenger_mid из БД). Видео — через GET /videos/{token}. Порядок
+        # внутри fetch_max_url: сначала messages, потом videos (на фото-токен
+        # /videos отвечает 400 «Invalid video token»).
+        mid = getattr(media, "messenger_mid", None)
+        ids = [str(mid)] if mid else (message_ids or [])
         try:
-            url = await deps.fetch_max(deps.max_client, token, message_ids=message_ids)
+            url = await deps.fetch_max(deps.max_client, token, message_ids=ids)
         except Exception:
             url = None
         if not url:

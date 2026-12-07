@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Optional
 
 from shop.config import MAX_BOT_TOKEN, MAX_OWNER_ID
@@ -20,6 +21,8 @@ from shop.messengers.base import (
     validate_rows,
 )
 from shop.messengers.max_client import MaxAPI
+
+logger = logging.getLogger("shop.max")
 
 
 def extract_message_id(resp) -> Optional[str]:
@@ -195,12 +198,35 @@ class MaxAdapter:
 
     async def upload_media(self, data: bytes, filename: str, kind: str,
                            owner_chat_id: str) -> MediaRef:
+        """Загрузить фото товара в MAX.
+
+        Раньше тут был только upload_image (токен без отправки сообщения) — фото
+        не имело сообщения-носителя, и GET /messages не мог найти его ссылку для
+        мини-аппа. Теперь грузим И отправляем сообщение в диалог владелицы: в
+        ответе POST /messages приходит body.mid — его сохраняем как
+        messenger_mid, по нему прокси позже найдёт свежий url фото.
+        """
         if kind != "photo":
             raise NotImplementedError("видео-загрузка MAX (/uploads?type=video) — Этап 3")
         payload = await self.client.upload_image(filename, data)
-        if not payload:
+        if not payload or not payload.get("token"):
             raise RuntimeError("MAX не вернул токен фото")
-        return MediaRef(kind="photo", max_token=payload["token"])
+        # Отправляем фото сообщение-носитель в личный диалог владелицы: оно
+        # нужно только для того, чтобы GET /messages нашёл по mid свежую ссылку.
+        # Ошибку отправки НЕ считаем фатальной: токен уже есть, фото можно
+        # показать и без ссылки (прокси вернёт 404, но загрузка не отвалится).
+        mid = ""
+        try:
+            resp = await self.client.send_message(
+                user_id=int(owner_chat_id.removeprefix("u:")) if owner_chat_id.startswith("u:") else None,
+                chat_id=int(owner_chat_id) if owner_chat_id and not owner_chat_id.startswith("u:") else None,
+                text=filename,
+                attachments=[{"type": "image", "payload": {"token": payload["token"]}}],
+            )
+            mid = extract_message_id(resp) or ""
+        except Exception as exc:  # noqa: BLE001 — диагностика не ломает загрузку
+            logger.warning("не удалось отправить фото-сообщение %s: %s", filename, exc)
+        return MediaRef(kind="photo", max_token=payload["token"], messenger_mid=mid or None)
 
     async def answer_callback(self, callback_id: str, text: Optional[str] = None,
                               notification: Optional[str] = None,

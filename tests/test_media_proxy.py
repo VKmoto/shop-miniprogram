@@ -27,7 +27,8 @@ MAX_TOK = "4mtwu/jlqwJwSz5uYMcpHMCcn/5fqR0="
 
 
 def media_row(**kw):
-    base = dict(id=1, kind="photo", tg_file_id=None, max_token=None, is_broken=False)
+    base = dict(id=1, kind="photo", tg_file_id=None, max_token=None,
+                messenger_mid=None, is_broken=False)
     base.update(kw)
     return SimpleNamespace(**base)
 
@@ -143,14 +144,17 @@ async def test_fetch_media_tg_cache_hit_skips_helper():
 
 
 async def test_fetch_media_max_returns_redirect():
-    db = FakeDatabase({2: media_row(id=2, kind="photo", max_token=MAX_TOK)})
+    db = FakeDatabase({2: media_row(id=2, kind="photo", max_token=MAX_TOK,
+                                    messenger_mid="m9")})
 
     async def fake_fetch_max(client, token, *, message_ids=None):
         assert token == MAX_TOK
+        # messenger_mid строки должен доходить до fetch_max как message_ids.
+        assert message_ids == ["m9"]
         return "https://fs12.updatecdn.ru/mediafile/x.jpg?sign=abc"
 
     deps = MediaDeps(database=db, max_client="CLIENT", fetch_max=fake_fetch_max)
-    result = await fetch_media_bytes(deps, 2, platform="max", message_ids=["m1"])
+    result = await fetch_media_bytes(deps, 2, platform="max")
     assert isinstance(result, RedirectInfo)
     assert result.url.startswith("https://")
 
@@ -286,12 +290,39 @@ async def test_fetch_max_url_from_messages_payload():
     assert url == "https://fs.updatecdn.ru/img/9.jpg?expires=123"
 
 
+async def test_fetch_max_url_photo_goes_to_messages_first():
+    """Фото: GET /messages находится первым; /videos/{token} для фото не дёргается
+    (на фото-токен MAX отвечает 400 «Invalid video token»)."""
+    calls: list[str] = []
+
+    class FakeClient:
+        async def get_messages(self, message_ids):
+            calls.append("messages")
+            return [{"body": {"mid": "m1", "attachments": [
+                {"type": "image", "payload": {
+                    "token": MAX_TOK, "url": "https://fs.updatecdn.ru/img/9.jpg",
+                }},
+            ]}}]
+
+        async def _request(self, method, path):
+            calls.append("videos")
+            return {"error": "proto.payload",
+                    "message": "Invalid video token: ..."}
+
+    url = await fetch_max_url(FakeClient(), MAX_TOK, message_ids=["m1"])
+    assert url == "https://fs.updatecdn.ru/img/9.jpg"
+    assert calls == ["messages"]
+
+
 async def test_fetch_max_url_video_endpoint():
     """Видео: GET /videos/{token} (через client._request) даёт прямую ссылку."""
     class FakeClient:
         async def _request(self, method, path):
             assert method == "GET" and path == f"/videos/{MAX_TOK}"
             return {"data": {"url": "https://v.updatecdn.ru/v.mp4?sig=1"}}
+
+        async def get_messages(self, message_ids):
+            return []
 
     url = await fetch_max_url(FakeClient(), MAX_TOK)
     assert url == "https://v.updatecdn.ru/v.mp4?sig=1"

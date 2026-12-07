@@ -84,10 +84,16 @@ class NormalizedUpdate:
 
 @dataclass(frozen=True)
 class MediaRef:
-    """Ссылка на медиа, которую храним в БД (фото/видео живут в мессенджерах)."""
+    """Ссылка на медиа, которую храним в БД (фото/видео живут в мессенджерах).
+
+    messenger_mid — id сообщения мессенджера, где опубликовано медиа. Нужен MAX:
+    свежая ссылка на фото берётся через GET /messages по message_id (эндпоинт
+    GET /videos/{token} принимает ТОЛЬКО видео-токены). У Telegram не используется.
+    """
     kind: Literal["photo", "video"]
     tg_file_id: Optional[str] = None
     max_token: Optional[str] = None
+    messenger_mid: Optional[str] = None
 
 
 @runtime_checkable

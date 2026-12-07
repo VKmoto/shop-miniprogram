@@ -24,6 +24,7 @@ async def add_media(
     *,
     tg_file_id: Optional[str] = None,
     max_token: Optional[str] = None,
+    messenger_mid: Optional[str] = None,
     sort_order: int = 0,
     width: Optional[int] = None,
     height: Optional[int] = None,
@@ -38,6 +39,7 @@ async def add_media(
         kind=kind,
         tg_file_id=tg_file_id,
         max_token=max_token,
+        messenger_mid=messenger_mid,
         sort_order=sort_order,
         width=width,
         height=height,
@@ -74,6 +76,7 @@ async def set_ids_for(
     *,
     tg_file_id: Optional[str] = None,
     max_token: Optional[str] = None,
+    messenger_mid: Optional[str] = None,
     is_broken: Optional[bool] = None,
 ) -> bool:
     """Обновить идентификаторы существующей строки (для replace_media).
@@ -85,6 +88,8 @@ async def set_ids_for(
         values["tg_file_id"] = tg_file_id
     if max_token is not None:
         values["max_token"] = max_token
+    if messenger_mid is not None:
+        values["messenger_mid"] = messenger_mid
     if is_broken is not None:
         values["is_broken"] = is_broken
     if not values:

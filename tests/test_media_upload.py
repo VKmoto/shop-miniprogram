@@ -41,7 +41,7 @@ class FakeAdapter:
         if self.fail:
             raise self.fail
         if self.platform == "max":
-            return MediaRef(kind=kind, max_token="max-token-123")
+            return MediaRef(kind=kind, max_token="max-token-123", messenger_mid="m9")
         return MediaRef(kind=kind, tg_file_id="tg-file-123")
 
     async def close(self):
@@ -113,7 +113,12 @@ async def test_save_photo_max_uses_token():
     )
     assert result["max_token"] == "max-token-123"
     assert result["tg_file_id"] is None
+    # messenger_mid (mid сообщения-носителя) должен сохраниться в строке —
+    # по нему прокси потом найдёт свежий url фото через GET /messages.
+    assert result["messenger_mid"] == "m9"
     assert adapter.calls[0][3] == "u:222"
+    stored = db.media_rows[result["id"]]
+    assert stored.messenger_mid == "m9"
 
 
 async def test_save_rejects_oversize_before_adapter():
@@ -223,15 +228,17 @@ async def test_replace_media_updates_identifiers_keeps_id(monkeypatch):
     import shop.db.media_repo as mr
 
     row = SimpleNamespace(id=55, product_id=7, kind="photo", sort_order=3,
-                          tg_file_id="old", max_token=None, is_broken=True)
+                          tg_file_id="old", max_token=None, messenger_mid=None,
+                          is_broken=True)
     db = FakeDatabase(media_rows={55: row})
     seen: dict = {}
 
     async def fake_set_ids_for(session, media_id, *, tg_file_id=None,
-                               max_token=None, is_broken=None):
-        seen["args"] = (media_id, tg_file_id, max_token, is_broken)
+                               max_token=None, messenger_mid=None, is_broken=None):
+        seen["args"] = (media_id, tg_file_id, max_token, messenger_mid, is_broken)
         row.tg_file_id = tg_file_id
         row.max_token = max_token
+        row.messenger_mid = messenger_mid
         if is_broken is not None:
             row.is_broken = is_broken
         return True
@@ -247,7 +254,7 @@ async def test_replace_media_updates_identifiers_keeps_id(monkeypatch):
     assert row.tg_file_id == "tg-file-123"   # идентификатор подменён
     assert row.is_broken is False             # self-heal при перезагрузке
     assert adapter.calls[0][2] == "photo"     # kind взят из строки
-    assert seen["args"] == (55, "tg-file-123", None, False)
+    assert seen["args"] == (55, "tg-file-123", None, None, False)
 
 
 async def test_replace_media_not_found():

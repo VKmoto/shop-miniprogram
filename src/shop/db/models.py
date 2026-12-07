@@ -122,6 +122,10 @@ class ProductMedia(Base):
     tg_file_id: Mapped[Optional[str]] = mapped_column(Text)
     tg_file_unique_id: Mapped[Optional[str]] = mapped_column(String(64))
     max_token: Mapped[Optional[str]] = mapped_column(Text)
+    # mid сообщения мессенджера, где опубликовано это медиа (MAX: GET /messages
+    # нужен message_id, чтобы найти свежую ссылку на фото; без него фото в
+    # мини-аппе не показывалось — эндпоинт /videos/{token} принимает только видео).
+    messenger_mid: Mapped[Optional[str]] = mapped_column(String(128))
     width: Mapped[Optional[int]] = mapped_column(Integer)
     height: Mapped[Optional[int]] = mapped_column(Integer)
     duration: Mapped[Optional[int]] = mapped_column(Integer)

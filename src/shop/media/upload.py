@@ -89,6 +89,7 @@ async def save_product_media(
 
         tg_file_id = getattr(ref, "tg_file_id", None)
         max_token = getattr(ref, "max_token", None)
+        messenger_mid = getattr(ref, "messenger_mid", None)
         if not tg_file_id and not max_token:
             raise MediaUploadError("мессенджер не вернул идентификатор файла")
 
@@ -105,6 +106,7 @@ async def save_product_media(
                 kind,
                 tg_file_id=tg_file_id,
                 max_token=max_token,
+                messenger_mid=messenger_mid,
                 sort_order=sort_order,
             )
             new_id = int(media.id)
@@ -124,6 +126,7 @@ async def save_product_media(
         "sort_order": used_sort,
         "tg_file_id": tg_file_id,
         "max_token": max_token,
+        "messenger_mid": messenger_mid,
     }
 
 
@@ -171,13 +174,15 @@ async def replace_media(
 
         tg_file_id = getattr(ref, "tg_file_id", None)
         max_token = getattr(ref, "max_token", None)
+        messenger_mid = getattr(ref, "messenger_mid", None)
         if not tg_file_id and not max_token:
             raise MediaUploadError("мессенджер не вернул идентификатор файла")
 
         async with database.session() as session:
             ok = await media_repo.set_ids_for(
                 session, media_id,
-                tg_file_id=tg_file_id, max_token=max_token, is_broken=False,
+                tg_file_id=tg_file_id, max_token=max_token,
+                messenger_mid=messenger_mid, is_broken=False,
             )
             if not ok:
                 raise LookupError(f"медиа {media_id} не найдено")
@@ -194,6 +199,7 @@ async def replace_media(
         "sort_order": eff_sort,
         "tg_file_id": tg_file_id,
         "max_token": max_token,
+        "messenger_mid": messenger_mid,
     }
 
 
