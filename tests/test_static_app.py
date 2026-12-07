@@ -60,6 +60,19 @@ async def test_assets_serves_bundle_file(dist):
         assert r2.status == 200
 
 
+async def test_assets_content_type_is_browser_safe(dist):
+    """Content-Type критичен: <script type="module"> не выполнится с
+    application/octet-stream → белый экран мини-аппа в Telegram/MAX."""
+    (dist / "assets" / "style-abc.css").write_text("body{}", encoding="utf-8")
+    async with TestClient(TestServer(_app())) as c:
+        js = await c.get("/app/assets/index-abc.js")
+        css = await c.get("/app/assets/style-abc.css")
+        assert js.status == 200
+        assert js.headers["Content-Type"] == "text/javascript"
+        assert css.status == 200
+        assert css.headers["Content-Type"] == "text/css"
+
+
 async def test_assets_unknown_and_bad_extension_rejected(dist):
     async with TestClient(TestServer(_app())) as c:
         r = await c.get("/assets/main.py")            # расширение не из белого списка

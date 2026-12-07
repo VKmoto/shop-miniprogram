@@ -30,6 +30,24 @@ _SAFE_ASSET = re.compile(r"[A-Za-z0-9._-]{1,200}")
 _ALLOWED_EXT = {".js", ".css", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".woff",
                 ".woff2", ".ico", ".webmanifest", ".json"}
 
+# MIME-типы по расширению. КРИТИЧНО: <script type="module"> браузер выполняет
+# только с JavaScript-типом; application/octet-stream (дефолт aiohttp для
+# неизвестного расширения) = белый экран. Аналогично CSS должен быть text/css.
+_ASSET_MIME = {
+    ".js": "text/javascript",
+    ".css": "text/css",
+    ".json": "application/json",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".webmanifest": "application/manifest+json",
+}
+
 # src/shop/api/static_app.py -> src/shop/web/miniapp/dist
 DIST_DIR = Path(__file__).resolve().parents[1] / "web" / "miniapp" / "dist"
 
@@ -81,7 +99,9 @@ async def handle_app_asset(request: web.Request) -> web.Response:
         return web.Response(status=404)
     logger.info("miniapp asset served: %s (%d bytes)", name, path.stat().st_size)
     return web.Response(
-        body=path.read_bytes(), headers={"Cache-Control": _ASSET_CACHE},
+        body=path.read_bytes(),
+        content_type=_ASSET_MIME.get(suffix, "application/octet-stream"),
+        headers={"Cache-Control": _ASSET_CACHE},
     )
 
 
