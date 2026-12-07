@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Phone, Truck } from "@phosphor-icons/react";
+import { Check, CheckSquare, Phone, Truck } from "@phosphor-icons/react";
 import { api, ApiRequestError } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { formatMoney, formatDateTime, orderNo } from "../../lib/format";
@@ -7,6 +7,7 @@ import { hapticNotify } from "../../lib/host";
 import { AdminShell } from "./AdminShell";
 import { Button } from "../../components/Button";
 import { Field } from "../../components/Field";
+import { Modal } from "../../components/Modal";
 import { ScreenState } from "../../components/ScreenState";
 import { SkeletonText } from "../../components/Skeleton";
 import { OrderStatusPill } from "../../components/OrderStatusPill";
@@ -56,6 +57,12 @@ export function AdminOrderDetailScreen({ number }: { number: string }) {
 function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void }) {
   const [busy, setBusy] = useState(false);
   const [tracking, setTracking] = useState(order.tracking ?? "");
+  // Чек-лист сборки — всплывающее окно, а не блок в ленте: во время сборки
+  // владелице нужен только список позиций с галочками и кнопка «Готово».
+  const [checklistOpen, setChecklistOpen] = useState(false);
+
+  const doneCount = order.items.filter((it) => it.checklist.done).length;
+  const itemsCount = order.items.length;
 
   const changeStatus = async (to: OrderStatus) => {
     setBusy(true);
@@ -139,20 +146,64 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
       <div className="card stack" style={{ padding: 16, gap: 10 }}>
         <div className="section-title" style={{ marginBottom: 0 }}>Состав</div>
         {order.items.map((it) => (
-          <label key={it.id} className="row" style={{ gap: 10, alignItems: "flex-start", cursor: "pointer" }}>
-            <input
-              type="checkbox"
-              checked={it.checklist.done}
-              onChange={(e) => void toggleChecklist(it.id, e.target.checked)}
-              style={{ width: 22, height: 22, marginTop: 2, accentColor: "var(--primary)" }}
+          <div key={it.id} className="row" style={{ gap: 10, alignItems: "flex-start" }}>
+            <Check
+              size={18}
+              weight="bold"
+              style={{
+                marginTop: 3,
+                color: it.checklist.done ? "var(--primary)" : "var(--border)",
+                flexShrink: 0,
+              }}
             />
             <div style={{ flex: 1 }}>
               <div style={{ fontWeight: 600 }}>{it.title_snap}</div>
               <div className="muted" style={{ fontSize: 13 }}>{it.qty} × {formatMoney(it.price_snap)}</div>
             </div>
-          </label>
+          </div>
         ))}
+        <Button
+          variant="secondary"
+          block
+          icon={<CheckSquare size={18} weight="duotone" />}
+          onClick={() => setChecklistOpen(true)}
+        >
+          Чек-лист сборки · {doneCount} из {itemsCount}
+        </Button>
       </div>
+
+      <Modal
+        open={checklistOpen}
+        onClose={() => setChecklistOpen(false)}
+        title="Чек-лист сборки"
+      >
+        <div className="stack" style={{ gap: 12 }}>
+          <div className="muted" style={{ fontSize: 13 }}>
+            Отметьте собранные позиции, затем нажмите «Готово».
+          </div>
+          {order.items.map((it) => (
+            <label
+              key={it.id}
+              className="row"
+              style={{ gap: 10, alignItems: "flex-start", cursor: "pointer" }}
+            >
+              <input
+                type="checkbox"
+                checked={it.checklist.done}
+                onChange={(e) => void toggleChecklist(it.id, e.target.checked)}
+                style={{ width: 22, height: 22, marginTop: 2, accentColor: "var(--primary)" }}
+              />
+              <div style={{ flex: 1 }}>
+                <div style={{ fontWeight: 600 }}>{it.title_snap}</div>
+                <div className="muted" style={{ fontSize: 13 }}>{it.qty} × {formatMoney(it.price_snap)}</div>
+              </div>
+            </label>
+          ))}
+          <Button block onClick={() => setChecklistOpen(false)}>
+            Готово
+          </Button>
+        </div>
+      </Modal>
 
       {/* Чат с покупателем + кнопка «отправить реквизиты» внутри ChatThread. */}
       <div className="stack" style={{ gap: 8 }}>

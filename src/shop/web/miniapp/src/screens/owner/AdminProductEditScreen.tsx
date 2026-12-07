@@ -3,6 +3,8 @@ import { Upload, Trash, Camera } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { hapticNotify } from "../../lib/host";
+import { showToast } from "../../lib/toast";
+import { useRouter } from "../../router";
 import { AdminShell } from "./AdminShell";
 import { Button } from "../../components/Button";
 import { Field } from "../../components/Field";
@@ -58,6 +60,7 @@ function EditBody({
   // место и не понимает, что случилось.
   const [broken, setBroken] = useState<string[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
+  const router = useRouter();
   const { data: categories } = useApi(() => api.ownerCategories(), []);
 
   const priceOk = /^\d+(\.\d{1,2})?$/.test(price.trim());
@@ -75,7 +78,10 @@ function EditBody({
         category_id: categoryId,
       });
       hapticNotify("success");
-      onSaved();
+      // Сохранение закончено — возвращаемся в список товаров и подтверждаем
+      // действие сообщением: иначе непонятно, применилось ли изменение.
+      showToast("Товар сохранён");
+      router.navigate("/admin/products");
     } catch (e) {
       hapticNotify("error");
       alert(e instanceof Error ? e.message : "Ошибка");
@@ -89,6 +95,7 @@ function EditBody({
     try {
       await api.ownerUploadMedia(id, file);
       hapticNotify("success");
+      showToast("Фото добавлено");
       onSaved();
     } catch (e) {
       hapticNotify("error");

@@ -3,6 +3,7 @@ import { RouterProvider, useRouter, matchRoute } from "./router";
 import { SessionProvider, useSession } from "./state/session";
 import { CartProvider } from "./state/cart";
 import { detectHost } from "./lib/host";
+import { Toaster } from "./components/Toaster";
 
 import { CatalogScreen } from "./screens/buyer/CatalogScreen";
 import { ProductScreen } from "./screens/buyer/ProductScreen";
@@ -81,6 +82,7 @@ export default function App() {
       <SessionProvider>
         <CartProvider>
           <Routes />
+          <Toaster />
         </CartProvider>
       </SessionProvider>
     </RouterProvider>

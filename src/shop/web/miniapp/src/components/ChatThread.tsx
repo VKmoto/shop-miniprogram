@@ -34,7 +34,10 @@ export function ChatThread({ number, me }: ChatThreadProps) {
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  // Прокручиваем ТОЛЬКО список сообщений. scrollIntoView() здесь нельзя:
+  // он двигает и саму страницу, из-за чего экран заказа «залипал» — после
+  // ручной прокрутки его возвращало назад (опрос раз в 5 секунд дёргал эффект).
+  const listRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const seq = useRef(0);
 
@@ -75,9 +78,10 @@ export function ChatThread({ number, me }: ChatThreadProps) {
     return () => window.clearInterval(timer);
   }, [load]);
 
-  // Держим прокрутку у последнего сообщения.
+  // Держим прокрутку у последнего сообщения — в пределах контейнера чата.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: "end" });
+    const el = listRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
   }, [messages, loading]);
 
   const append = useCallback((m: ChatMessage) => {
@@ -201,7 +205,6 @@ export function ChatThread({ number, me }: ChatThreadProps) {
             <Bubble key={m.id} text={m.text} photoUrl={m.photo_url} mine={m.author === me} createdAt={m.created_at} />
           ),
         )}
-        <div ref={bottomRef} />
       </div>
     );
   }
@@ -211,7 +214,7 @@ export function ChatThread({ number, me }: ChatThreadProps) {
       className="card"
       style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}
     >
-      <div style={{ minHeight: 120, maxHeight: "46vh", overflowY: "auto" }}>{body}</div>
+      <div ref={listRef} style={{ minHeight: 120, maxHeight: "46vh", overflowY: "auto" }}>{body}</div>
 
       {/* Поле ввода */}
       <div

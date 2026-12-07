@@ -48,6 +48,36 @@ STATUS_KEYS = ["new", "approved", "assembling", "shipped", "completed", "cancell
 # fivepost — мини-апп показывает выбор ПВЗ кнопками (сервис shop.services.delivery).
 DELIVERY_KINDS = {"", "text", "pochta", "cdek", "fivepost"}
 
+# Варианты доставки ПО УМОЛЧАНИЮ. Нужны, пока владелица не правила список в
+# настройках: иначе на оформлении был виден только системный «Другое», и
+# покупатель не мог выбрать курьера или ПВЗ (реальный прод-баг). Названия и
+# цены — из docs/DELIVERY.md (v1: приблизительная матрица, числа правит владелица).
+DEFAULT_DELIVERY_OPTIONS = [
+    {"id": "d-pickup", "label": "Самовывоз", "approx_price": "0.00",
+     "note": "Заберёте лично — адрес уточним в чате", "kind": "text"},
+    {"id": "d-courier", "label": "Курьер по городу", "approx_price": "300.00",
+     "note": "≈300 ₽, доставим в удобное время", "kind": "text"},
+    {"id": "d-pochta", "label": "Почта России", "approx_price": "400.00",
+     "note": "≈400 ₽, 3–7 дней; выберете отделение", "kind": "pochta"},
+    {"id": "d-cdek", "label": "СДЭК", "approx_price": "300.00",
+     "note": "≈250–450 ₽, 2–5 дней; выберете ПВЗ", "kind": "cdek"},
+    {"id": "d-fivepost", "label": "5Post (Пятёрочка)", "approx_price": "250.00",
+     "note": "≈250 ₽, ПВЗ рядом с домом", "kind": "fivepost"},
+]
+
+
+def delivery_options_or_default(raw) -> list[dict]:
+    """Список вариантов доставки из настроек, а при пустом — значения по умолчанию.
+
+    Пустой список в настройках — это не «доставки нет», а «ещё не настраивали»:
+    показывать покупателю один «Другое» неправильно.
+    """
+    if isinstance(raw, list) and raw:
+        rows = [o for o in raw if isinstance(o, dict) and o.get("id")]
+        if rows:
+            return rows
+    return [dict(o) for o in DEFAULT_DELIVERY_OPTIONS]
+
 
 # ------------------------------------------------------------------ auth
 class Authed:
@@ -537,7 +567,7 @@ async def delivery_options(request: web.Request) -> web.Response:
     async with database.session() as session:
         s = await session.get(Setting, "settings")
         val = (s.value if s else {}) or {}
-        opts = val.get("delivery_options", []) or []
+        opts = delivery_options_or_default(val.get("delivery_options"))
     # наружу — только публичные поля (вдруг админка когда-нить хранит служебное)
     out = [
         {k: o.get(k, "") for k in ("id", "label", "approx_price", "note", "kind")}
@@ -1064,7 +1094,7 @@ async def owner_get_settings(request: web.Request) -> web.Response:
             "reminder_value": val.get("reminder_value", config.REMINDER_HOURS),
             "reminder_unit": val.get("reminder_unit", "hours"),
             "retention_days": val.get("retention_days", config.RETENTION_DAYS),
-            "delivery_options": val.get("delivery_options", []),
+            "delivery_options": delivery_options_or_default(val.get("delivery_options")),
         })
 
 
