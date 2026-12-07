@@ -10,7 +10,7 @@ import { ScreenState } from "../../components/ScreenState";
 import { SkeletonText } from "../../components/Skeleton";
 import { EmptyState } from "../../components/EmptyState";
 import { OrderStatusPill } from "../../components/OrderStatusPill";
-import { ChatThread } from "../../components/ChatThread";
+import { useRouter } from "../../router";
 import type { OrderTimeline } from "../../lib/types";
 
 export function OrderDetailScreen({ number }: { number: string }) {
@@ -44,6 +44,7 @@ export function OrderDetailScreen({ number }: { number: string }) {
 }
 
 function OrderBody({ order }: { order: OrderTimeline }) {
+  const navigate = useRouter().navigate;
   const [copied, setCopied] = useState(false);
 
   return (
@@ -80,12 +81,20 @@ function OrderBody({ order }: { order: OrderTimeline }) {
         ) : null}
       </div>
 
-      {/* Чат с продавцом — основной канал связи (минимум бота, максимум мини-аппа). */}
-      <div className="stack" style={{ gap: 8 }}>
+      {/* Чат с продавцом — отдельным экраном: в карточке он занимал полэкрана
+          и перехватывал свайпы, из-за чего ниже не добраться. */}
+      <div className="card stack" style={{ padding: 16, gap: 10 }}>
         <div className="section-title" style={{ marginBottom: 0 }}>
           Чат с продавцом
         </div>
-        <ChatThread number={order.number} me="buyer" />
+        <Button
+          variant="secondary"
+          block
+          icon={<ChatCircle size={18} weight="duotone" />}
+          onClick={() => navigate(`/order/${encodeURIComponent(order.number)}/chat`)}
+        >
+          Открыть чат
+        </Button>
       </div>
 
       {/* Timeline */}

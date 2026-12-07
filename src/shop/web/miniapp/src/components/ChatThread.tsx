@@ -23,12 +23,14 @@ interface ChatThreadProps {
   number: string;
   /** Кто «я»: покупатель или владелица — задаёт выравнивание пузырей и кнопку оплаты. */
   me: "buyer" | "owner";
+  /** Развернуть на всю высоту экрана (экран чата). По умолчанию — блок в ленте. */
+  fill?: boolean;
 }
 
 /** Интервал опроса новых сообщений, мс. */
 const POLL_MS = 5000;
 
-export function ChatThread({ number, me }: ChatThreadProps) {
+export function ChatThread({ number, me, fill = false }: ChatThreadProps) {
   const [messages, setMessages] = useState<ChatMessage[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -194,8 +196,6 @@ export function ChatThread({ number, me }: ChatThreadProps) {
           flexDirection: "column",
           gap: 8,
           padding: 16,
-          overflowY: "auto",
-          overscrollBehavior: "contain",
         }}
       >
         {messages.map((m) =>
@@ -212,9 +212,26 @@ export function ChatThread({ number, me }: ChatThreadProps) {
   return (
     <div
       className="card"
-      style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        overflow: "hidden",
+        ...(fill ? { flex: 1, minHeight: 0 } : {}),
+      }}
     >
-      <div ref={listRef} style={{ minHeight: 120, maxHeight: "46vh", overflowY: "auto" }}>{body}</div>
+      {/* Один прокручиваемый контейнер на весь чат: вложенные скроллы и
+          overscroll-behavior: contain раньше мешали листать экран — жест
+          «залипал» на чате и страница не двигалась. */}
+      <div
+        ref={listRef}
+        style={
+          fill
+            ? { flex: 1, minHeight: 0, overflowY: "auto" }
+            : { minHeight: 120, maxHeight: "46vh", overflowY: "auto" }
+        }
+      >
+        {body}
+      </div>
 
       {/* Поле ввода */}
       <div

@@ -28,6 +28,24 @@
   padding: 0 16px;
 }
 
+/* Экран чата: страница целиком в высоту окна и НЕ прокручивается — листается
+   только список сообщений. Так свайп по чату не «залипает» и не мешает
+   добраться до остальных пунктов: их под чатом просто нет. */
+.screen--chat {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+
+.screen--chat .screen__inner {
+  width: 100%;
+  padding-bottom: calc(var(--safe-bottom) + 8px);
+}
+
 .card {
   background: var(--surface);
   border: 1px solid var(--border);

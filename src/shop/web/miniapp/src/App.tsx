@@ -4,6 +4,7 @@ import { SessionProvider, useSession } from "./state/session";
 import { CartProvider } from "./state/cart";
 import { detectHost } from "./lib/host";
 import { Toaster } from "./components/Toaster";
+import { ChatScreen } from "./screens/ChatScreen";
 
 import { CatalogScreen } from "./screens/buyer/CatalogScreen";
 import { ProductScreen } from "./screens/buyer/ProductScreen";
@@ -55,6 +56,8 @@ function Routes() {
   if (path === "/admin") return <OwnerGate><AdminDashboardScreen /></OwnerGate>;
   if (path === "/admin/orders") return <OwnerGate><AdminOrdersScreen /></OwnerGate>;
   if (path === "/admin/orders/new") return <OwnerGate><AdminNewOrderScreen /></OwnerGate>;
+  // Чат заказа — отдельным экраном (раньше жил блоком в карточке и мешал листать).
+  if ((m = matchRoute("/admin/order/:number/chat", path))) return <OwnerGate><ChatScreen number={m.number} me="owner" /></OwnerGate>;
   if ((m = matchRoute("/admin/order/:number", path))) return <OwnerGate><AdminOrderDetailScreen number={m.number} /></OwnerGate>;
   if (path === "/admin/products") return <OwnerGate><AdminProductsScreen /></OwnerGate>;
   if ((m = matchRoute("/admin/product/:id", path))) return <OwnerGate><AdminProductEditScreen id={m.id} /></OwnerGate>;
@@ -65,6 +68,7 @@ function Routes() {
 
   // Buyer routes.
   if ((m = matchRoute("/product/:id", path))) return <ProductScreen id={m.id} />;
+  if ((m = matchRoute("/order/:number/chat", path))) return <ChatScreen number={m.number} me="buyer" />;
   if ((m = matchRoute("/order/:number", path))) return <OrderDetailScreen number={m.number} />;
   if (path === "/cart") return <CartScreen />;
   if (path === "/checkout") return <CheckoutScreen />;

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, CheckSquare, Phone, Truck } from "@phosphor-icons/react";
+import { Check, CheckSquare, ChatCircleDots, Phone, Truck } from "@phosphor-icons/react";
 import { api, ApiRequestError } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { formatMoney, formatDateTime, orderNo } from "../../lib/format";
@@ -12,7 +12,7 @@ import { Modal } from "../../components/Modal";
 import { ScreenState } from "../../components/ScreenState";
 import { SkeletonText } from "../../components/Skeleton";
 import { OrderStatusPill } from "../../components/OrderStatusPill";
-import { ChatThread } from "../../components/ChatThread";
+import { useRouter } from "../../router";
 import type { OrderStatus, OwnerOrderFull } from "../../lib/types";
 
 // Allowed transitions per DESIGN/flow.
@@ -56,6 +56,7 @@ export function AdminOrderDetailScreen({ number }: { number: string }) {
 }
 
 function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void }) {
+  const navigate = useRouter().navigate;
   const [busy, setBusy] = useState(false);
   const [tracking, setTracking] = useState(order.tracking ?? "");
   // Чек-лист сборки — всплывающее окно, а не блок в ленте: во время сборки
@@ -236,12 +237,20 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
         </div>
       </Modal>
 
-      {/* Чат с покупателем + кнопка «отправить реквизиты» внутри ChatThread. */}
-      <div className="stack" style={{ gap: 8 }}>
+      {/* Чат с покупателем — отдельным экраном: в карточке он занимал полэкрана
+          и перехватывал свайпы, из-за чего ниже не добраться. */}
+      <div className="card stack" style={{ padding: 16, gap: 10 }}>
         <div className="section-title" style={{ marginBottom: 0 }}>
           Чат с покупателем
         </div>
-        <ChatThread number={order.number} me="owner" />
+        <Button
+          variant="secondary"
+          block
+          icon={<ChatCircleDots size={18} weight="duotone" />}
+          onClick={() => navigate(`/admin/order/${encodeURIComponent(order.number)}/chat`)}
+        >
+          Открыть чат
+        </Button>
       </div>
 
       <div className="card stack" style={{ padding: 16, gap: 10 }}>
