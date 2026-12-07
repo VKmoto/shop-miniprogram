@@ -283,17 +283,39 @@ export interface BackButton {
 export function getBackButton(): BackButton {
   const host = detectHost();
   const nofix = () => () => {};
+  // Вызовы SDK/хоста оборачиваем В МОМЕНТ ВЫЗОВА, а не при создании объекта:
+  // @telegram-apps/sdk бросает FunctionNotAvailableError («can't be called
+  // outside Mini Apps»), если функция недоступна в текущем клиенте. Без этого
+  // падал рендер всего приложения (пустой экран вместо интерфейса).
+  const safe = (fn: () => void) => () => {
+    try {
+      fn();
+    } catch {
+      /* хост без поддержки кнопки «назад» — молча живём дальше */
+    }
+  };
 
   if (host.kind === "telegram") {
     // Prefer SDK, fall back to classic object.
     try {
       if (tg.backButton) {
+        const sdkButton = tg.backButton;
         return {
-          show: () => tg.backButton.show?.(),
-          hide: () => tg.backButton.hide?.(),
+          show: safe(() => sdkButton.show?.(false)),
+          hide: safe(() => sdkButton.hide?.()),
           onClick: (cb: () => void) => {
-            tg.backButton.on?.("click", cb);
-            return () => tg.backButton.off?.("click", cb);
+            try {
+              sdkButton.on?.("click", cb);
+              return () => {
+                try {
+                  sdkButton.off?.("click", cb);
+                } catch {
+                  /* уже отписались */
+                }
+              };
+            } catch {
+              return () => {};
+            }
           },
         };
       }
@@ -302,24 +324,46 @@ export function getBackButton(): BackButton {
     }
     const app = telegramWebApp();
     if (app?.BackButton) {
+      const legacy = app.BackButton;
       return {
-        show: () => app.BackButton!.show(),
-        hide: () => app.BackButton!.hide(),
+        show: safe(() => legacy.show()),
+        hide: safe(() => legacy.hide()),
         onClick: (cb: () => void) => {
-          app.BackButton!.onClick(cb);
-          return () => app.BackButton!.offClick(cb);
+          try {
+            legacy.onClick(cb);
+            return () => {
+              try {
+                legacy.offClick(cb);
+              } catch {
+                /* уже отписались */
+              }
+            };
+          } catch {
+            return () => {};
+          }
         },
       };
     }
   } else if (host.kind === "max") {
     const app = maxWebApp();
     if (app?.BackButton) {
+      const legacy = app.BackButton;
       return {
-        show: () => app.BackButton!.show(),
-        hide: () => app.BackButton!.hide(),
+        show: safe(() => legacy.show()),
+        hide: safe(() => legacy.hide()),
         onClick: (cb: () => void) => {
-          app.BackButton!.onClick(cb);
-          return () => app.BackButton!.offClick(cb);
+          try {
+            legacy.onClick(cb);
+            return () => {
+              try {
+                legacy.offClick(cb);
+              } catch {
+                /* уже отписались */
+              }
+            };
+          } catch {
+            return () => {};
+          }
         },
       };
     }
@@ -388,12 +432,16 @@ export function openExternal(url: string): void {
 /** Signal readiness to the host so the webview chrome appears. */
 export function markReady(): void {
   const host = detectHost();
-  if (host.kind === "telegram") {
-    const app = telegramWebApp();
-    app?.ready?.();
-    app?.expand?.();
-  } else if (host.kind === "max") {
-    maxWebApp()?.ready?.();
-    maxWebApp()?.expand?.();
+  try {
+    if (host.kind === "telegram") {
+      const app = telegramWebApp();
+      app?.ready?.();
+      app?.expand?.();
+    } else if (host.kind === "max") {
+      maxWebApp()?.ready?.();
+      maxWebApp()?.expand?.();
+    }
+  } catch {
+    /* хост без ready/expand — приложение от этого не ломается */
   }
 }
