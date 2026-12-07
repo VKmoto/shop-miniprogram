@@ -10,10 +10,15 @@
     <meta name="theme-color" content="#FAF7F2" />
     <title>Лавка</title>
     <!-- MAX Front App bridge. Loads only inside the MAX client; harmless elsewhere.
-         It exposes window.WebApp (initData / theme / contacts). Telegram uses
-         window.Telegram.WebApp provided by the Telegram client. -->
+         It exposes window.WebApp (initData / theme / contacts). -->
     <script src="https://st.max.ru/js/max-web-app.js" async></script>
-    <script type="module" crossorigin src="./assets/index-6_10_25j.js"></script>
+    <!-- Telegram WebApp SDK: создаёт window.Telegram.WebApp (тема, хаптика,
+         кнопка «назад», ready/expand). Клиент Telegram НЕ создаёт этот объект сам —
+         его даёт именно этот скрипт. Грузим async и не зависим от него: подписанные
+         данные запуска приложение читает из хеша URL (#tgWebAppData=…), поэтому
+         недоступность telegram.org (в РФ домен режется) ничего не ломает. -->
+    <script src="https://telegram.org/js/telegram-web-app.js" async></script>
+    <script type="module" crossorigin src="./assets/index-C3OqKO6P.js"></script>
     <link rel="stylesheet" crossorigin href="./assets/index-wpq7aTeH.css">
   </head>
   <body>
