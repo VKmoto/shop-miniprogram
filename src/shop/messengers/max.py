@@ -154,6 +154,14 @@ def normalize_max_update(raw: dict) -> Optional[NormalizedUpdate]:
 class MaxAdapter:
     platform = "max"
 
+    @staticmethod
+    def _as_int(value: str) -> int:
+        """id из строки в int, 0 если это не число (пустой/битый chat_ref)."""
+        try:
+            return int(str(value).strip())
+        except (TypeError, ValueError):
+            return 0
+
     def __init__(self) -> None:
         self.client = MaxAPI(MAX_BOT_TOKEN)
 
@@ -213,19 +221,32 @@ class MaxAdapter:
             raise RuntimeError("MAX не вернул токен фото")
         # Отправляем фото сообщение-носитель в личный диалог владелицы: оно
         # нужно только для того, чтобы GET /messages нашёл по mid свежую ссылку.
-        # Ошибку отправки НЕ считаем фатальной: токен уже есть, фото можно
-        # показать и без ссылки (прокси вернёт 404, но загрузка не отвалится).
+        # Ошибку отправки НЕ считаем фатальной: токен уже есть, но пишем её в лог —
+        # без mid фото потом не покажется, и это должно быть видно сразу.
         mid = ""
-        try:
-            resp = await self.client.send_message(
-                user_id=int(owner_chat_id.removeprefix("u:")) if owner_chat_id.startswith("u:") else None,
-                chat_id=int(owner_chat_id) if owner_chat_id and not owner_chat_id.startswith("u:") else None,
-                text=filename,
-                attachments=[{"type": "image", "payload": {"token": payload["token"]}}],
+        resp: dict = {}
+        uid = 0
+        if owner_chat_id.startswith("u:"):
+            uid = self._as_int(owner_chat_id[2:])
+        else:
+            uid = self._as_int(owner_chat_id)
+        if uid:
+            try:
+                resp = await self.client.send_photo_message(uid, filename, payload["token"])
+                mid = extract_message_id(resp) or ""
+            except Exception as exc:  # noqa: BLE001 — диагностика не ломает загрузку
+                logger.warning("фото %s: отправка сообщения-носителя упала: %s", filename, exc)
+            if not mid:
+                logger.warning(
+                    "фото %s: MAX не вернул mid сообщения-носителя — в мини-аппе "
+                    "фото не покажется до перезагрузки (ответ: %s)",
+                    filename, resp.get("error") or resp or "пусто",
+                )
+        else:
+            logger.warning(
+                "фото %s: пустой owner_chat_id (%r) — сообщение-носитель не создано",
+                filename, owner_chat_id,
             )
-            mid = extract_message_id(resp) or ""
-        except Exception as exc:  # noqa: BLE001 — диагностика не ломает загрузку
-            logger.warning("не удалось отправить фото-сообщение %s: %s", filename, exc)
         return MediaRef(kind="photo", max_token=payload["token"], messenger_mid=mid or None)
 
     async def answer_callback(self, callback_id: str, text: Optional[str] = None,

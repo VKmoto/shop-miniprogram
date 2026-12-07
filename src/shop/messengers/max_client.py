@@ -316,6 +316,22 @@ class MaxAPI:
             body["attachments"] = attachments
         return await self._request("POST", "/messages", params=params, json=body)
 
+    async def send_photo_message(self, user_id: int, filename: str, token: str) -> dict:
+        """Публикует фото в личный диалог и возвращает ответ POST /messages.
+
+        Нужен mid сообщения-носителя: без него GET /messages не найдёт ссылку на
+        фото (эндпоинт GET /videos/{token} принимает только видео-токены).
+
+        Отправка идёт через ретрай-хелпер: сразу после /uploads MAX ещё готовит
+        файл и отвечает `attachment.not.ready`. Без ретрая сообщение не создаётся,
+        mid теряется — и фото потом нечем показать (реальный прод-инцидент).
+        """
+        body = {
+            "text": filename,
+            "attachments": [{"type": "image", "payload": {"token": token}}],
+        }
+        return await self._post_message_with_attachment_retry(user_id, body, filename)
+
     async def get_messages_result(self, message_ids) -> dict:
         """Сырой ответ GET /messages — для диагностики (там видно текст ошибки)."""
         ids = [str(mid) for mid in (message_ids or []) if mid]

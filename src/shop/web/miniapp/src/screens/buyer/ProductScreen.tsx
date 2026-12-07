@@ -17,6 +17,8 @@ export function ProductScreen({ id }: { id: string }) {
   const { add, pending } = useCart();
   const [qty, setQty] = useState(1);
   const [active, setActive] = useState(0);
+  // Какие вложения не открылись: показываем значок вместо битой картинки.
+  const [failed, setFailed] = useState<string[]>([]);
 
   const { data, loading, error, reload } = useApi(() => api.product(id), [id]);
 
@@ -66,13 +68,14 @@ export function ProductScreen({ id }: { id: string }) {
                     justifyContent: "center",
                   }}
                 >
-                  {current?.url ? (
+                  {current?.url && !failed.includes(current.id) ? (
                     current.kind === "video" ? (
                       <video src={current.url} controls style={{ width: "100%", height: "100%" }} />
                     ) : (
                       <img
                         src={current.url}
                         alt={product.title}
+                        onError={() => setFailed((prev) => (prev.includes(current.id) ? prev : [...prev, current.id]))}
                         style={{ width: "100%", height: "100%", objectFit: "cover" }}
                       />
                     )

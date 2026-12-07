@@ -111,7 +111,6 @@ def _no_cross_test_cache():
     yield
     clear_cache()
 
-
 # ============================ fetch_media_bytes ========================
 
 async def test_fetch_media_tg_returns_bytes_and_content_type():
@@ -221,6 +220,55 @@ async def test_fetch_media_max_url_none_returns_none():
 
     deps = MediaDeps(database=db, max_client="CLIENT", fetch_max=no_url)
     assert await fetch_media_bytes(deps, 7, platform="max") is None
+
+
+async def test_fetch_media_max_photo_without_mid_self_heals(monkeypatch):
+    """Фото без messenger_mid (загружено до фикса): прокси публикует сообщение-
+    носитель повторно по тому же токену и запоминает mid — фото начинает
+    показываться без перезаливки файла."""
+    import shop.db.media_repo as media_repo_mod
+
+    row = media_row(id=21, kind="photo", max_token=MAX_TOK)
+    db = FakeDatabase({21: row})
+    saved: dict = {}
+
+    async def fake_set_ids_for(session, media_id, **kw):
+        saved["mid"] = kw.get("messenger_mid")
+        saved["id"] = media_id
+        row.messenger_mid = kw.get("messenger_mid")
+        return True
+
+    monkeypatch.setattr(media_repo_mod, "set_ids_for", fake_set_ids_for)
+
+    class Client:
+        async def send_photo_message(self, user_id, filename, token):
+            assert token == MAX_TOK
+            return {"message": {"body": {"mid": "m21"}}}
+
+    async def fake_fetch_max(client, token, *, message_ids=None):
+        assert message_ids == ["m21"]
+        return "https://fs.updatecdn.ru/img/21.jpg"
+
+    deps = MediaDeps(database=db, max_client=Client(), fetch_max=fake_fetch_max)
+    result = await fetch_media_bytes(deps, 21, platform="max")
+    assert isinstance(result, RedirectInfo)
+    assert saved == {"id": 21, "mid": "m21"}
+
+
+async def test_fetch_media_max_photo_heal_failure_returns_none():
+    """Сообщение-носитель создать не удалось → 404 (источник недоступен)."""
+    row = media_row(id=22, kind="photo", max_token=MAX_TOK)
+    db = FakeDatabase({22: row})
+
+    class Client:
+        async def send_photo_message(self, user_id, filename, token):
+            return {"error": "attachment.not.ready"}
+
+    async def no_url(client, token, *, message_ids=None):
+        return None
+
+    deps = MediaDeps(database=db, max_client=Client(), fetch_max=no_url)
+    assert await fetch_media_bytes(deps, 22, platform="max") is None
 
 
 async def test_deps_from_app_dict_like():

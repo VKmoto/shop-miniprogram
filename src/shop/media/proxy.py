@@ -20,6 +20,7 @@ tg_file_id / max_token. Значит на каждый запрос нужно:
 """
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, Union
@@ -27,12 +28,18 @@ from typing import Any, Callable, Optional, Union
 from shop.db import catalog_repo
 from shop.media.limits import detect_content_type
 
+logger = logging.getLogger("shop.media.proxy")
+
 # Кэш скачанных TG-байт: media_id -> (истёк_в, data, content_type).
 # TTL короткий: файл по file_id неизменен, но держать 10 МБ × N в памяти
 # подолгу не стоит; 5 минут сглаживают «карusel» одного товара.
 _TG_CACHE_TTL_S = 300.0
 _TG_CACHE_MAX = 64
 _tg_cache: dict[int, tuple[float, bytes, str]] = {}
+
+# Строки, для которых уже пытались создать сообщение-носитель (не чаще раза
+# за процесс: иначе каждый показ фото спамил бы чат владелицы).
+_heal_attempted: set[int] = set()
 
 
 def clear_cache() -> None:
@@ -229,6 +236,46 @@ def _deps_from_app(app_or_deps: Any) -> MediaDeps:
     raise TypeError("нужен MediaDeps или приложение с MediaDeps в app")
 
 
+async def _heal_max_mid(deps: "MediaDeps", media_id: int, token: str) -> Optional[str]:
+    """Self-heal: создать сообщение-носитель для фото, загруженного раньше.
+
+    MAX разрешает переиспользовать токен вложения в новом сообщении («Используйте
+    token, если вы пытаетесь повторно использовать одно и то же вложение»).
+    Поэтому достаточно опубликовать фото в диалог владелицы и запомнить mid —
+    фото начнёт показываться без повторной загрузки файла.
+
+    Пробуем один раз на строку за процесс: если MAX не дал mid, второй заход
+    только засорит чат владелицы.
+    """
+    if media_id in _heal_attempted:
+        return None
+    _heal_attempted.add(media_id)
+    sender = getattr(deps.max_client, "send_photo_message", None)
+    if not callable(sender):
+        return None
+    try:
+        from shop.bot.notify import owner_chat_id
+        from shop.messengers.max import extract_message_id
+
+        uid = str(owner_chat_id("max")).removeprefix("u:")
+        if not uid.isdigit():
+            return None
+        resp = await sender(int(uid), "фото товара", token)
+        mid = extract_message_id(resp) or ""
+        if not mid:
+            return None
+        from shop.db import media_repo
+
+        async with deps.database.session() as session:
+            await media_repo.set_ids_for(session, media_id, messenger_mid=mid)
+        logger.info("медиа %s: создано сообщение-носитель (mid=%s) — фото восстановлено",
+                    media_id, mid)
+        return mid
+    except Exception:  # noqa: BLE001 — восстановление не должно ломать показ
+        logger.exception("медиа %s: не удалось восстановить сообщение-носитель", media_id)
+        return None
+
+
 async def fetch_media_bytes(
     app_or_deps: Any,
     media_id: int,
@@ -297,12 +344,22 @@ async def fetch_media_bytes(
         # внутри fetch_max_url: сначала messages, потом videos (на фото-токен
         # /videos отвечает 400 «Invalid video token»).
         mid = getattr(media, "messenger_mid", None)
+        if not mid and getattr(media, "kind", "photo") == "photo":
+            mid = await _heal_max_mid(deps, media_id, token)
         ids = [str(mid)] if mid else (message_ids or [])
         try:
             url = await deps.fetch_max(deps.max_client, token, message_ids=ids)
         except Exception:
             url = None
         if not url:
+            # Без mid ссылку не достать: фото загружено до появления колонки или
+            # сообщение-носитель не создалось. Пишем причину — иначе 404 в
+            # мини-аппе ничем не объяснить (реальный инцидент с фото товара).
+            logger.warning(
+                "медиа %s: не удалось получить ссылку MAX (mid=%s, токен %s симв.) — "
+                "фото нужно загрузить заново",
+                media_id, mid or "нет", len(token),
+            )
             return None
         return RedirectInfo(url=url)
 

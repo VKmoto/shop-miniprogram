@@ -53,6 +53,10 @@ function EditBody({
   const [stock, setStock] = useState(initial.stock === null ? "" : String(initial.stock));
   const [categoryId, setCategoryId] = useState(initial.category_id);
   const [busy, setBusy] = useState(false);
+  // Фото, которое не открылось (сервер не смог отдать картинку). Показываем
+  // значок вместо «битой» картинки и подсказку — иначе человек видит пустое
+  // место и не понимает, что случилось.
+  const [broken, setBroken] = useState<string[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
   const { data: categories } = useApi(() => api.ownerCategories(), []);
 
@@ -121,12 +125,18 @@ function EditBody({
           {initial.media.map((m) => (
             <div key={m.id} style={{ position: "relative", width: 84, height: 84, borderRadius: "var(--radius-sm)", overflow: "hidden", background: "var(--surface-2)" }}>
               {m.kind === "photo" ? (
-                <img src={m.url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                <img src={m.url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                  onError={() => setBroken((prev) => (prev.includes(m.id) ? prev : [...prev, m.id]))} />
               ) : (
                 <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center" }}>
                   <Camera size={24} color="var(--text-muted)" />
                 </div>
               )}
+              {broken.includes(m.id) ? (
+                <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", background: "var(--surface-2)", color: "var(--text-muted)" }}>
+                  <Camera size={24} />
+                </div>
+              ) : null}
               <button type="button" aria-label="Удалить медиа" className="pressable"
                 onClick={async () => { try { await api.ownerDeleteMedia(m.id); onSaved(); } catch { hapticNotify("error"); } }}
                 style={{ position: "absolute", top: 2, right: 2, width: 28, height: 28, border: 0, borderRadius: 6, background: "rgba(0,0,0,0.55)", color: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -143,6 +153,11 @@ function EditBody({
         </div>
         <input ref={fileRef} type="file" accept="image/*,video/*" hidden
           onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); }} />
+        {broken.length > 0 ? (
+          <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
+            Одно из фото не открывается. Удалите его (корзина) и загрузите заново.
+          </div>
+        ) : null}
       </div>
     </div>
   );

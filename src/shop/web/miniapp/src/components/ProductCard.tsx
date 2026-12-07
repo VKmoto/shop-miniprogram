@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ShoppingBag } from "@phosphor-icons/react";
 import { formatMoney } from "../lib/format";
 import { hapticImpact } from "../lib/host";
@@ -19,6 +20,10 @@ function thumbUrl(product: CatalogProduct): string | null {
 
 export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: ProductCardProps) {
   const thumb = thumbUrl(product);
+  // Битое фото (сервер не отдал картинку) — показываем значок, а не пустое место:
+  // пустая плашка выглядит как ошибка вёрстки и ничего не объясняет.
+  const [failed, setFailed] = useState(false);
+  const showThumb = thumb && !failed;
   return (
     <article
       className="card"
@@ -42,11 +47,12 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
           cursor: "pointer",
         }}
       >
-        {thumb ? (
+        {showThumb ? (
           <img
             src={thumb}
             alt=""
             loading="lazy"
+            onError={() => setFailed(true)}
             style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
           />
         ) : (
