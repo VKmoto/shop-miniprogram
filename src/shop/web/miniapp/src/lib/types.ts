@@ -243,7 +243,7 @@ export interface PaymentDetail {
   is_active: boolean;
 }
 
-export type DeliveryKind = "text" | "pochta" | "cdek" | "fivepost";
+export type DeliveryKind = "text" | "pickup" | "pochta" | "cdek" | "fivepost";
 
 export interface DeliveryOption {
   id: string;

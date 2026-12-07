@@ -15,7 +15,6 @@ import { DeliveryPointPicker } from "../../components/DeliveryPointPicker";
 const POINT_KINDS = new Set(["pochta", "cdek", "fivepost"]);
 /** Системный способ «Другое»: покупатель описывает адрес своими словами. */
 const OTHER_ID = "__other";
-
 interface FormState {
   name: string;
   phone: string;
@@ -46,8 +45,6 @@ export function CheckoutScreen() {
   const [optionId, setOptionId] = useState<string | undefined>(undefined);
   const [options, setOptions] = useState<DeliveryOption[]>([]);
   const [selectedPoint, setSelectedPoint] = useState<DeliveryPoint | null>(null);
-  // Текст «куда слать» для системного способа «Другое»
-  const [otherText, setOtherText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   // attempt_id is generated once per checkout screen and REUSED on retry so a
   // failed submit never creates a duplicate order.
@@ -89,22 +86,25 @@ export function CheckoutScreen() {
   );
   const pointMode = !!selectedOption && POINT_KINDS.has(selectedOption.kind ?? "text");
   const isOther = optionId === OTHER_ID;
+  // Самовывоз: покупатель забирает сам — адрес доставки не нужен.
+  const pickupMode = selectedOption?.kind === "pickup";
+  // Адрес спрашиваем ТОЛЬКО когда он реально нужен: курьер/текстовый вариант
+  // или «Другое». Раньше поле адреса стояло выше выбора способа и дублировалось
+  // вторым полем внутри способа — приходилось вводить адрес дважды.
+  const needsAddress = !pointMode && !pickupMode && (!!selectedOption || isOther);
 
   const isValid = useMemo(() => {
-    // Поле адреса не участвует в проверке, когда оно скрыто: в режиме ПВЗ
-    // (адрес = выбранная точка) и в «Другое» (адрес = свободный текст otherText).
-    const keys: (keyof FormState)[] = pointMode || isOther
-      ? (["name", "phone", "comment"] as (keyof FormState)[])
-      : (Object.keys(validators) as (keyof FormState)[]);
+    const keys: (keyof FormState)[] = needsAddress
+      ? (["name", "phone", "address", "comment"] as (keyof FormState)[])
+      : (["name", "phone", "comment"] as (keyof FormState)[]);
     const fieldsOk = keys.every((k) => !validators[k](form[k]));
-    // ПВЗ-варианты: обязательна точка; «Другое»: обязателен свой текст адреса
-    const deliveryOk = pointMode
-      ? selectedPoint !== null
-      : isOther
-        ? otherText.trim().length >= 5
-        : true;
+    // Способ обязателен; для ПВЗ нужна выбранная точка, для текстовых — адрес.
+    let deliveryOk = false;
+    if (pointMode) deliveryOk = selectedPoint !== null;
+    else if (pickupMode) deliveryOk = true;
+    else if (needsAddress) deliveryOk = validators.address(form.address) === null;
     return fieldsOk && deliveryOk;
-  }, [form, pointMode, isOther, selectedPoint, otherText]);
+  }, [form, pointMode, pickupMode, needsAddress, selectedPoint]);
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -117,12 +117,12 @@ export function CheckoutScreen() {
         {
           name: form.name.trim(),
           phone: form.phone.trim(),
-          // ПВЗ → адрес точки; «Другое» → свободный текст покупателя; иначе — обычное поле
+          // ПВЗ → адрес точки; самовывоз → адрес не нужен; иначе — поле адреса
           address:
             pointMode && selectedPoint
               ? selectedPoint.address
-              : isOther
-                ? otherText.trim()
+              : pickupMode
+                ? "Самовывоз"
                 : form.address.trim(),
           comment: form.comment.trim(),
           option_id: optionId,
@@ -197,18 +197,6 @@ export function CheckoutScreen() {
             validate={validators.phone}
             placeholder="+7 900 000-00-00"
           />
-          {!pointMode && !isOther ? (
-            <Field
-              label="Адрес доставки"
-              required
-              value={form.address}
-              onChange={set("address")}
-              autoComplete="street-address"
-              error={fieldError("address")}
-              validate={validators.address}
-              placeholder="Город, улица, дом, квартира"
-            />
-          ) : null}
           <Field
             label="Комментарий"
             hint="Например: подъезд, домофон, удобное время"
@@ -284,17 +272,36 @@ export function CheckoutScreen() {
             </div>
           </button>
 
-          {isOther ? (
-            <Field
-              label="Куда слать (своими словами)"
-              required
-              multiline
-              value={otherText}
-              onChange={setOtherText}
-              placeholder="Например: забрать у метро N, либо привезти на работу в кабинет …"
-              hint="Продавец увидит это в карточке заказа и уточнит детали в чате"
-              validate={(v) => (v.trim().length < 5 ? "Опишите, куда отправлять (минимум 5 символов)" : null)}
-            />
+          {/* Адрес спрашиваем только для выбранного способа — одно поле на всех
+              (раньше было первое поле сверху + второе внутри «Другое»). */}
+          {needsAddress ? (
+            <div style={{ borderTop: "1px solid var(--border)", marginTop: 4, paddingTop: 12 }}>
+              <Field
+                label={isOther ? "Куда доставить (своими словами)" : "Адрес доставки"}
+                required
+                multiline={isOther}
+                value={form.address}
+                onChange={set("address")}
+                autoComplete="street-address"
+                error={fieldError("address")}
+                validate={validators.address}
+                placeholder={
+                  isOther
+                    ? "Например: забрать у метро N либо привезти на работу в кабинет …"
+                    : "Город, улица, дом, квартира"
+                }
+                hint={isOther ? "Продавец увидит это в карточке заказа и уточнит в чате" : undefined}
+              />
+            </div>
+          ) : null}
+
+          {pickupMode ? (
+            <div
+              className="muted"
+              style={{ borderTop: "1px solid var(--border)", marginTop: 4, paddingTop: 12, fontSize: 13 }}
+            >
+              Адрес и удобное время самовывоза согласуете с продавцом в чате заказа.
+            </div>
           ) : null}
 
           {/* Для служб с сетью ПВЗ — выбор точки кнопками (решение владелицы) */}

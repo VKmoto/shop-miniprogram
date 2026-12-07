@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, CheckSquare, ChatCircleDots, Phone, Truck } from "@phosphor-icons/react";
 import { api, ApiRequestError } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
@@ -62,9 +62,15 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
   // Чек-лист сборки — всплывающее окно, а не блок в ленте: во время сборки
   // владелице нужен только список позиций с галочками и кнопка «Готово».
   const [checklistOpen, setChecklistOpen] = useState(false);
+  // Отметки держим локально и обновляем сразу: если после каждого нажатия
+  // перезагружать экран (onReload), он уходит в скелетон и окно закрывается.
+  const [items, setItems] = useState(order.items);
+  useEffect(() => {
+    setItems(order.items);
+  }, [order]);
 
-  const doneCount = order.items.filter((it) => it.checklist.done).length;
-  const itemsCount = order.items.length;
+  const doneCount = items.filter((it) => it.checklist.done).length;
+  const itemsCount = items.length;
 
   const changeStatus = async (to: OrderStatus) => {
     setBusy(true);
@@ -92,11 +98,22 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
   };
 
   const toggleChecklist = async (itemId: string, done: boolean) => {
+    // Оптимистично: галочка встаёт сразу, окно не закрывается и не мигает.
+    setItems((prev) =>
+      prev.map((it) =>
+        it.id === itemId ? { ...it, checklist: { ...it.checklist, done } } : it,
+      ),
+    );
     try {
       await api.ownerChecklist(order.number, itemId, done);
-      onReload();
     } catch {
-      /* ignore */
+      // Откат при ошибке — иначе галочка соврёт о состоянии на сервере.
+      setItems((prev) =>
+        prev.map((it) =>
+          it.id === itemId ? { ...it, checklist: { ...it.checklist, done: !done } } : it,
+        ),
+      );
+      hapticNotify("error");
     }
   };
 
@@ -147,7 +164,7 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
 
       <div className="card stack" style={{ padding: 16, gap: 10 }}>
         <div className="section-title" style={{ marginBottom: 0 }}>Состав</div>
-        {order.items.map((it) => (
+        {items.map((it) => (
           <div key={it.id} className="row" style={{ gap: 10, alignItems: "flex-start" }}>
             <Check
               size={18}
@@ -184,7 +201,7 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
             Отметьте собранные позиции. Отметки сохраняются сразу, поэтому окно
             можно закрыть и вернуться к сборке позже.
           </div>
-          {order.items.map((it) => (
+          {items.map((it) => (
             <label
               key={it.id}
               className="row"

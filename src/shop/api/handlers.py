@@ -46,15 +46,16 @@ HTTP_KEY = web.AppKey("http", object)  # aiohttp.ClientSession для внешн
 STATUS_KEYS = ["new", "approved", "assembling", "shipped", "completed", "cancelled"]
 # Типы вариантов доставки (docs/DELIVERY.md): text — просто текст; pochta/cdek/
 # fivepost — мини-апп показывает выбор ПВЗ кнопками (сервис shop.services.delivery).
-DELIVERY_KINDS = {"", "text", "pochta", "cdek", "fivepost"}
+DELIVERY_KINDS = {"", "text", "pickup", "pochta", "cdek", "fivepost"}
 
 # Варианты доставки ПО УМОЛЧАНИЮ. Нужны, пока владелица не правила список в
 # настройках: иначе на оформлении был виден только системный «Другое», и
 # покупатель не мог выбрать курьера или ПВЗ (реальный прод-баг). Названия и
 # цены — из docs/DELIVERY.md (v1: приблизительная матрица, числа правит владелица).
 DEFAULT_DELIVERY_OPTIONS = [
+    # pickup — покупатель забирает сам: адрес ему не нужен, только комментарий
     {"id": "d-pickup", "label": "Самовывоз", "approx_price": "0.00",
-     "note": "Заберёте лично — адрес уточним в чате", "kind": "text"},
+     "note": "Заберёте лично — адрес и время согласуем в чате", "kind": "pickup"},
     {"id": "d-courier", "label": "Курьер по городу", "approx_price": "300.00",
      "note": "≈300 ₽, доставим в удобное время", "kind": "text"},
     {"id": "d-pochta", "label": "Почта России", "approx_price": "400.00",
@@ -77,6 +78,20 @@ def delivery_options_or_default(raw) -> list[dict]:
         if rows:
             return rows
     return [dict(o) for o in DEFAULT_DELIVERY_OPTIONS]
+
+
+def delivery_kind_of(option_id: str, raw_options) -> str:
+    """Тип варианта доставки по его id ('' — если такого нет).
+
+    Смотрим и настройки, и значения по умолчанию: пока владелица не правила
+    список, в БД пусто, а покупателю показываются варианты по умолчанию — по их
+    id и приходит option_id при выборе ПВЗ. Раньше поиск шёл только по
+    настройкам, и выбор любой службы отвечал 400 «не выбирает ПВЗ».
+    """
+    for opt in delivery_options_or_default(raw_options):
+        if isinstance(opt, dict) and opt.get("id") == option_id:
+            return str(opt.get("kind") or "")
+    return ""
 
 
 # ------------------------------------------------------------------ auth
@@ -590,9 +605,10 @@ async def delivery_points(request: web.Request) -> web.Response:
         from shop.db.models import Setting
         s = await session.get(Setting, "settings")
         val = (s.value if s else {}) or {}
-        opt = next((o for o in (val.get("delivery_options") or [])
-                    if isinstance(o, dict) and o.get("id") == option_id), None)
-    kind = str((opt or {}).get("kind") or "")
+        # Ищем вариант и в настройках, и в значениях по умолчанию: пока владелица
+        # не правила список, в БД пусто, а покупателю показываются варианты по
+        # умолчанию — по их id и приходит option_id.
+        kind = delivery_kind_of(option_id, val.get("delivery_options"))
     if kind not in ("pochta", "cdek", "fivepost"):
         return _err(400, "bad_request", "Этот вариант доставки не выбирает ПВЗ")
     try:

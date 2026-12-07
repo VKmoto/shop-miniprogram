@@ -3,7 +3,11 @@
 Прод-баг: в настройках список был пуст, и на оформлении покупатель видел только
 системный «Другое» — выбрать курьера или ПВЗ было нельзя.
 """
-from shop.api.handlers import DEFAULT_DELIVERY_OPTIONS, delivery_options_or_default
+from shop.api.handlers import (
+    DEFAULT_DELIVERY_OPTIONS,
+    delivery_kind_of,
+    delivery_options_or_default,
+)
 
 
 def test_empty_setting_returns_defaults():
@@ -14,12 +18,32 @@ def test_empty_setting_returns_defaults():
 
 def test_defaults_cover_text_and_point_kinds():
     kinds = {o["kind"] for o in DEFAULT_DELIVERY_OPTIONS}
-    # обычные способы (адрес словами) и службы с выбором ПВЗ
+    # обычные способы (адрес словами), самовывоз (адрес не нужен) и службы с ПВЗ
     assert "text" in kinds
+    assert "pickup" in kinds
     assert {"pochta", "cdek", "fivepost"} <= kinds
     # у каждого варианта есть id и человеческое название
     for opt in DEFAULT_DELIVERY_OPTIONS:
         assert opt["id"] and opt["label"]
+
+
+def test_kind_resolves_from_defaults_when_settings_empty():
+    """Прод-баг: настройки пусты, а option_id приходит из вариантов по умолчанию.
+
+    Раньше такой выбор отвечал 400 «не выбирает ПВЗ» — подбор отделения не
+    работал ни у одной службы.
+    """
+    assert delivery_kind_of("d-cdek", []) == "cdek"
+    assert delivery_kind_of("d-pochta", None) == "pochta"
+    assert delivery_kind_of("d-fivepost", {}) == "fivepost"
+    assert delivery_kind_of("d-courier", []) == "text"
+    assert delivery_kind_of("d-pickup", []) == "pickup"
+    assert delivery_kind_of("нет-такого", []) == ""
+
+
+def test_kind_prefers_owner_settings():
+    own = [{"id": "d-cdek", "label": "Своя", "kind": "text"}]
+    assert delivery_kind_of("d-cdek", own) == "text"
 
 
 def test_owner_list_is_used_verbatim():

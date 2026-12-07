@@ -15,6 +15,7 @@ import type { DeliveryKind, DeliveryOption, OwnerSettings, ReminderUnit } from "
 // покупатель выбирает пункт выдачи кнопками (данные берём из открытых API служб).
 const KIND_CHOICES: { value: DeliveryKind; label: string; hint: string }[] = [
   { value: "text", label: "Обычная (адрес словами)", hint: "Покупатель впишет адрес текстом" },
+  { value: "pickup", label: "Самовывоз", hint: "Адрес не спрашиваем — согласуете в чате" },
   { value: "pochta", label: "Почта России (отделения)", hint: "Покупатель выберет отделение кнопками" },
   { value: "cdek", label: "СДЭК (пункты выдачи)", hint: "Покупатель выберет ПВЗ кнопками" },
   { value: "fivepost", label: "5Post (Пятёрочка)", hint: "Покупатель выберет ПВЗ кнопками" },
