@@ -620,8 +620,14 @@ async def delivery_points(request: web.Request) -> web.Response:
         points = await delivery_svc.find_points(
             await _get_http_session(request), kind, city)
     except delivery_svc.DeliveryLookupError as exc:
+        # В интерфейс — только короткая причина (например «сервис ответил 417»).
+        # Тело ответа службы (HTML антибот-страницы) идёт в лог: в подписи под
+        # полем оно ломало разметку экрана.
+        reason = " ".join(str(exc).split())[:60]
+        logger.warning("подбор ПВЗ (%s, %s): %s | %s", kind, city, reason,
+                       getattr(exc, "detail", "")[:200])
         return _err(502, "delivery_unavailable",
-                    f"Служба доставки не ответила ({exc}). Попробуйте позже или "
+                    f"Служба доставки не ответила ({reason}). Попробуйте позже или "
                     "укажите адрес текстом в комментарии.")
     return web.json_response({"points": points})
 

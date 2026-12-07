@@ -62,7 +62,16 @@ _NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 
 
 class DeliveryLookupError(Exception):
-    """Внешний сервис недоступен/отдал неожиданное — фронт покажет мягкую ошибку."""
+    """Внешний сервис недоступен/отдал неожиданное — фронт покажет мягкую ошибку.
+
+    `detail` — техническая причина (тело ответа, HTML антибот-страницы). Он идёт
+    ТОЛЬКО в лог: в интерфейс покупателя такой текст выводить нельзя (разметка
+    ломает экран), поэтому str(exc) всегда короткий и человеческий.
+    """
+
+    def __init__(self, message: str, *, detail: str = "") -> None:
+        super().__init__(message)
+        self.detail = detail
 
 
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -328,13 +337,12 @@ async def _fetch_json(
         status, raw = await _once(merged)
 
     if status != 200:
-        # Тело при ошибке — единственная зацепка, почему служба отказала
-        # (например, «417 Expectation Failed» от антибот-фильтра).
+        # Тело при ошибке нужно ТОЛЬКО для лога (у Почты это HTML антибот-страницы
+        # с длинным data:image — в интерфейсе он ломал разметку). Поэтому в текст
+        # ошибки кладём короткий человеческий смысл, а тело — в detail/лог.
         snippet = " ".join(raw.split())[:200]
-        logger.warning("доставка: %s ответил %s: %s", url, status, snippet[:160])
-        raise DeliveryLookupError(
-            f"сервис ответил {status}" + (f": {snippet}" if snippet else "")
-        )
+        logger.warning("доставка: %s ответил %s: %s", url, status, snippet)
+        raise DeliveryLookupError(f"сервис ответил {status}", detail=snippet)
     try:
         return json.loads(raw)
     except ValueError as exc:

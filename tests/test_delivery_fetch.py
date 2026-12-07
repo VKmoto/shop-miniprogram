@@ -63,16 +63,24 @@ async def test_404_does_not_retry():
     assert "404" in str(ei.value)
 
 
-async def test_error_body_is_in_message():
-    # 417 → повторная попытка тоже 417, и в тексте видно статус и тело ответа
-    session = _Session([(417, "Expectation Failed"), (417, "Expectation Failed")])
+async def test_error_body_is_not_in_user_message():
+    """Тело ответа (HTML антибот-страницы) не должно попадать в текст ошибки.
+
+    Прод-баг: в подписи под полем выводился весь HTML Почты — «поехала» разметка.
+    Тело живёт только в exc.detail (уходит в лог).
+    """
+    html = "<!DOCTYPE html><html><head><link href=\"data:image/png;base64,AAA\">"
+    session = _Session([(417, html), (417, html)])
     with pytest.raises(delivery.DeliveryLookupError) as ei:
         await delivery._fetch_json(
             session, "POST", "https://example/p", retry_browser_headers=True,
             headers={"User-Agent": "x"},
         )
-    assert "417" in str(ei.value)
-    assert "Expectation" in str(ei.value)
+    # короткий человеческий текст — без разметки
+    assert str(ei.value) == "сервис ответил 417"
+    assert "<" not in str(ei.value)
+    # подробности сохранены для лога
+    assert "DOCTYPE" in ei.value.detail
 
 
 async def test_non_json_200_is_reported():
