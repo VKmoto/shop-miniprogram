@@ -51,8 +51,12 @@ _ASSET_MIME = {
 # src/shop/api/static_app.py -> src/shop/web/miniapp/dist
 DIST_DIR = Path(__file__).resolve().parents[1] / "web" / "miniapp" / "dist"
 
-# Именованные ассеты vite содержат хэш в имени → можно кэшировать надолго.
-_ASSET_CACHE = "public, max-age=31536000, immutable"
+# Кэш ассетов — умеренный. Приложение на стадии тестирования и пересобирается
+# часто: долгий кэш (immutable/год) опасен — любая ошибка сервера (например
+# неверный Content-Type) залипает в браузере навсегда. Теперь: клиент хранит
+# файл минуту, потом каждый раз перепроверяет у сервера. Плюс ссылки несут
+# ?v=<штамп сборки>, так что после пересборки браузер и так ходит по новым URL.
+_ASSET_CACHE = "public, max-age=60, must-revalidate"
 # index.html — ТОЧКА ВХОДА: имя файла одно и то же, а ссылки внутри ведут на
 # assets с новыми хэшами после каждой пересборки. Кэшировать его нельзя НИКАК:
 # вебвью Telegram/MAX кэширует agressивно, и старый index ссылается на удалённые
@@ -68,8 +72,18 @@ def _index_response(*, status: int = 200) -> web.Response:
             status=503, content_type="text/plain", charset="utf-8",
             text="Мини-апп не собран: отсутствует dist/index.html.",
         )
+    body = index.read_bytes()
+    # «штамп сборки» = SHA-256 index.html. Добавляем его как query ?v=… к ссылкам
+    # на ассеты: при каждой пересборке ссылка меняется, и закэшированный в браузере
+    # старый ответ (например с неправильным MIME) автоматически обходится — старый
+    # URL просто перестаёт использоваться. Иммутабельный кэш ассетов при этом
+    # остаётся законным: имя файла+штамп уникальны для конкретной сборки.
+    import hashlib
+    stamp = hashlib.sha256(body).hexdigest()[:12]
+    text = body.decode("utf-8")
+    text = re.sub(r'(\./(?:app/)?assets/[^"\']*?)(?=")', r"\1?v=" + stamp, text)
     return web.Response(
-        status=status, body=index.read_bytes(),
+        status=status, body=text.encode("utf-8"),
         content_type="text/html", charset="utf-8",
         headers={"Cache-Control": _HTML_CACHE},
     )

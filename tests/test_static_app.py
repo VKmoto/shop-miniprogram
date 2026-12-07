@@ -59,13 +59,44 @@ async def test_app_no_slash_rewrites_asset_links(dist):
         assert "./assets/" not in html
 
 
+async def test_asset_links_get_build_stamp(dist):
+    """Ссылки на ассеты получают ?v=<штамп сборки> — при пересборке ссылка
+    меняется, и закэшированный браузером старый ответ обходится автоматически."""
+    (dist / "assets" / "index-abc.css").write_text("body{}", encoding="utf-8")
+    (dist / "index.html").write_text(
+        '<!doctype html><div id="root"></div>'
+        '<script type="module" src="./assets/index-abc.js"></script>'
+        '<link rel="stylesheet" href="./assets/index-abc.css">',
+        encoding="utf-8",
+    )
+    async with TestClient(TestServer(_app())) as c:
+        r = await c.get("/app/")
+        assert r.status == 200
+        html = await r.text()
+        import re
+        assert re.search(r'\./assets/index-[A-Za-z0-9_-]+\.js\?v=[0-9a-f]{12}', html)
+        assert re.search(r'\./assets/index-[A-Za-z0-9_-]+\.css\?v=[0-9a-f]{12}', html)
+
+
+async def test_stamped_asset_url_served(dist):
+    """URL с ?v=… сервер отдаёт как обычный ассет (query не ломает раздачу)."""
+    async with TestClient(TestServer(_app())) as c:
+        r = await c.get("/app/assets/index-abc.js?v=deadbeef1234")
+        assert r.status == 200
+        assert r.headers["Content-Type"] == "text/javascript"
+
+
 async def test_assets_serves_bundle_file(dist):
     js = dist / "assets" / "index-abc.js"
     async with TestClient(TestServer(_app())) as c:
         r = await c.get("/assets/index-abc.js")
         assert r.status == 200
         assert int(r.headers["Content-Length"]) == js.stat().st_size
-        assert "immutable" in r.headers["Cache-Control"]
+        # тестовое приложение пересобирается часто — кэш ассетов умеренный:
+        # клиент перепроверяет файл у сервера (must-revalidate), а не хранит год
+        cache = r.headers["Cache-Control"]
+        assert "max-age=60" in cache and "must-revalidate" in cache
+        assert "immutable" not in cache
         # тот же файл доступен и по /app/assets/… (слайш-вариант index.html)
         r2 = await c.get("/app/assets/index-abc.js")
         assert r2.status == 200
