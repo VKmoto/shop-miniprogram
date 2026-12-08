@@ -226,6 +226,14 @@ async def web_config(request: web.Request) -> web.Response:
     })
 
 
+def _is_https(request: web.Request) -> bool:
+    """Идёт ли запрос по https (в проде TLS обычно снимает прокси Amvera)."""
+    if request.secure:
+        return True
+    proto = (request.headers.get("X-Forwarded-Proto") or "").lower()
+    return proto == "https"
+
+
 async def web_auth(request: web.Request) -> web.Response:
     """Принять данные Telegram Login Widget, проверить подпись и выдать сеанс."""
     body = await _json_body(request)
@@ -252,7 +260,9 @@ async def web_auth(request: web.Request) -> web.Response:
     resp.set_cookie(
         WEB_COOKIE, token,
         max_age=WEB_SESSION_TTL_S, httponly=True, samesite="Lax",
-        secure=True, path="/",
+        # Secure — только на https: на http (локальная проверка, тесты) браузер
+        # такую cookie просто не сохранит, и вход «не сработает».
+        secure=_is_https(request), path="/",
     )
     logger.info("веб-вход: аккаунт %s (tg %s) вошёл как %s",
                 account_id, user_id, "владелец" if is_owner else "покупатель")
