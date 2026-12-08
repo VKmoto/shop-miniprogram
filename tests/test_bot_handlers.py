@@ -297,10 +297,15 @@ async def test_build_shop_button_telegram_is_webapp():
 
 
 async def test_build_shop_button_max_uses_deeplink():
+    """В MAX кнопка магазина — обычная ССЫЛКА на max.ru (не open_app).
+
+    Так делает рабочий референс; open_app в MAX собирается не всегда и роняет
+    всё сообщение («Field 'webApp' cannot be null»).
+    """
     bh._ME_CACHE.clear()
     api = FakeApi(platform="max", me_username="my_shop_bot")
     btn = await bh.build_shop_button(api)
-    assert btn.kind == "web_app"
+    assert btn.kind == "link"
     assert btn.url == "https://max.ru/my_shop_bot?startapp=shop"
     bh._ME_CACHE.clear()
 

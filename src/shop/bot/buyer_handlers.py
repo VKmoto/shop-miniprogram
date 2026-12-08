@@ -54,43 +54,49 @@ async def _get_me_cached(api) -> tuple[str, str]:
 
 
 async def build_shop_button(api) -> ButtonSpec:
-    """Кнопка «Открыть магазин»: web_app для TG, open_app deep link для MAX."""
+    """Кнопка «Открыть магазин».
+
+    MAX: обычная кнопка-ССЫЛКА `https://max.ru/<бот>?startapp=shop` — так делает
+    рабочий референс (city-marketplace-bot). Тип open_app в MAX собирается не
+    всегда и роняет всё сообщение («Field 'webApp' cannot be null»), из-за чего
+    не приходило приветствие.
+    Telegram: web_app — адаптер сам подставит url из WEBHOOK_URL.
+    """
     platform = getattr(api, "platform", "") or ""
     if platform == "max":
         _id, username = await _get_me_cached(api)
         username = (username or "").lstrip("@")
         if username:
             return ButtonSpec(
-                kind="web_app", text=t("app.shop_button"),
+                kind="link", text=t("app.shop_button"),
                 url=f"https://max.ru/{username}?startapp=shop",
-                # bot обязателен: с одной ссылкой MAX не собирает мини-апп-кнопку
-                # и отвергает сообщение («Field 'webApp' cannot be null»).
-                payload={"bot": username},
             )
-        # username неизвестен — обычная ссылка на мини-апп, лишь бы приветствие ушло
+        # username неизвестен — ведём на веб-версию, чтобы кнопка не пропала
         base = (config.WEBHOOK_URL or "").rstrip("/")
         return ButtonSpec(
             kind="link", text=t("app.shop_button"),
             url=f"{base}/app?startapp=shop" if base else "",
         )
-    # Telegram: адаптер подставит url = WEBHOOK_URL/app/<app_path> сам.
     return ButtonSpec(kind="web_app", text=t("app.shop_button"), app_path="")
 
 
 async def build_greeting_buttons(api) -> list[list[ButtonSpec]]:
-    shop_btn = await build_shop_button(api)
+    """Кнопки приветствия.
+
+    В MAX мини-апп открывается кнопкой-ССЫЛКОЙ на max.ru (так делает рабочий
+    референс): тип open_app там не всегда собирается и роняет всё сообщение
+    («Field 'webApp' cannot be null» — из-за этого не приходило приветствие).
+    В Telegram — обычная web_app-кнопка.
+    """
     mine_btn = ButtonSpec(
         kind="callback", text=t("app.my_orders_button"), payload={"a": ACTION_MINE}
     )
-    # web_app — 1 «интерактивная» (лимит MAX ≤3 в ряду), callback не считается.
-    rows = [[shop_btn, mine_btn]]
-    # Кнопка входа в браузере — только MAX: она нужна тем, у кого нет Telegram
-    # (в браузере telegram.org недоступен). В Telegram это лишнее.
+    shop_btn = await build_shop_button(api)
+    rows: list[list[ButtonSpec]] = [[shop_btn, mine_btn]]
     if getattr(api, "platform", "") == "max":
-        rows.append([ButtonSpec(
-            kind="callback", text=t("app.web_login_button"),
-            payload={"a": ACTION_WEBLOGIN},
-        )])
+        # вход с компьютера нужен только тут: у пользователей MAX нет Telegram
+        rows.append([ButtonSpec(kind="callback", text=t("app.web_login_button"),
+                                payload={"a": ACTION_WEBLOGIN})])
     return rows
 
 

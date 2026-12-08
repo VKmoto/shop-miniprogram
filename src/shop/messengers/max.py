@@ -204,10 +204,20 @@ class MaxAdapter:
                     attachments: Optional[list[dict]] = None) -> str:
         resp = await self.client.send_message(
             **_route(chat_id), text=text, attachments=attachments)
-        # Ошибку раньше проглатывали: сообщение «не ушло», а в логе только строка
-        # API. Теперь причина видна сразу рядом с чатом.
         if isinstance(resp, dict) and resp.get("error"):
-            logger.warning("MAX: сообщение в %s не отправлено: %s", chat_id, resp.get("error"))
+            err = str(resp.get("error"))
+            # MAX иногда не принимает КНОПКИ (например open_app без бота или
+            # неизвестный тип) и тогда отклоняет всё сообщение целиком. Текст
+            # важнее кнопок: повторяем отправку без вложений, чтобы человек
+            # получил сообщение, а причину видно в логе.
+            if attachments and ("webApp" in err or "button" in err.lower()
+                                or "keyboard" in err.lower()):
+                logger.warning("MAX: кнопки не приняты (%s) — отправляю без них", err)
+                resp = await self.client.send_message(
+                    **_route(chat_id), text=text, attachments=None)
+            if isinstance(resp, dict) and resp.get("error"):
+                logger.warning("MAX: сообщение в %s не отправлено: %s",
+                               chat_id, resp.get("error"))
         return extract_message_id(resp) or ""
 
     # --- исходящие ---
