@@ -1,5 +1,5 @@
-import { useRef, useState, type CSSProperties, type TouchEvent } from "react";
-import { CaretLeft, CaretRight, ShoppingBag } from "@phosphor-icons/react";
+import { useRef, useState, type TouchEvent } from "react";
+import { ShoppingBag } from "@phosphor-icons/react";
 import { formatMoney } from "../lib/format";
 import { hapticImpact } from "../lib/host";
 import type { CatalogProduct } from "../lib/types";
@@ -109,44 +109,26 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
         )}
 
         {shown.length > 1 ? (
-          <>
-            {/* точки: сколько фото и на каком остановились */}
-            <div
-              aria-hidden
-              style={{
-                position: "absolute", left: 0, right: 0, bottom: 6,
-                display: "flex", gap: 4, justifyContent: "center",
-              }}
-            >
-              {shown.map((s, i) => (
-                <span
-                  key={s}
-                  style={{
-                    width: 6, height: 6, borderRadius: "50%",
-                    background: i === index ? "var(--primary)" : "rgba(255,255,255,0.75)",
-                    boxShadow: "0 0 2px rgba(0,0,0,0.4)",
-                  }}
-                />
-              ))}
-            </div>
-            {/* стрелки для мыши/десктопа */}
-            <span
-              role="button"
-              aria-label="Предыдущее фото"
-              onClick={(e) => { e.stopPropagation(); go(-1); }}
-              style={arrowStyle("left")}
-            >
-              <CaretLeft size={16} weight="bold" />
-            </span>
-            <span
-              role="button"
-              aria-label="Следующее фото"
-              onClick={(e) => { e.stopPropagation(); go(1); }}
-              style={arrowStyle("right")}
-            >
-              <CaretRight size={16} weight="bold" />
-            </span>
-          </>
+          // только точки: листается свайпом (люди заходят с телефонов,
+          // стрелки на обложке оказались лишними и мешали нажимать)
+          <div
+            aria-hidden
+            style={{
+              position: "absolute", left: 0, right: 0, bottom: 6,
+              display: "flex", gap: 4, justifyContent: "center",
+            }}
+          >
+            {shown.map((s, i) => (
+              <span
+                key={s}
+                style={{
+                  width: 6, height: 6, borderRadius: "50%",
+                  background: i === index ? "var(--primary)" : "rgba(255,255,255,0.75)",
+                  boxShadow: "0 0 2px rgba(0,0,0,0.4)",
+                }}
+              />
+            ))}
+          </div>
         ) : null}
       </button>
       <div style={{ padding: "10px 12px 12px", display: "flex", flexDirection: "column", gap: 8, flex: 1 }}>
@@ -227,22 +209,4 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
       </div>
     </article>
   );
-}
-
-function arrowStyle(side: "left" | "right"): CSSProperties {
-  return {
-    position: "absolute",
-    top: "50%",
-    transform: "translateY(-50%)",
-    [side]: 4,
-    width: 28,
-    height: 28,
-    borderRadius: "50%",
-    background: "rgba(0,0,0,0.45)",
-    color: "#fff",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    cursor: "pointer",
-  };
 }
