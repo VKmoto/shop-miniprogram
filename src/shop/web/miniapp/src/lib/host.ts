@@ -138,20 +138,28 @@ export function detectHost(): HostInfo {
   let initData = "";
   let startParam = "";
 
-  if (tgApp) {
+  // ВАЖНО: наличие window.Telegram.WebApp ещё не значит «мы внутри Telegram».
+  // Скрипт telegram-web-app.js подключён в index.html и на обычной странице тоже
+  // создаёт объект — но с пустым initData. Признак настоящего запуска мини-аппа —
+  // непустые подписанные данные (в объекте или в хеше URL).
+  const tgInit = tgApp?.initData ?? "";
+  const maxInit = maxApp?.initData ?? "";
+
+  if (tgInit) {
     kind = "telegram";
-    initData = tgApp.initData ?? "";
-    startParam = tgApp.initDataUnsafe?.start_param ?? "";
+    initData = tgInit;
+    startParam = tgApp?.initDataUnsafe?.start_param ?? "";
   } else if (hashInit) {
     // SDK не загрузился (нет сети до telegram.org / старый клиент), но Telegram
     // всё равно положил подписанные данные запуска в хеш — этого достаточно.
     kind = "telegram";
     initData = hashInit;
-  } else if (maxApp) {
+  } else if (maxInit) {
     kind = "max";
-    initData = maxApp.initData ?? "";
-    startParam = maxApp.initDataUnsafe?.start_param ?? "";
+    initData = maxInit;
+    startParam = maxApp?.initDataUnsafe?.start_param ?? "";
   }
+  // иначе — обычный браузер (вход через Telegram Login Widget, см. LoginScreen)
 
   if (!startParam && initData) startParam = startParamFromInitData(initData);
   if (!startParam) startParam = hashLaunch()?.get("tgWebAppStartParam") ?? "";
