@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
+from typing import Optional
 
 ZERO = Decimal("0.00")
 
@@ -27,6 +28,10 @@ class CartLine:
     title: str
     price: Decimal
     qty: int
+    # фасовка (если товар продаётся вариантами): нужна, чтобы в заказе было
+    # видно «Шоколад · 1 кг», а не просто «Шоколад»
+    variant_id: Optional[int] = None
+    variant_label: str = ""
 
 
 @dataclass(frozen=True)

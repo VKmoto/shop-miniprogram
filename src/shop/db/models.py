@@ -105,6 +105,40 @@ class Product(Base):
     media: Mapped[list["ProductMedia"]] = relationship(
         back_populates="product", cascade="all, delete-orphan", order_by="ProductMedia.sort_order"
     )
+    variants: Mapped[list["ProductVariant"]] = relationship(
+        back_populates="product", cascade="all, delete-orphan",
+        order_by="ProductVariant.position",
+    )
+
+
+class ProductVariant(Base):
+    """Фасовка товара: «100 г», «1 кг», «250 мл».
+
+    Один товар может продаваться в нескольких фасовках; у каждой своя цена и
+    остаток. Покупатель набирает несколько фасовок за один заход, поэтому в
+    корзине позиция = товар + фасовка.
+
+    У товара БЕЗ фасовок цена и остаток берутся из products (старое поведение) —
+    поэтому поле не обязательное и ничего не ломает.
+    """
+
+    __tablename__ = "product_variants"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    product_id: Mapped[int] = mapped_column(
+        ForeignKey("products.id", ondelete="CASCADE"), index=True
+    )
+    label: Mapped[str] = mapped_column(String(64))          # «100 г», «1 кг»
+    price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    stock: Mapped[Optional[int]] = mapped_column(Integer)   # NULL = учёт не ведём
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    product: Mapped["Product"] = relationship(back_populates="variants")
+    media: Mapped[list["ProductMedia"]] = relationship(
+        back_populates="variant", cascade="all, delete-orphan",
+        order_by="ProductMedia.sort_order",
+    )
 
 
 class ProductMedia(Base):
@@ -117,6 +151,12 @@ class ProductMedia(Base):
     # её на себя ссылает promo_messages.cover_media_id и она не должна удаляться
     # вместе с товаром (у неё товара просто нет).
     product_id: Mapped[Optional[int]] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"))
+    # variant_id NULL ⇒ фото самого товара; заполнено ⇒ фото конкретной фасовки
+    # (конфеты / плитка / бутылка). Если у фасовки фото нет — витрина показывает
+    # фото товара, поэтому поле необязательное.
+    variant_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("product_variants.id", ondelete="CASCADE"), index=True
+    )
     kind: Mapped[str] = mapped_column(String(8))               # photo | video
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     tg_file_id: Mapped[Optional[str]] = mapped_column(Text)
@@ -132,6 +172,7 @@ class ProductMedia(Base):
     is_broken: Mapped[bool] = mapped_column(Boolean, default=False)
 
     product: Mapped["Product"] = relationship(back_populates="media")
+    variant: Mapped[Optional["ProductVariant"]] = relationship(back_populates="media")
 
 
 # ------------------------------------------------------------------ заказы
@@ -177,6 +218,11 @@ class OrderItem(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
     product_id: Mapped[Optional[int]] = mapped_column(ForeignKey("products.id", ondelete="SET NULL"))
+    # фасовка (если товар продавался в вариантах); SET NULL — история остаётся,
+    # название и цена уже зафиксированы в снапшотах ниже.
+    variant_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("product_variants.id", ondelete="SET NULL")
+    )
     title_snap: Mapped[str] = mapped_column(String(255))
     price_snap: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     qty: Mapped[int] = mapped_column(Integer, default=1)
@@ -264,11 +310,18 @@ class Cart(Base):
 
 class CartItem(Base):
     __tablename__ = "cart_items"
+    # Уникальность позиции — по «товар + фасовка»: один товар может лежать в
+    # корзине несколькими фасовками. Проверяем в репозитории (NULL в UNIQUE
+    # в Postgres считается разным, поэтому полагаться на ограничение нельзя).
     __table_args__ = (UniqueConstraint("cart_id", "product_id", name="uq_cart_product"),)
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     cart_id: Mapped[int] = mapped_column(ForeignKey("carts.id", ondelete="CASCADE"), index=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    # фасовка; NULL — товар без фасовок (старое поведение)
+    variant_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("product_variants.id", ondelete="CASCADE"), index=True
+    )
     qty: Mapped[int] = mapped_column(Integer, default=1)
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

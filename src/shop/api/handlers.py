@@ -27,7 +27,7 @@ from shop.bot import (
     notify_owner,
     owner_chat_id,
 )
-from shop.db import account_repo, cart_repo, catalog_repo, chat_repo
+from shop.db import account_repo, cart_repo, catalog_repo, chat_repo, variant_repo
 from shop.db.models import Category, PaymentDetail, Product
 from shop.db.session import DBUnavailable
 from shop.domain.cart import CartError, CartLine, cart_totals
@@ -338,11 +338,32 @@ async def _cart_view(session, account_id: int) -> dict:
     if cart:
         for item in cart.items:
             product = await catalog_repo.get_product(session, item.product_id)
+            variant = None
+            if item.variant_id:
+                variant = await variant_repo.get_variant(session, item.variant_id)
             title = product.title if product else "(удалён)"
-            price = Decimal(str(product.price)) if product else Decimal("0")
-            lines.append(CartLine(product_id=item.product_id, title=title, price=price, qty=item.qty))
-            items_out.append({"product_id": str(item.product_id), "title": title,
-                              "price": S.money(price), "qty": int(item.qty)})
+            if variant is not None:
+                # цена и название — по фасовке; в заказ пойдёт «Товар · 100 г»
+                price = Decimal(str(variant.price))
+                label = variant.label
+            else:
+                price = Decimal(str(product.price)) if product else Decimal("0")
+                label = ""
+            lines.append(CartLine(
+                product_id=item.product_id, title=title, price=price,
+                qty=item.qty, variant_id=item.variant_id,
+                variant_label=label,
+            ))
+            items_out.append({
+                "product_id": str(item.product_id),
+                "title": title,
+                "price": S.money(price),
+                "qty": int(item.qty),
+                # фасовка: фронт показывает отдельную строку и меняет количество
+                # именно этой позиции
+                "variant_id": str(variant.id) if variant is not None else "",
+                "variant_label": label,
+            })
     totals = cart_totals(lines) if lines else None
     return {
         "items": items_out,
@@ -358,15 +379,21 @@ async def me(request: web.Request) -> web.Response:
                               "contact_shared": bool(a.account.contact_shared)})
 
 
+async def _load_product_media(session, product) -> None:
+    """Подтянуть фото товара и фото фасовок (в async нельзя лениво)."""
+    await session.refresh(product, attribute_names=["media", "variants"])
+    for variant in getattr(product, "variants", []) or []:
+        await session.refresh(variant, attribute_names=["media"])
+
+
 async def catalog(request: web.Request) -> web.Response:
     await _authenticate(request)
     database = request.app[DB_KEY]
     async with database.session() as session:
         cats = await catalog_repo.list_categories(session, only_active=True)
         prods = await catalog_repo.list_products(session, only_active=True)
-        # подгрузим медиа активными
         for p in prods:
-            await session.refresh(p, attribute_names=["media"])
+            await _load_product_media(session, p)
         return web.json_response({
             "categories": S.category_tree(cats),
             "products": [S.catalog_product(p) for p in prods],
@@ -381,7 +408,7 @@ async def product(request: web.Request) -> web.Response:
         p = await catalog_repo.get_product(session, pid)
         if p is None or not p.is_active:
             return _err(404, "not_found", "Товар не найден")
-        await session.refresh(p, attribute_names=["media"])
+        await _load_product_media(session, p)
         return web.json_response(S.product_full(p))
 
 
@@ -394,17 +421,45 @@ async def cart_get(request: web.Request) -> web.Response:
 
 
 async def cart_add(request: web.Request) -> web.Response:
+    """Добавить в корзину.
+
+    Два формата:
+      {"items": [{"product_id": 1, "variant_id": 5, "qty": 2}, …]}  — пачкой
+         (так покупатель набирает несколько фасовок за один заход);
+      {"product_id": 1, "variant_id": 5, "qty": 1}                 — одна позиция.
+    """
     a = await _authenticate(request)
     body = await _json_body(request)
-    pid = _int(body.get("product_id"))
-    qty = _int(body.get("qty"), 1)
-    if pid is None or qty is None or qty < 1:
-        return _err(400, "bad_request", "Некорректные параметры")
+    rows = body.get("items")
+    if not isinstance(rows, list) or not rows:
+        rows = [{
+            "product_id": body.get("product_id"),
+            "variant_id": body.get("variant_id"),
+            "qty": body.get("qty", 1),
+        }]
+    parsed: list[tuple[int, Optional[int], int]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            return _err(400, "bad_request", "Некорректные параметры")
+        pid = _int(row.get("product_id"))
+        qty = _int(row.get("qty"), 1)
+        variant_id = _int(row.get("variant_id"))
+        if pid is None or qty is None or qty < 1:
+            return _err(400, "bad_request", "Некорректные параметры")
+        parsed.append((pid, variant_id, qty))
     database = request.app[DB_KEY]
     async with database.session() as session:
-        if await catalog_repo.get_product(session, pid) is None:
-            return _err(404, "not_found", "Товар не найден")
-        await cart_repo.add_item(session, a.account.id, pid, qty)
+        for pid, variant_id, _qty in parsed:
+            if await catalog_repo.get_product(session, pid) is None:
+                return _err(404, "not_found", "Товар не найден")
+            if variant_id is not None:
+                variant = await variant_repo.get_variant(session, variant_id)
+                if variant is None or variant.product_id != pid:
+                    return _err(404, "not_found", "Фасовка не найдена")
+        for pid, variant_id, qty in parsed:
+            await cart_repo.add_item(
+                session, a.account.id, pid, qty, variant_id=variant_id,
+            )
         return web.json_response(await _cart_view(session, a.account.id))
 
 
@@ -413,11 +468,14 @@ async def cart_set(request: web.Request) -> web.Response:
     body = await _json_body(request)
     pid = _int(body.get("product_id"))
     qty = _int(body.get("qty"))
+    variant_id = _int(body.get("variant_id"))
     if pid is None or qty is None:
         return _err(400, "bad_request", "Некорректные параметры")
     database = request.app[DB_KEY]
     async with database.session() as session:
-        await cart_repo.set_item(session, a.account.id, pid, qty)
+        await cart_repo.set_item(
+            session, a.account.id, pid, qty, variant_id=variant_id,
+        )
         return web.json_response(await _cart_view(session, a.account.id))
 
 
@@ -425,11 +483,14 @@ async def cart_remove(request: web.Request) -> web.Response:
     a = await _authenticate(request)
     body = await _json_body(request)
     pid = _int(body.get("product_id"))
+    variant_id = _int(body.get("variant_id"))
     if pid is None:
         return _err(400, "bad_request", "Некорректные параметры")
     database = request.app[DB_KEY]
     async with database.session() as session:
-        await cart_repo.remove_item(session, a.account.id, pid)
+        await cart_repo.remove_item(
+            session, a.account.id, pid, variant_id=variant_id,
+        )
         return web.json_response(await _cart_view(session, a.account.id))
 
 
@@ -963,8 +1024,21 @@ async def owner_products(request: web.Request) -> web.Response:
     async with database.session() as session:
         prods = await catalog_repo.list_products(session, only_active=False)
         for p in prods:
-            await session.refresh(p, attribute_names=["media"])
+            await _load_product_media(session, p)
         return web.json_response([S.owner_product(p) for p in prods])
+
+
+async def owner_product_get(request: web.Request) -> web.Response:
+    """Один товар с фасовками и их фото (карточка редактирования)."""
+    await _require_owner(request)
+    pid = _int(request.match_info["id"])
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        p = await session.get(Product, pid)
+        if p is None:
+            return _err(404, "not_found", "Товар не найден")
+        await _load_product_media(session, p)
+        return web.json_response(S.owner_product(p))
 
 
 async def owner_create_product(request: web.Request) -> web.Response:
@@ -1097,6 +1171,106 @@ async def owner_upload_media(request: web.Request) -> web.Response:
         info = await save_product_media(
             database, product_id=pid, data=data,
             filename=part.filename or "file", kind=kind, platform=a.platform,
+        )
+    except MediaUploadError as exc:
+        return _err(400, "media", str(exc))
+    except LookupError as exc:
+        return _err(404, "not_found", str(exc))
+    return web.json_response(info)
+
+
+# ---- owner: фасовки (варианты) товара
+def _variant_payload(body: dict) -> tuple[Optional[str], Optional[Decimal], Optional[int], bool]:
+    """Разобрать тело запроса фасовки: (label, price, stock, stock_set)."""
+    label = str(body.get("label") or "").strip() or None
+    price = None
+    if body.get("price") not in (None, ""):
+        price = Decimal(str(body["price"]))
+    stock_set = "stock" in body
+    stock = _int(body["stock"]) if stock_set else None
+    return label, price, stock, stock_set
+
+
+async def owner_add_variant(request: web.Request) -> web.Response:
+    """POST /api/owner/products/{id}/variants — добавить фасовку."""
+    await _require_owner(request)
+    pid = _int(request.match_info["id"])
+    body = await _json_body(request)
+    try:
+        label, price, stock, _ = _variant_payload(body)
+    except Exception:
+        return _err(400, "bad_request", "Некорректная цена")
+    if not label or price is None or price < 0:
+        return _err(400, "bad_request", "Нужны название и цена фасовки")
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        if await session.get(Product, pid) is None:
+            return _err(404, "not_found", "Товар не найден")
+        variant = await variant_repo.add_variant(
+            session, pid, label=label, price=price, stock=stock,
+        )
+        return web.json_response({"id": str(variant.id)})
+
+
+async def owner_patch_variant(request: web.Request) -> web.Response:
+    """PATCH /api/owner/variants/{id} — изменить название/цену/остаток."""
+    await _require_owner(request)
+    vid = _int(request.match_info["id"])
+    body = await _json_body(request)
+    try:
+        label, price, stock, stock_set = _variant_payload(body)
+    except Exception:
+        return _err(400, "bad_request", "Некорректная цена")
+    if label is not None and not label:
+        return _err(400, "bad_request", "Пустое название фасовки")
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        ok = await variant_repo.update_variant(
+            session, vid, label=label, price=price,
+            stock=stock, stock_set=stock_set,
+        )
+        if not ok:
+            return _err(404, "not_found", "Фасовка не найдена")
+        return web.json_response({"ok": True})
+
+
+async def owner_delete_variant(request: web.Request) -> web.Response:
+    """DELETE /api/owner/variants/{id} — убрать фасовку (фото уходят с ней)."""
+    await _require_owner(request)
+    vid = _int(request.match_info["id"])
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        ok = await variant_repo.delete_variant(session, vid)
+        if not ok:
+            return _err(404, "not_found", "Фасовка не найдена")
+        return web.json_response({"ok": True})
+
+
+async def owner_variant_media(request: web.Request) -> web.Response:
+    """POST /api/owner/variants/{id}/media — фото конкретной фасовки.
+
+    Необязательно: если у фасовки нет фото, витрина показывает фото товара.
+    """
+    from shop.media.upload import MediaUploadError, save_product_media
+
+    a = await _require_owner(request)
+    vid = _int(request.match_info["id"])
+    reader = await request.multipart()
+    part = await reader.next()
+    if part is None:
+        return _err(400, "bad_request", "Ожидается multipart-файл")
+    data = await part.read(decode=False)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        variant = await variant_repo.get_variant(session, vid)
+        if variant is None:
+            return _err(404, "not_found", "Фасовка не найдена")
+        product_id = int(variant.product_id)
+    try:
+        info = await save_product_media(
+            database, product_id=product_id, data=data,
+            filename=part.filename or "file", kind="photo", platform=a.platform,
+            variant_id=vid,
         )
     except MediaUploadError as exc:
         return _err(400, "media", str(exc))
@@ -1368,10 +1542,16 @@ def setup_api_routes(app: web.Application) -> None:
     add("POST", "/api/owner/orders/{number}/checklist/{item_id}", owner_checklist)
     add("GET", "/api/owner/products", owner_products)
     add("POST", "/api/owner/products", owner_create_product)
+    add("GET", "/api/owner/products/{id}", owner_product_get)
     add("PATCH", "/api/owner/products/{id}", owner_patch_product)
     add("POST", "/api/owner/products/{id}/hide", owner_hide_product)
     add("POST", "/api/owner/products/{id}/show", owner_show_product)
     add("DELETE", "/api/owner/products/{id}", owner_delete_product)
+    # фасовки товара (варианты цены/объёма)
+    add("POST", "/api/owner/products/{id}/variants", owner_add_variant)
+    add("PATCH", "/api/owner/variants/{id}", owner_patch_variant)
+    add("DELETE", "/api/owner/variants/{id}", owner_delete_variant)
+    add("POST", "/api/owner/variants/{id}/media", owner_variant_media)
     add("GET", "/api/owner/categories", owner_categories)
     add("POST", "/api/owner/categories", owner_create_category)
     add("PATCH", "/api/owner/categories/{id}", owner_update_category)

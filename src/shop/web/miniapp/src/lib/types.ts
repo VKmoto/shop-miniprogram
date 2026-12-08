@@ -36,6 +36,8 @@ export interface CatalogProduct {
   id: string;
   title: string;
   price: string;
+  /** true — у товара есть фасовки, price = минимальная («от …») */
+  has_variants?: boolean;
   category_id: string;
   media: MediaRef[];
 }
@@ -45,12 +47,24 @@ export interface Catalog {
   products: CatalogProduct[];
 }
 
+/** Фасовка товара: «100 г», «1 кг», «250 мл» — своя цена и остаток. */
+export interface ProductVariant {
+  id: string;
+  label: string;
+  price: string;
+  stock: number | null;
+  is_active?: boolean;
+  media: MediaRef[] | MediaFull[];
+}
+
 export interface Product {
   id: string;
   title: string;
   description: string;
   price: string;
   stock: number | null;
+  has_variants?: boolean;
+  variants?: ProductVariant[];
   category_id: string;
   media: MediaFull[];
 }
@@ -60,6 +74,9 @@ export interface CartItem {
   title: string;
   price: string;
   qty: number;
+  /** фасовка: у одного товара в корзине может быть несколько строк */
+  variant_id?: string;
+  variant_label?: string;
 }
 
 export interface Cart {
@@ -230,6 +247,8 @@ export interface OwnerProduct {
   description: string;
   price: string;
   stock: number | null;
+  has_variants?: boolean;
+  variants?: ProductVariant[];
   category_id: string;
   is_active: boolean;
   position: number;

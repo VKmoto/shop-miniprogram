@@ -40,10 +40,17 @@ export function CartScreen() {
         ) : (
           <div className="stack" style={{ gap: 10 }}>
             {cart.items.map((item) => (
-              <div key={item.product_id} className="card" style={{ padding: 12 }}>
+              <div
+                key={`${item.product_id}:${item.variant_id ?? ""}`}
+                className="card"
+                style={{ padding: 12 }}
+              >
                 <div className="row row--between" style={{ alignItems: "flex-start" }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontWeight: 600, fontSize: 15 }}>{item.title}</div>
+                    <div style={{ fontWeight: 600, fontSize: 15 }}>
+                      {item.title}
+                      {item.variant_label ? ` · ${item.variant_label}` : ""}
+                    </div>
                     <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
                       {formatMoney(item.price)} / шт
                     </div>
@@ -53,7 +60,7 @@ export function CartScreen() {
                     className="pressable"
                     aria-label={`Удалить ${item.title}`}
                     disabled={pending}
-                    onClick={() => void remove(item.product_id)}
+                    onClick={() => void remove(item.product_id, item.variant_id || undefined)}
                     style={{
                       width: 44,
                       height: 44,
@@ -73,7 +80,9 @@ export function CartScreen() {
                   <Stepper
                     value={item.qty}
                     min={1}
-                    onChange={(q) => void set(item.product_id, q)}
+                    onChange={(q) =>
+                      void set(item.product_id, q, item.variant_id || undefined)
+                    }
                     disabled={pending}
                     label={`Количество: ${item.title}`}
                   />

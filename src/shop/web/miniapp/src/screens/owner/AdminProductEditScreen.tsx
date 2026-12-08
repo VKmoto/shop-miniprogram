@@ -1,5 +1,5 @@
-import { useRef, useState } from "react";
-import { Upload, Trash, Camera } from "@phosphor-icons/react";
+import { useRef, useState, type CSSProperties } from "react";
+import { Upload, Trash, Camera, Plus } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { hapticNotify } from "../../lib/host";
@@ -15,12 +15,10 @@ import { categoryOptions } from "../../lib/categories";
 import type { OwnerProduct } from "../../lib/types";
 
 export function AdminProductEditScreen({ id }: { id: string }) {
-  const { data, loading, error, reload } = useApi<OwnerProduct>(async () => {
-    const list = await api.ownerProducts();
-    const found = list.find((p) => p.id === id);
-    if (!found) throw Object.assign(new Error("Товар не найден"), { status: 404 });
-    return found;
-  }, [id]);
+  const { data, loading, error, reload } = useApi<OwnerProduct>(
+    () => api.ownerProduct(id),
+    [id],
+  );
 
   return (
     <AdminShell title="Товар" back>
@@ -46,7 +44,7 @@ function EditBody({
   onSaved,
 }: {
   id: string;
-  initial: { title: string; description: string; price: string; stock: number | null; media: { id: string; kind: string; url: string }[]; category_id: string };
+  initial: OwnerProduct;
   onSaved: () => void;
 }) {
   const [title, setTitle] = useState(initial.title);
@@ -55,6 +53,8 @@ function EditBody({
   const [stock, setStock] = useState(initial.stock === null ? "" : String(initial.stock));
   const [categoryId, setCategoryId] = useState(initial.category_id);
   const [busy, setBusy] = useState(false);
+  // Фасовки: локальная копия, чтобы правки применялись сразу
+  const [variants, setVariants] = useState(initial.variants ?? []);
   // Фото, которое не открылось (сервер не смог отдать картинку). Показываем
   // значок вместо «битой» картинки и подсказку — иначе человек видит пустое
   // место и не понимает, что случилось.
@@ -118,12 +118,28 @@ function EditBody({
           emptyLabel={categories === undefined ? "Загрузка…" : "Без раздела"}
         />
         <Field label="Описание" value={description} onChange={setDescription} multiline />
-        <Field label="Цена, ₽" required inputMode="decimal" value={price} onChange={setPrice}
-          error={price && !priceOk ? "Формат: 450.00" : undefined}
-          validate={(v) => (/^\d+(\.\d{1,2})?$/.test(v.trim()) ? null : "Формат: 450.00")} />
-        <Field label="Остаток (пусто = под заказ)" inputMode="numeric" value={stock} onChange={setStock} />
+        {variants.length === 0 ? (
+          <>
+            <Field label="Цена, ₽" required inputMode="decimal" value={price} onChange={setPrice}
+              error={price && !priceOk ? "Формат: 450.00" : undefined}
+              validate={(v) => (/^\d+(\.\d{1,2})?$/.test(v.trim()) ? null : "Формат: 450.00")} />
+            <Field label="Остаток (пусто = под заказ)" inputMode="numeric" value={stock} onChange={setStock} />
+          </>
+        ) : (
+          <div className="muted" style={{ fontSize: 13 }}>
+            Цена и остаток задаются у каждой фасовки ниже — общие поля не нужны.
+          </div>
+        )}
         <Button block disabled={!valid || busy} loading={busy} onClick={() => void save()}>Сохранить</Button>
       </div>
+
+      {/* Фасовки: «100 г», «1 кг», «250 мл» — каждая со своей ценой и остатком */}
+      <VariantsBlock
+        productId={id}
+        variants={variants}
+        onChange={(next) => setVariants(next)}
+        onReload={() => onSaved()}
+      />
 
       <div className="card stack" style={{ padding: 14, gap: 10 }}>
         <div className="section-title" style={{ marginBottom: 0 }}>Медиа</div>
@@ -166,6 +182,185 @@ function EditBody({
           </div>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+/** Блок «Фасовки»: добавить/изменить/удалить + фото на каждую.
+    Фото необязательно — если его нет, витрина показывает фото товара. */
+function VariantsBlock({
+  productId,
+  variants,
+  onChange,
+  onReload,
+}: {
+  productId: string;
+  variants: NonNullable<OwnerProduct["variants"]>;
+  onChange: (next: NonNullable<OwnerProduct["variants"]>) => void;
+  onReload: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [label, setLabel] = useState("");
+  const [price, setPrice] = useState("");
+  const [stock, setStock] = useState("");
+  const [photoFor, setPhotoFor] = useState<string | null>(null);
+  const photoRef = useRef<HTMLInputElement>(null);
+
+  const priceOk = /^\d+(\.\d{1,2})?$/.test(price.trim());
+  const canAdd = label.trim().length > 0 && priceOk;
+
+  const add = async () => {
+    if (!canAdd || busy) return;
+    setBusy(true);
+    try {
+      await api.ownerAddVariant(productId, {
+        label: label.trim(),
+        price: price.trim(),
+        stock: stock.trim() === "" ? null : Number(stock.trim()),
+      });
+      hapticNotify("success");
+      showToast("Фасовка добавлена");
+      setLabel("");
+      setPrice("");
+      setStock("");
+      onReload();
+    } catch (e) {
+      hapticNotify("error");
+      alert(e instanceof Error ? e.message : "Ошибка");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (variantId: string) => {
+    try {
+      await api.ownerDeleteVariant(variantId);
+      hapticNotify("success");
+      onChange(variants.filter((v) => v.id !== variantId));
+    } catch (e) {
+      hapticNotify("error");
+      alert(e instanceof Error ? e.message : "Ошибка удаления");
+    }
+  };
+
+  const patch = async (variantId: string, payload: { label?: string; price?: string; stock?: number | null }) => {
+    try {
+      await api.ownerPatchVariant(variantId, payload);
+      hapticNotify("success");
+    } catch (e) {
+      hapticNotify("error");
+      alert(e instanceof Error ? e.message : "Ошибка сохранения");
+    }
+  };
+
+  const uploadPhoto = async (variantId: string, file: File) => {
+    setBusy(true);
+    try {
+      await api.ownerVariantPhoto(variantId, file);
+      hapticNotify("success");
+      showToast("Фото фасовки добавлено");
+      onReload();
+    } catch (e) {
+      hapticNotify("error");
+      alert(e instanceof Error ? e.message : "Ошибка загрузки");
+    } finally {
+      setBusy(false);
+      if (photoRef.current) photoRef.current.value = "";
+    }
+  };
+
+  const addButtonStyle: CSSProperties = {
+    width: 48, height: 48, flex: "0 0 auto",
+    borderRadius: "var(--radius-sm)", border: "1px dashed var(--border)",
+    background: "var(--surface)", color: "var(--text-muted)", cursor: "pointer",
+    display: "flex", flexDirection: "column", alignItems: "center",
+    justifyContent: "center", gap: 2,
+  };
+
+  return (
+    <div className="card stack" style={{ padding: 14, gap: 10 }}>
+      <div className="section-title" style={{ marginBottom: 0 }}>Фасовки</div>
+      <div className="muted" style={{ fontSize: 13 }}>
+        Например «100 г» и «1 кг» с разными ценами. Покупатель наберёт нужное
+        количество по каждой.
+      </div>
+
+      {variants.map((v) => {
+        const photo = (v.media ?? [])[0];
+        return (
+          <div key={v.id} className="card stack" style={{ padding: 10, gap: 8, background: "var(--surface-2)" }}>
+            <div className="row" style={{ gap: 8, alignItems: "flex-end" }}>
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => { setPhotoFor(v.id); photoRef.current?.click(); }}
+                onKeyDown={(e) => { if (e.key === "Enter") { setPhotoFor(v.id); photoRef.current?.click(); } }}
+                title="Фото фасовки"
+                style={{ width: 52, height: 52, flex: "0 0 auto", borderRadius: "var(--radius-sm)", overflow: "hidden", background: "var(--surface)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                {photo && "url" in photo && photo.url ? (
+                  <img src={photo.url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                ) : (
+                  <Camera size={20} color="var(--text-muted)" />
+                )}
+              </div>
+              <div style={{ flex: 1 }}>
+                <Field label="Название" value={v.label}
+                  onChange={(next) => {
+                    onChange(variants.map((x) => (x.id === v.id ? { ...x, label: next } : x)));
+                  }}
+                  onBlur={() => void patch(v.id, { label: v.label })} />
+              </div>
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <div style={{ flex: 1 }}>
+                <Field label="Цена, ₽" inputMode="decimal" value={v.price}
+                  onChange={(next) => {
+                    onChange(variants.map((x) => (x.id === v.id ? { ...x, price: next } : x)));
+                  }}
+                  onBlur={() => void patch(v.id, { price: v.price })} />
+              </div>
+              <div style={{ flex: 1 }}>
+                <Field label="Остаток" inputMode="numeric"
+                  value={v.stock === null ? "" : String(v.stock)}
+                  onChange={(next) => {
+                    const parsed = next.trim() === "" ? null : Number(next.trim());
+                    onChange(variants.map((x) => (x.id === v.id ? { ...x, stock: parsed } : x)));
+                  }}
+                  onBlur={() => void patch(v.id, { stock: v.stock })} />
+              </div>
+              <button type="button" aria-label="Удалить фасовку" className="pressable"
+                onClick={() => void remove(v.id)}
+                style={{ ...addButtonStyle, borderStyle: "solid", color: "var(--danger)", width: 44, height: 44, alignSelf: "center" }}>
+                <Trash size={18} />
+              </button>
+            </div>
+          </div>
+        );
+      })}
+
+      <div className="row" style={{ gap: 8, alignItems: "flex-end" }}>
+        <div style={{ flex: 1 }}>
+          <Field label="Новая фасовка" value={label} onChange={setLabel} placeholder="100 г, 1 кг, 250 мл" />
+        </div>
+        <div style={{ width: 110 }}>
+          <Field label="Цена, ₽" inputMode="decimal" value={price} onChange={setPrice}
+            error={price && !priceOk ? "450.00" : undefined} />
+        </div>
+        <div style={{ width: 84 }}>
+          <Field label="Остаток" inputMode="numeric" value={stock} onChange={setStock} />
+        </div>
+        <button type="button" aria-label="Добавить фасовку" className="pressable"
+          disabled={!canAdd || busy} onClick={() => void add()}
+          style={{ ...addButtonStyle, opacity: canAdd ? 1 : 0.5, marginBottom: price && !priceOk ? 22 : 0 }}>
+          <Plus size={18} />
+        </button>
+      </div>
+
+      <input ref={photoRef} type="file" accept="image/*" hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f && photoFor) void uploadPhoto(photoFor, f);
+        }} />
     </div>
   );
 }

@@ -57,9 +57,11 @@ async def save_product_media(
     owner_chat_id: Optional[str] = None,
     adapter: Any = None,
     sort_order: Optional[int] = None,
+    variant_id: Optional[int] = None,
 ) -> dict:
     """Загрузить медиа в мессенджер и записать строку ProductMedia.
 
+    variant_id — фото конкретной фасовки (иначе фото товара в целом).
     Возвращает простой dict {"id", "product_id", "kind", "sort_order",
     "tg_file_id", "max_token"} — годится прямо в json_response.
     Бросает MediaUploadError (файл/тип) или LookupError (товар не найден).
@@ -108,6 +110,7 @@ async def save_product_media(
                 max_token=max_token,
                 messenger_mid=messenger_mid,
                 sort_order=sort_order,
+                variant_id=variant_id,
             )
             new_id = int(media.id)
             used_kind = media.kind

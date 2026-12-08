@@ -163,10 +163,22 @@ async def checkout(
         if product is None:
             raise OrderError(f"товар {item.product_id} недоступен")
         products[item.product_id] = product
-        lines.append(CartLine(
-            product_id=product.id, title=product.title,
-            price=Decimal(str(product.price)), qty=item.qty,
-        ))
+        variant = None
+        if item.variant_id:
+            from shop.db import variant_repo
+
+            variant = await variant_repo.get_variant(session, item.variant_id)
+        if variant is not None:
+            lines.append(CartLine(
+                product_id=product.id, title=product.title,
+                price=Decimal(str(variant.price)), qty=item.qty,
+                variant_id=variant.id, variant_label=variant.label,
+            ))
+        else:
+            lines.append(CartLine(
+                product_id=product.id, title=product.title,
+                price=Decimal(str(product.price)), qty=item.qty,
+            ))
     totals = cart_totals(lines)   # бросит CartError при мусоре
 
     name = (delivery or {}).get("name", "") or getattr(account, "display_name", "") or ""
@@ -191,9 +203,12 @@ async def checkout(
     order.number = f"#{datetime.now(dt_timezone.utc).year}-{order.id:06d}"
 
     for line in lines:
+        # в снапшот названия попадает фасовка: «Шоколад · 1 кг»
+        title_snap = f"{line.title} · {line.variant_label}" if line.variant_label else line.title
         oi = OrderItem(
             order_id=order.id, product_id=line.product_id,
-            title_snap=line.title, price_snap=line.price, qty=line.qty,
+            variant_id=line.variant_id,
+            title_snap=title_snap, price_snap=line.price, qty=line.qty,
         )
         session.add(oi)
         await session.flush()

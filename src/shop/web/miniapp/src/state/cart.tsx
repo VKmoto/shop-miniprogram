@@ -24,9 +24,10 @@ interface CartValue {
   pending: boolean;
   error: string | null;
   qtyOf: (productId: string) => number;
-  add: (productId: string, qty?: number) => Promise<void>;
-  set: (productId: string, qty: number) => Promise<void>;
-  remove: (productId: string) => Promise<void>;
+  add: (productId: string, qty?: number, variantId?: string) => Promise<void>;
+  addMany: (lines: { product_id: string; variant_id?: string; qty: number }[]) => Promise<void>;
+  set: (productId: string, qty: number, variantId?: string) => Promise<void>;
+  remove: (productId: string, variantId?: string) => Promise<void>;
   refresh: () => Promise<void>;
   clear: () => void;
 }
@@ -81,9 +82,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
       error,
       qtyOf: (productId) =>
         cart.items.find((i) => i.product_id === productId)?.qty ?? 0,
-      add: (productId, qty = 1) => run(() => api.cartAdd(productId, qty), "add"),
-      set: (productId, qty) => run(() => api.cartSet(productId, qty)),
-      remove: (productId) => run(() => api.cartRemove(productId), "remove"),
+      add: (productId, qty = 1, variantId) =>
+        run(() => api.cartAdd([{ product_id: productId, variant_id: variantId, qty }]), "add"),
+      // набрали несколько фасовок одного товара за один заход — одна отправка
+      addMany: (lines) => run(() => api.cartAdd(lines), "add"),
+      set: (productId, qty, variantId) => run(() => api.cartSet(productId, qty, variantId)),
+      remove: (productId, variantId) => run(() => api.cartRemove(productId, variantId), "remove"),
       refresh,
       clear: () => setCart(EMPTY_CART),
     }),

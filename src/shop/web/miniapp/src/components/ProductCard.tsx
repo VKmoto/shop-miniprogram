@@ -96,7 +96,7 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
         </button>
         <div className="row row--between" style={{ marginTop: "auto" }}>
           <span className="price" style={{ fontSize: 15 }}>
-            {formatMoney(product.price)}
+            {product.has_variants ? `от ${formatMoney(product.price)}` : formatMoney(product.price)}
           </span>
           <button
             type="button"

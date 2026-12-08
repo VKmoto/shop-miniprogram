@@ -35,6 +35,8 @@ interface BaseProps {
   type?: string;
   /** Перехват клавиш (например Enter для поиска, чтобы не сабмитить форму). */
   onKeyDown?: (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
+  /** Вызывается после ухода из поля (например, чтобы сохранить правку). */
+  onBlur?: () => void;
 }
 
 export function Field({
@@ -54,6 +56,7 @@ export function Field({
   rows,
   type,
   onKeyDown,
+  onBlur,
 }: BaseProps) {
   const id = useId();
   const [touched, setTouched] = useState(false);
@@ -64,6 +67,7 @@ export function Field({
   const handleBlur = () => {
     setTouched(true);
     if (validate) setBlurError(validate(value));
+    onBlur?.();
   };
 
   const handleChange = (

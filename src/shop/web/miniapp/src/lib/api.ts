@@ -107,12 +107,14 @@ export const api = {
   product: (id: string) => request<Product>(`/api/product/${encodeURIComponent(id)}`),
 
   cart: () => request<Cart>("/api/cart"),
-  cartAdd: (product_id: string, qty: number) =>
-    post<Cart>("/api/cart/add", { product_id, qty }),
-  cartSet: (product_id: string, qty: number) =>
-    post<Cart>("/api/cart/set", { product_id, qty }),
-  cartRemove: (product_id: string) =>
-    post<Cart>("/api/cart/remove", { product_id }),
+  // Корзина: позиция = «товар + фасовка». Добавлять можно пачкой — покупатель
+  // набирает несколько фасовок одного товара за один заход.
+  cartAdd: (lines: { product_id: string; variant_id?: string; qty: number }[]) =>
+    post<Cart>("/api/cart/add", { items: lines }),
+  cartSet: (product_id: string, qty: number, variant_id?: string) =>
+    post<Cart>("/api/cart/set", { product_id, qty, variant_id }),
+  cartRemove: (product_id: string, variant_id?: string) =>
+    post<Cart>("/api/cart/remove", { product_id, variant_id }),
 
   checkout: (
     delivery: CheckoutDelivery,
@@ -212,6 +214,28 @@ export const api = {
   }) => post<{ order_number: string }>("/api/owner/orders/manual", payload),
 
   ownerProducts: () => request<OwnerProduct[]>("/api/owner/products"),
+  ownerProduct: (id: string) =>
+    request<OwnerProduct>(`/api/owner/products/${encodeURIComponent(id)}`),
+
+  // --- фасовки товара ---
+  ownerAddVariant: (productId: string, payload: {
+    label: string; price: string; stock: number | null;
+  }) => post<{ id: string }>(
+    `/api/owner/products/${encodeURIComponent(productId)}/variants`, payload,
+  ),
+  ownerPatchVariant: (id: string, payload: Partial<{
+    label: string; price: string; stock: number | null;
+  }>) => patch<{ ok: true }>(`/api/owner/variants/${encodeURIComponent(id)}`, payload),
+  ownerDeleteVariant: (id: string) =>
+    del<{ ok: true }>(`/api/owner/variants/${encodeURIComponent(id)}`),
+  ownerVariantPhoto: (id: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<{ id: string }>(
+      `/api/owner/variants/${encodeURIComponent(id)}/media`,
+      { method: "POST", body: form },
+    );
+  },
 
   ownerCreateProduct: (payload: {
     title: string;

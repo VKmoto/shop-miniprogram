@@ -41,6 +41,43 @@ def media_full(m: ProductMedia) -> dict:
     return {"id": str(m.id), "kind": m.kind, "url": f"/media/{m.id}"}
 
 
+def _product_media(p: Product) -> list[ProductMedia]:
+    """Фото САМОГО товара (у фасовок свои фото — они в variants)."""
+    return [
+        m for m in getattr(p, "media", [])
+        if not m.is_broken and getattr(m, "variant_id", None) is None
+    ]
+
+
+def _variants_view(p: Product, media_fn, *, only_active: bool = True) -> list[dict]:
+    variants = [
+        v for v in getattr(p, "variants", [])
+        if (not only_active or getattr(v, "is_active", True))
+    ]
+    out: list[dict] = []
+    for v in variants:
+        out.append({
+            "id": str(v.id),
+            "label": v.label,
+            "price": money(v.price),
+            "stock": v.stock,
+            "is_active": bool(getattr(v, "is_active", True)),
+            "media": [
+                media_fn(m) for m in getattr(v, "media", []) if not m.is_broken
+            ],
+        })
+    return out
+
+
+def _min_variant_price(p: Product):
+    """Минимальная цена по активным фасовкам (None — если фасовок нет)."""
+    prices = [
+        Decimal(str(v.price)) for v in getattr(p, "variants", [])
+        if getattr(v, "is_active", True)
+    ]
+    return min(prices) if prices else None
+
+
 def category_tree(categories, counts: dict[int, int] | None = None) -> list[dict]:
     """Плоский список категорий -> дерево по parent_id (фронт ждёт children).
 
@@ -66,10 +103,14 @@ def category_tree(categories, counts: dict[int, int] | None = None) -> list[dict
 
 
 def catalog_product(p: Product) -> dict:
+    """Карточка каталога. Если у товара есть фасовки — цена «от» минимальной."""
+    min_price = _min_variant_price(p)
     return {
-        "id": str(p.id), "title": p.title, "price": money(p.price),
+        "id": str(p.id), "title": p.title,
+        "price": money(min_price if min_price is not None else p.price),
+        "has_variants": min_price is not None,
         "category_id": "" if p.category_id is None else str(p.category_id),
-        "media": [media_ref(m) for m in getattr(p, "media", []) if not m.is_broken],
+        "media": [media_ref(m) for m in _product_media(p)],
     }
 
 
@@ -77,13 +118,18 @@ def product_full(p: Product) -> dict:
     return {
         "id": str(p.id), "title": p.title, "description": _s(p.description),
         "price": money(p.price), "stock": p.stock,
+        "has_variants": bool(_variants_view(p, media_ref)),
+        # фасовки: покупатель набирает количество по каждой отдельно
+        "variants": _variants_view(p, media_ref),
         "category_id": "" if p.category_id is None else str(p.category_id),
-        "media": [media_full(m) for m in getattr(p, "media", []) if not m.is_broken],
+        "media": [media_full(m) for m in _product_media(p)],
     }
 
 
 def owner_product(p: Product) -> dict:
     d = product_full(p)
+    # админке нужны и выключенные фасовки, и фото фасовок в полном виде
+    d["variants"] = _variants_view(p, media_full, only_active=False)
     d["is_active"] = bool(p.is_active)
     d["position"] = int(p.position or 0)
     return d

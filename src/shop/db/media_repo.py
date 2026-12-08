@@ -25,6 +25,7 @@ async def add_media(
     tg_file_id: Optional[str] = None,
     max_token: Optional[str] = None,
     messenger_mid: Optional[str] = None,
+    variant_id: Optional[int] = None,
     sort_order: int = 0,
     width: Optional[int] = None,
     height: Optional[int] = None,
@@ -33,6 +34,7 @@ async def add_media(
     """Создать строку ProductMedia (flush — чтобы id был доступен сразу).
 
     product_id=None — это обложка промо-сообщения, не привязанная к товару (SPEC §6.6).
+    variant_id — фото конкретной фасовки (иначе фото самого товара).
     """
     media = ProductMedia(
         product_id=product_id,
@@ -40,6 +42,7 @@ async def add_media(
         tg_file_id=tg_file_id,
         max_token=max_token,
         messenger_mid=messenger_mid,
+        variant_id=variant_id,
         sort_order=sort_order,
         width=width,
         height=height,
