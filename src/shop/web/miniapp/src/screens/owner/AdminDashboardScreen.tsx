@@ -22,11 +22,13 @@ const STATUS_ORDER: OrderStatus[] = [
   "cancelled",
 ];
 
-const PERIODS: { key: StatsPeriod; label: string; short: string }[] = [
-  { key: "day", label: "за день", short: "День" },
-  { key: "week", label: "за неделю", short: "Неделя" },
-  { key: "month", label: "за месяц", short: "Месяц" },
-  { key: "year", label: "за год", short: "Год" },
+// Подписи — только период: слово «Выручка» уже в соседней карточке,
+// внутри маленькой карточки оно занимало всю ширину.
+const PERIODS: { key: StatsPeriod; label: string }[] = [
+  { key: "day", label: "За день" },
+  { key: "week", label: "За неделю" },
+  { key: "month", label: "За месяц" },
+  { key: "year", label: "За год" },
 ];
 
 export function AdminDashboardScreen() {
@@ -277,7 +279,7 @@ function RevenuePeriodCard({
         step(1);
       }}
       role="button"
-      aria-label={`Выручка ${PERIODS[index].label}. Свайп — следующий период`}
+      aria-label={`Период: ${PERIODS[index].label}. Свайп — следующий`}
       style={{
         ...style,
         padding: 0,
@@ -291,7 +293,7 @@ function RevenuePeriodCard({
         {PERIODS.map((p, i) => (
           <div key={p.key} style={{ flex: "0 0 100%", padding: "16px 16px 8px" }}>
             <div className="muted" style={{ fontSize: 13, whiteSpace: "nowrap" }}>
-              Выручка {p.label}
+              {p.label}
             </div>
             <div className="price" style={{ fontSize: 22 }}>
               {formatMoney(amounts?.[p.key] ?? (i === index ? fallback : "0"))}
