@@ -128,7 +128,7 @@ class ProductVariant(Base):
     product_id: Mapped[int] = mapped_column(
         ForeignKey("products.id", ondelete="CASCADE"), index=True
     )
-    label: Mapped[str] = mapped_column(String(64))          # «100 г», «1 кг»
+    label: Mapped[str] = mapped_column(String(64))          # «100 г», «1 кг», «250 мл», «1 л»
     price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     stock: Mapped[Optional[int]] = mapped_column(Integer)   # NULL = учёт не ведём
     position: Mapped[int] = mapped_column(Integer, default=0)

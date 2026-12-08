@@ -281,8 +281,9 @@ function VariantsBlock({
     <div className="card stack" style={{ padding: 14, gap: 10 }}>
       <div className="section-title" style={{ marginBottom: 0 }}>Фасовки</div>
       <div className="muted" style={{ fontSize: 13 }}>
-        Например «100 г» и «1 кг» с разными ценами. Покупатель наберёт нужное
-        количество по каждой.
+        Название фасовки — свободный текст: «100 г», «1 кг», «250 мл», «1 л»,
+        «плитка», «10 шт». У каждой своя цена, остаток и фото. Покупатель наберёт
+        нужное количество по каждой.
       </div>
 
       {variants.map((v) => {
@@ -340,7 +341,7 @@ function VariantsBlock({
 
       <div className="row" style={{ gap: 8, alignItems: "flex-end" }}>
         <div style={{ flex: 1 }}>
-          <Field label="Новая фасовка" value={label} onChange={setLabel} placeholder="100 г, 1 кг, 250 мл" />
+          <Field label="Новая фасовка" value={label} onChange={setLabel} placeholder="100 г, 1 кг, 250 мл, 1 л" />
         </div>
         <div style={{ width: 110 }}>
           <Field label="Цена, ₽" inputMode="decimal" value={price} onChange={setPrice}
