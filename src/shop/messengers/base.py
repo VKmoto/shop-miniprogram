@@ -121,6 +121,12 @@ class MessengerAdapter(Protocol):
         self, data: bytes, filename: str, kind: str, owner_chat_id: str
     ) -> MediaRef: ...
 
+    async def send_document(
+        self, chat_id: str, filename: str, data: bytes, caption: str = ""
+    ) -> bool:
+        """Отправить файл (например выгрузку остатков) в чат/диалог."""
+        ...
+
     async def answer_callback(
         self, callback_id: str, text: Optional[str] = None,
         notification: Optional[str] = None,

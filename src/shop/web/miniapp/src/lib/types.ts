@@ -255,6 +255,16 @@ export interface OwnerProduct {
   media: MediaFull[];
 }
 
+/** Строка выгрузки остатков: товар + фасовка (или сам товар). */
+export interface StockRow {
+  product_id: string;
+  title: string;
+  variant: string;
+  price: string;
+  stock: number | null;
+  is_active: boolean;
+}
+
 export interface PaymentDetail {
   id: string;
   label: string;

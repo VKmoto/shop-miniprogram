@@ -14,6 +14,7 @@ aiogram и его типы живут ИСКЛЮЧИТЕЛЬНО здесь (п�
 from __future__ import annotations
 
 import json
+import logging
 from io import BytesIO
 from typing import Optional
 
@@ -30,6 +31,8 @@ from aiogram.types import (
 )
 
 from shop.config import TELEGRAM_BOT_TOKEN, TELEGRAM_OWNER_ID, TELEGRAM_PROXY, WEBHOOK_URL
+
+logger = logging.getLogger("shop.tg")
 from shop.messengers.base import (
     ButtonSpec,
     MediaRef,
@@ -109,6 +112,20 @@ class TelegramAdapter:
         else:
             return ""
         return str(msg.message_id)
+
+    async def send_document(self, chat_id: str, filename: str, data: bytes,
+                            caption: str = "") -> bool:
+        """Отправить файл владельцу (выгрузка остатков и подобное)."""
+        try:
+            await self.bot.send_document(
+                int(chat_id),
+                document=BufferedInputFile(data, filename=filename),
+                caption=caption or None,
+            )
+            return True
+        except TelegramAPIError as exc:
+            logger.warning("TG: файл %s не отправлен: %s", filename, exc)
+            return False
 
     async def upload_media(self, data: bytes, filename: str, kind: str,
                            owner_chat_id: str) -> MediaRef:

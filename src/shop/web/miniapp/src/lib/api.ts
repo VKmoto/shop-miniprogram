@@ -25,6 +25,7 @@ import type {
   Product,
   PromoMessage,
   PromoTarget,
+  StockRow,
 } from "./types";
 
 export class ApiRequestError extends Error {
@@ -214,7 +215,11 @@ export const api = {
   }) => post<{ order_number: string }>("/api/owner/orders/manual", payload),
 
   ownerProducts: () => request<OwnerProduct[]>("/api/owner/products"),
-  ownerProduct: (id: string) =>
+  // Остатки: строки для окна + готовый CSV (тот же, что уйдёт боту)
+  ownerStock: () =>
+    request<{ rows: StockRow[]; csv: string; filename: string }>("/api/owner/stock"),
+  ownerStockSend: () =>
+    post<{ ok: boolean; filename: string; to: string }>("/api/owner/stock/send", {}),  ownerProduct: (id: string) =>
     request<OwnerProduct>(`/api/owner/products/${encodeURIComponent(id)}`),
 
   // --- фасовки товара ---

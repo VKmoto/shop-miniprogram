@@ -797,6 +797,66 @@ async def _get_http_session(request: web.Request):
     return session
 
 
+async def owner_stock(request: web.Request) -> web.Response:
+    """GET /api/owner/stock — все остатки одним списком + готовый CSV.
+
+    Владелица просила окно «все остатки» с возможностью забрать файл: отдаём и
+    строки (для таблицы на экране), и тот же CSV, который потом уйдёт в бота —
+    файл и экран всегда совпадают.
+    """
+    from shop.services import stock_export
+
+    await _require_owner(request)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        prods = await catalog_repo.list_products(session, only_active=False)
+        for p in prods:
+            await _load_product_media(session, p)
+        rows = stock_export.stock_rows(prods)
+    return web.json_response({
+        "rows": rows,
+        "csv": stock_export.build_stock_csv(rows),
+        "filename": stock_export.stock_filename(),
+    })
+
+
+async def owner_stock_send(request: web.Request) -> web.Response:
+    """POST /api/owner/stock/send — отправить файл остатков в личку бота."""
+    from shop.services import stock_export
+
+    a = await _require_owner(request)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        prods = await catalog_repo.list_products(session, only_active=False)
+        for p in prods:
+            await _load_product_media(session, p)
+        rows = stock_export.stock_rows(prods)
+    csv_text = stock_export.build_stock_csv(rows)
+    filename = stock_export.stock_filename()
+    platform = a.platform if a.platform in ("telegram", "max") else "telegram"
+    chat_id = owner_chat_id(platform)
+    from datetime import datetime, timezone as dt_timezone
+
+    caption = f"Остатки на {datetime.now(dt_timezone.utc).strftime('%d.%m.%Y')}"
+
+    dispatcher = request.app[DISPATCHER_KEY]
+
+    def _send(api):
+        async def _run():
+            ok = await api.send_document(
+                chat_id, filename, csv_text.encode("utf-8"), caption,
+            )
+            if ok:
+                logger.info("остатки: файл %s отправлен в %s", filename, chat_id)
+            else:
+                logger.warning("остатки: файл %s НЕ отправлен в %s", filename, chat_id)
+            return ok
+        return _run()
+
+    sent = bool(dispatcher.submit_notify(platform, _send)) if dispatcher else False
+    return web.json_response({"ok": sent, "filename": filename, "to": platform})
+
+
 async def delivery_options(request: web.Request) -> web.Response:
     """Публичные варианты доставки для мини-аппа (раньше фронт звал этот адрес,
     но маршрута не было — выбор всегда молча скрывался). Без initData: варианты
@@ -1541,6 +1601,8 @@ def setup_api_routes(app: web.Application) -> None:
     add("POST", "/api/owner/orders/{number}/payment-details", owner_send_payment_details)
     add("POST", "/api/owner/orders/{number}/checklist/{item_id}", owner_checklist)
     add("GET", "/api/owner/products", owner_products)
+    add("GET", "/api/owner/stock", owner_stock)
+    add("POST", "/api/owner/stock/send", owner_stock_send)
     add("POST", "/api/owner/products", owner_create_product)
     add("GET", "/api/owner/products/{id}", owner_product_get)
     add("PATCH", "/api/owner/products/{id}", owner_patch_product)

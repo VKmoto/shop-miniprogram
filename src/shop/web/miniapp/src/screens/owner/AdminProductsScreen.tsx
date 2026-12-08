@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { EyeSlash, Eye, Plus, Trash } from "@phosphor-icons/react";
+import { EyeSlash, Eye, Plus, Trash, ClipboardText } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { formatMoney } from "../../lib/format";
@@ -14,6 +14,7 @@ import { Modal } from "../../components/Modal";
 import { ScreenState } from "../../components/ScreenState";
 import { SkeletonList } from "../../components/Skeleton";
 import { EmptyState } from "../../components/EmptyState";
+import { StockModal } from "./StockModal";
 import type { Category } from "../../lib/types";
 
 /** Плоский список дерева → опции селекта с отступами уровня. */
@@ -33,10 +34,22 @@ export function AdminProductsScreen() {
   const router = useRouter();
   const { data, loading, error, reload } = useApi(() => api.ownerProducts(), []);
   const [adding, setAdding] = useState(false);
+  const [stockOpen, setStockOpen] = useState(false);
 
   return (
     <AdminShell title="Товары"
-      right={<Button size="sm" icon={<Plus size={18} />} onClick={() => setAdding(true)} style={{ marginRight: 8 }}>Добавить</Button>}>
+      right={
+        <div className="row" style={{ gap: 6, marginRight: 8 }}>
+          {/* Остатки — рядом с «Добавить»: владелица ищет их именно в товарах */}
+          <Button size="sm" variant="secondary" icon={<ClipboardText size={16} />}
+            onClick={() => setStockOpen(true)}>
+            Остатки
+          </Button>
+          <Button size="sm" icon={<Plus size={18} />} onClick={() => setAdding(true)}>
+            Добавить
+          </Button>
+        </div>
+      }>
       <ScreenState
         loading={loading}
         error={error}
@@ -82,6 +95,7 @@ export function AdminProductsScreen() {
         )}
       />
       {adding ? <AddProductModal onClose={() => setAdding(false)} onCreated={() => { setAdding(false); reload(); }} /> : null}
+      {stockOpen ? <StockModal onClose={() => setStockOpen(false)} /> : null}
     </AdminShell>
   );
 }

@@ -249,6 +249,23 @@ class MaxAdapter:
             attachments.append(kb)
         return await self._send(chat_id, caption, attachments or None)
 
+    async def send_document(self, chat_id: str, filename: str, data: bytes,
+                            caption: str = "") -> bool:
+        """Отправить файл в диалог/чат MAX (выгрузка остатков и подобное).
+
+        MAX принимает файл только через /uploads?type=file + multipart, затем
+        сообщение с вложением `file` по токену — этим занимается клиент.
+        """
+        uid = self._as_int(chat_id[2:]) if chat_id.startswith("u:") else self._as_int(chat_id)
+        if not uid:
+            logger.warning("MAX: send_document без адресата (%r)", chat_id)
+            return False
+        try:
+            return await self.client.send_file(uid, filename, data, caption=caption)
+        except Exception as exc:  # noqa: BLE001 — не роняем эндпоинт из-за файла
+            logger.warning("MAX: файл %s не отправлен: %s", filename, exc)
+            return False
+
     async def upload_media(self, data: bytes, filename: str, kind: str,
                            owner_chat_id: str) -> MediaRef:
         """Загрузить фото товара в MAX.
