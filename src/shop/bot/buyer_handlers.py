@@ -36,13 +36,21 @@ ACTION_WEBLOGIN = "weblogin"
 
 
 async def _get_me_cached(api) -> tuple[str, str]:
+    """(id, username) бота по платформе. Пустой username НЕ кэшируем.
+
+    Иначе разовый сбой get_me навсегда оставлял бота «без username»: кнопка
+    мини-аппа уходила без поля bot, и MAX отклонял всё сообщение целиком
+    («Field 'webApp' cannot be null») — из-за этого не приходило приветствие.
+    """
     platform = getattr(api, "platform", "") or ""
     cached = _ME_CACHE.get(platform)
     if cached is not None:
         return cached
     me = await api.get_me()
-    _ME_CACHE[platform] = tuple(me)  # type: ignore[assignment]
-    return tuple(me)  # type: ignore[return-value]
+    pair = (str(me[0]), str(me[1]))
+    if pair[1]:
+        _ME_CACHE[platform] = pair
+    return pair
 
 
 async def build_shop_button(api) -> ButtonSpec:
@@ -50,8 +58,21 @@ async def build_shop_button(api) -> ButtonSpec:
     platform = getattr(api, "platform", "") or ""
     if platform == "max":
         _id, username = await _get_me_cached(api)
-        link = f"https://max.ru/{username.lstrip('@')}?startapp=shop" if username else ""
-        return ButtonSpec(kind="web_app", text=t("app.shop_button"), url=link)
+        username = (username or "").lstrip("@")
+        if username:
+            return ButtonSpec(
+                kind="web_app", text=t("app.shop_button"),
+                url=f"https://max.ru/{username}?startapp=shop",
+                # bot обязателен: с одной ссылкой MAX не собирает мини-апп-кнопку
+                # и отвергает сообщение («Field 'webApp' cannot be null»).
+                payload={"bot": username},
+            )
+        # username неизвестен — обычная ссылка на мини-апп, лишь бы приветствие ушло
+        base = (config.WEBHOOK_URL or "").rstrip("/")
+        return ButtonSpec(
+            kind="link", text=t("app.shop_button"),
+            url=f"{base}/app?startapp=shop" if base else "",
+        )
     # Telegram: адаптер подставит url = WEBHOOK_URL/app/<app_path> сам.
     return ButtonSpec(kind="web_app", text=t("app.shop_button"), app_path="")
 

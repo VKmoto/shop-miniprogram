@@ -63,13 +63,18 @@ def _attachment_for(rows: list[list[ButtonSpec]]) -> dict:
                     entry["bot"] = b.payload["bot"]
                 if b.payload.get("bot_id"):
                     entry["bot_id"] = b.payload["bot_id"]
-                # MAX требует, чтобы у open_app было чем открыть мини-апп
-                # (link/bot/bot_id). Иначе он отвечает 400 «Field 'webApp' cannot
-                # be null» и НЕ отправляет всё сообщение — на этом падал пуш
-                # «ответили в чате» с фото. Вырождаемся в обычную ссылку.
-                if entry.get("link") or entry.get("bot") or entry.get("bot_id"):
+                # MAX собирает open_app только когда известен БОТ (bot/bot_id):
+                # одной ссылки мало — он отвечает 400 «Field 'webApp' cannot be
+                # null» и НЕ отправляет сообщение (на этом не приходило
+                # приветствие и падал пуш «ответили в чате»).
+                if entry.get("bot") or entry.get("bot_id"):
                     line.append(entry)
-                elif b.url:
+                elif b.url and not b.payload.get("bot"):
+                    # бот неизвестен — отдаём обычную ссылку, сообщение дойдёт
+                    logger.warning(
+                        "MAX: кнопка «%s» отправлена как ссылка (username бота неизвестен)",
+                        b.text,
+                    )
                     line.append({"type": "link", "text": b.text, "url": b.url})
                 else:
                     logger.warning(
@@ -123,14 +128,6 @@ def normalize_max_update(raw: dict) -> Optional[NormalizedUpdate]:
         else:
             chat_ref = ""
         text = str(body.get("text") or "")
-        # «/start» — тот же старт, что кнопка «Начать»: MAX не всегда присылает
-        # отдельное событие bot_started, и приветствие иначе не появлялось.
-        if text.strip().lower() in ("/start", "start", "начать"):
-            return NormalizedUpdate(
-                kind="started", platform="max",
-                chat_id=chat_ref, user_id=user_id,
-                is_owner=bool(user_id) and user_id == str(MAX_OWNER_ID),
-            )
         return NormalizedUpdate(
             kind="message", platform="max", chat_id=chat_ref, user_id=user_id,
             text=text, message_id=str(body.get("mid") or ""),
