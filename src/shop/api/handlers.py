@@ -952,10 +952,8 @@ async def owner_stats(request: web.Request) -> web.Response:
             .group_by(Order.status)
         )).all()
         by_status = {k: 0 for k in STATUS_KEYS}
-        revenue_total = Decimal("0")
         for status, cnt, total in rows:
             by_status[status] = int(cnt or 0)
-            revenue_total += Decimal(str(total or 0))
         # топ товаров по позициям
         from shop.db.models import OrderItem
         top_rows = (await session.execute(
@@ -978,17 +976,25 @@ async def owner_stats(request: web.Request) -> web.Response:
             "phone": by_source_l.get("phone", 0),
             "other": by_source_l.get("other", 0),
         }
-        # Выручка за выбранный период (по умолчанию месяц) и реальные клиенты:
-        # считаем по привязанным аккаунтам (manual-заказы без account_id
-        # клиентами НЕ считаются).
-        from datetime import datetime, timedelta, timezone as dt_timezone
-        period = str(request.query.get("period") or "month")
-        days = {"day": 1, "week": 7, "month": 30, "year": 365}.get(period, 30)
-        period_from = datetime.now(dt_timezone.utc) - timedelta(days=days)
-        period_total = (await session.execute(
-            select(func.coalesce(func.sum(Order.total), 0))
-            .where(Order.created_at >= period_from)
-        )).scalar()
+        # Выручка: отменённые заказы НЕ считаем (иначе сумма завышена), а периоды
+        # считаем все сразу — свайп по карточке показывает готовые цифры.
+        from shop.services import stats_periods
+
+        rev_rows = (await session.execute(
+            select(Order.created_at, Order.total).where(Order.status != "cancelled")
+        )).all()
+        buckets = stats_periods.revenue_buckets(
+            [(created, total) for created, total in rev_rows]
+        )
+        revenue_total = sum(buckets.values(), Decimal("0.00"))
+        # «за всё время» — это не сумма периодов (год короче истории), поэтому
+        # отдельно считаем полную сумму без отменённых
+        revenue_total = sum(
+            (Decimal(str(total or 0)) for _created, total in rev_rows),
+            Decimal("0.00"),
+        )
+        period = stats_periods.normalize_period(request.query.get("period"))
+        period_total = buckets[period]
         total_customers = (await session.execute(
             select(func.count(func.distinct(Order.account_id)))
             .where(Order.account_id.is_not(None))
@@ -1005,9 +1011,13 @@ async def owner_stats(request: web.Request) -> web.Response:
     return web.json_response({
         "orders_by_status": by_status,
         "revenue_total": S.money(revenue_total),
-        "revenue_period": S.money(Decimal(str(period_total or 0))),
+        "revenue_period": S.money(period_total),
+        # все периоды сразу: свайп по карточке выручки не ждёт запроса
+        "revenue_by_period": {
+            key: S.money(value) for key, value in buckets.items()
+        },
         "period": period,
-        "period_days": days,
+        "period_days": stats_periods.PERIOD_DAYS[period],
         "top_products": [{"title": t, "qty": int(q or 0), "unit": "шт"} for t, q in top_rows],
         "repeat_customers": int(repeat_customers or 0),
         "total_customers": int(total_customers or 0),

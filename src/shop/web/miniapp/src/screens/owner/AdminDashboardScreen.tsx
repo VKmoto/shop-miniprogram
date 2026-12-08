@@ -37,8 +37,6 @@ export function AdminDashboardScreen() {
     () => api.ownerStats(period),
     [period],
   );
-  const periodLabel =
-    PERIODS.find((p) => p.key === (data?.period ?? period))?.label ?? "за месяц";
 
   return (
     <AdminShell
@@ -70,15 +68,16 @@ export function AdminDashboardScreen() {
                   {formatMoney(s.revenue_total)}
                 </div>
               </div>
-              <div className="card" style={{ flex: 1, padding: 16 }}>
-                <div className="muted" style={{ fontSize: 13 }}>Выручка {periodLabel}</div>
-                <div className="price" style={{ fontSize: 22 }}>
-                  {formatMoney(s.revenue_period)}
-                </div>
-              </div>
+              {/* Период листается свайпом по самой карточке: цифры всех четырёх
+                  периодов приходят сразу, поэтому смена мгновенная */}
+              <RevenuePeriodCard
+                value={period}
+                onChange={setPeriod}
+                amounts={s.revenue_by_period}
+                fallback={s.revenue_period}
+                style={{ flex: 1 }}
+              />
             </div>
-
-            <PeriodSwitcher value={period} onChange={setPeriod} />
 
             <div className="row" style={{ gap: 12 }}>
               <div className="card" style={{ flex: 1, padding: 16 }}>
@@ -194,18 +193,24 @@ function sourceLabel(k: string): string {
   return map[k] ?? k;
 }
 
-/** Переключатель периода: «День / Неделя / Месяц / Год».
+/** Карточка «Выручка за период» — листается свайпом.
 
-    Владелица просила, чтобы период было видно и можно было менять свайпом.
-    Плавность — за счёт CSS-transition у бегунка и у самой ленты: палец тянет
-    карточку, при отпускании она доезжает до выбранного варианта.
+    Владелица просила: не отдельная карусель под карточками, а само маленькое
+    окошко статистики. Все четыре суммы приходят с сервера сразу, поэтому при
+    свайпе цифры меняются мгновенно, без ожидания запроса.
 */
-function PeriodSwitcher({
+function RevenuePeriodCard({
   value,
   onChange,
+  amounts,
+  fallback,
+  style,
 }: {
   value: StatsPeriod;
   onChange: (next: StatsPeriod) => void;
+  amounts?: Partial<Record<StatsPeriod, string>>;
+  fallback: string;
+  style?: CSSProperties;
 }) {
   const index = Math.max(0, PERIODS.findIndex((p) => p.key === value));
   const [drag, setDrag] = useState(0);
@@ -271,39 +276,43 @@ function PeriodSwitcher({
         }
         step(1);
       }}
-      style={{ padding: 0, overflow: "hidden", touchAction: "pan-y", cursor: "pointer" }}
       role="button"
-      aria-label={`Период: ${PERIODS[index].short}. Свайп — следующий`}
+      aria-label={`Выручка ${PERIODS[index].label}. Свайп — следующий период`}
+      style={{
+        ...style,
+        padding: 0,
+        overflow: "hidden",
+        touchAction: "pan-y",
+        cursor: "pointer",
+        background: "var(--surface-2)",
+      }}
     >
       <div style={trackStyle}>
         {PERIODS.map((p, i) => (
-          <div
-            key={p.key}
-            style={{
-              flex: "0 0 100%",
-              padding: "12px 14px",
-              textAlign: "center",
-              fontWeight: i === index ? 800 : 600,
-              color: i === index ? "var(--primary)" : "var(--text-muted)",
-            }}
-          >
-            {p.short}
-            <span style={{ display: "block", fontSize: 12, fontWeight: 500, color: "var(--text-muted)" }}>
-              {p.label}
-            </span>
+          <div key={p.key} style={{ flex: "0 0 100%", padding: "16px 16px 8px" }}>
+            <div className="muted" style={{ fontSize: 13, whiteSpace: "nowrap" }}>
+              Выручка {p.label}
+            </div>
+            <div className="price" style={{ fontSize: 22 }}>
+              {formatMoney(amounts?.[p.key] ?? (i === index ? fallback : "0"))}
+            </div>
           </div>
         ))}
       </div>
-      <div className="row" style={{ gap: 6, justifyContent: "center", paddingBottom: 10 }} aria-hidden>
+      <div
+        className="row"
+        style={{ gap: 4, justifyContent: "center", paddingBottom: 8 }}
+        aria-hidden
+      >
         {PERIODS.map((p, i) => (
           <span
             key={p.key}
             style={{
-              width: i === index ? 16 : 6,
-              height: 6,
+              width: i === index ? 14 : 5,
+              height: 5,
               borderRadius: 999,
               background: i === index ? "var(--primary)" : "var(--border)",
-              transition: "width 220ms ease, background 220ms ease",
+              transition: "width 200ms ease, background 200ms ease",
             }}
           />
         ))}

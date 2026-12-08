@@ -176,6 +176,8 @@ export interface OwnerStats {
   orders_by_status: Partial<Record<OrderStatus, number>> & Record<string, number>;
   revenue_total: string;
   revenue_period: string;
+  /** Суммы по всем периодам сразу — чтобы свайп карточки был мгновенным. */
+  revenue_by_period?: Partial<Record<StatsPeriod, string>>;
   period?: StatsPeriod;
   period_days?: number;
   top_products: { title: string; qty: number; unit: string }[];
