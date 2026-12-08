@@ -31,8 +31,9 @@ function Routes() {
   const { me } = useSession();
   const redirected = useRef(false);
 
-  // Deep-link из кнопки бота: start_param = "chat-<номер>" открывает чат заказа
-  // сразу на нужной стороне (минимум бота — максимум мини-аппа).
+  // Deep-link из кнопки бота «💬 Открыть чат»: start_param = "chat-<номер>"
+  // открывает СРАЗУ чат заказа (а не карточку) — кнопка обещает чат, и человек
+  // не должен искать в нём ещё одну кнопку.
   useEffect(() => {
     if (redirected.current || !me) return;
     redirected.current = true;
@@ -42,8 +43,8 @@ function Routes() {
       if (number) {
         navigate(
           me.role === "owner"
-            ? `/admin/order/${encodeURIComponent(number)}`
-            : `/order/${encodeURIComponent(number)}`,
+            ? `/admin/order/${encodeURIComponent(number)}/chat`
+            : `/order/${encodeURIComponent(number)}/chat`,
           { replace: true },
         );
       }

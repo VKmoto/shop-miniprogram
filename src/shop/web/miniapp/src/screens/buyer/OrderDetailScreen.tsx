@@ -3,7 +3,7 @@ import { ChatCircle, Copy, Package, Truck } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { formatMoney, formatDateTime, orderNo } from "../../lib/format";
-import { hapticNotify, openExternal } from "../../lib/host";
+import { hapticNotify } from "../../lib/host";
 import { TopBar } from "../../components/TopBar";
 import { Button } from "../../components/Button";
 import { ScreenState } from "../../components/ScreenState";
@@ -141,43 +141,9 @@ function OrderBody({ order }: { order: OrderTimeline }) {
         </ol>
       </div>
 
-      {/* Контакт продавца появляется после одобрения заказа (решение владелицы:
-          отдельного согласия покупателя не нужно — телефон он ввёл сам). */}
-      {order.contact ? (
-        <div className="card stack" style={{ padding: 16, gap: 12 }}>
-          <div className="section-title" style={{ marginBottom: 0 }}>
-            Продавец
-          </div>
-          <Button
-            block
-            icon={<ChatCircle size={20} weight="bold" />}
-            onClick={() => {
-              if (order.contact?.seller_link) openExternal(order.contact.seller_link);
-            }}
-            disabled={!order.contact.seller_link}
-          >
-            Написать продавцу
-          </Button>
-          {order.contact.seller_phone ? (
-            <a
-              href={`tel:${order.contact.seller_phone}`}
-              className="pressable"
-              style={{
-                textAlign: "center",
-                color: "var(--primary)",
-                fontWeight: 600,
-                padding: 12,
-              }}
-            >
-              {order.contact.seller_phone}
-            </a>
-          ) : null}
-        </div>
-      ) : (
-        <p className="muted" style={{ fontSize: 14, textAlign: "center", padding: "8px 0" }}>
-          Контакт продавца появится, как только он подтвердит заказ.
-        </p>
-      )}
+      {/* Отдельного блока с телефоном/ссылкой продавца нет: общение идёт в чате
+          заказа (так решено — максимум в мини-аппе). Раньше здесь висела
+          неактивная кнопка «Написать продавцу», хотя контакты не заполняются. */}
     </div>
   );
 }
