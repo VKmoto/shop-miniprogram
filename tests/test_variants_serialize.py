@@ -52,9 +52,11 @@ def test_product_full_lists_variants_with_own_media():
     d = S.product_full(p)
     assert d["has_variants"] is True
     assert [v["label"] for v in d["variants"]] == ["Конфеты, 100 г", "Плитка, 100 г"]
-    # фото фасовки ушло в фасовку, в галерею товара не попало
-    assert [m["id"] for m in d["media"]] == ["10"]
+    # галерея товара = фото товара + фото фасовок (без дублей)
+    assert [m["id"] for m in d["media"]] == ["10", "20"]
     assert [m["id"] for m in d["variants"][0]["media"]] == ["20"]
+    # фото фасовки отдаётся с обоими полями: галерее нужен url
+    assert d["variants"][0]["media"][0]["url"].startswith("/media/")
 
 
 def test_owner_sees_inactive_variants():

@@ -133,12 +133,21 @@ function Body({
   qty, setQty, byVariant, setVariantQty, pickedCount, pickedTotal, pending, onAdd,
 }: BodyProps) {
   const media = product.media ?? [];
-  // Показываем фото выбранного варианта (если есть), иначе фото товара.
+  // Показываем фото выбранной фасовки первыми, дальше — все остальные фото
+  // товара (включая фото других фасовок): товар не должен оставаться «без фото».
   const firstPicked = variants.find((v) => (byVariant[v.id] ?? 0) > 0) ?? variants[0];
   const variantMedia = (firstPicked?.media ?? []) as { id: string; kind: string; url: string }[];
-  const gallery = variantMedia.length > 0
-    ? variantMedia
-    : media.map((m) => ({ id: m.id, kind: m.kind, url: m.url }));
+  const gallery = (() => {
+    const seen = new Set<string>();
+    const out: { id: string; kind: string; url: string }[] = [];
+    for (const m of [...variantMedia, ...media]) {
+      const url = m.url ?? (m as { thumbnail_url?: string }).thumbnail_url ?? "";
+      if (!url || seen.has(m.id)) continue;
+      seen.add(m.id);
+      out.push({ id: m.id, kind: m.kind, url });
+    }
+    return out;
+  })();
   const current = gallery[active] ?? gallery[0];
 
   const outOfStock = product.stock !== null && product.stock <= 0;

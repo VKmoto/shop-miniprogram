@@ -14,6 +14,17 @@ import { SkeletonText } from "../../components/Skeleton";
 import { categoryOptions } from "../../lib/categories";
 import type { OwnerProduct } from "../../lib/types";
 
+/** Крутящийся индикатор загрузки (используется на плитках фото). */
+export const spinnerStyle: CSSProperties = {
+  width: 22,
+  height: 22,
+  borderRadius: "50%",
+  border: "3px solid var(--text-muted)",
+  borderTopColor: "transparent",
+  display: "inline-block",
+  animation: "spin 0.7s linear infinite",
+};
+
 export function AdminProductEditScreen({ id }: { id: string }) {
   const { data, loading, error, reload } = useApi<OwnerProduct>(
     () => api.ownerProduct(id),
@@ -145,33 +156,52 @@ function EditBody({
         <div className="section-title" style={{ marginBottom: 0 }}>Медиа</div>
         {initial.media.length === 0 ? <div className="muted" style={{ fontSize: 14 }}>Нет фото</div> : null}
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-          {initial.media.map((m) => (
-            <div key={m.id} style={{ position: "relative", width: 84, height: 84, borderRadius: "var(--radius-sm)", overflow: "hidden", background: "var(--surface-2)" }}>
-              {m.kind === "photo" ? (
-                <img src={m.url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                  onError={() => setBroken((prev) => (prev.includes(m.id) ? prev : [...prev, m.id]))} />
-              ) : (
-                <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                  <Camera size={24} color="var(--text-muted)" />
-                </div>
-              )}
-              {broken.includes(m.id) ? (
-                <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", background: "var(--surface-2)", color: "var(--text-muted)" }}>
-                  <Camera size={24} />
-                </div>
-              ) : null}
-              <button type="button" aria-label="Удалить медиа" className="pressable"
-                onClick={async () => { try { await api.ownerDeleteMedia(m.id); onSaved(); } catch { hapticNotify("error"); } }}
-                style={{ position: "absolute", top: 2, right: 2, width: 28, height: 28, border: 0, borderRadius: 6, background: "rgba(0,0,0,0.55)", color: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <Trash size={16} />
-              </button>
-            </div>
-          ))}
+          {initial.media.map((m) => {
+            const variantLabel = (m as { variant_label?: string }).variant_label;
+            return (
+              <div key={m.id} style={{ position: "relative", width: 84, height: 84, borderRadius: "var(--radius-sm)", overflow: "hidden", background: "var(--surface-2)" }}>
+                {m.kind === "photo" ? (
+                  <img src={m.url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                    onError={() => setBroken((prev) => (prev.includes(m.id) ? prev : [...prev, m.id]))} />
+                ) : (
+                  <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                    <Camera size={24} color="var(--text-muted)" />
+                  </div>
+                )}
+                {variantLabel ? (
+                  <span style={{
+                    position: "absolute", left: 2, bottom: 2, maxWidth: 80,
+                    padding: "2px 6px", borderRadius: 6, fontSize: 10, fontWeight: 700,
+                    background: "rgba(0,0,0,0.6)", color: "#fff", overflow: "hidden",
+                    textOverflow: "ellipsis", whiteSpace: "nowrap",
+                  }}>
+                    {variantLabel}
+                  </span>
+                ) : null}
+                {broken.includes(m.id) ? (
+                  <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", background: "var(--surface-2)", color: "var(--text-muted)" }}>
+                    <Camera size={24} />
+                  </div>
+                ) : null}
+                <button type="button" aria-label="Удалить медиа" className="pressable"
+                  onClick={async () => { try { await api.ownerDeleteMedia(m.id); onSaved(); } catch { hapticNotify("error"); } }}
+                  style={{ position: "absolute", top: 2, right: 2, width: 28, height: 28, border: 0, borderRadius: 6, background: "rgba(0,0,0,0.55)", color: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  <Trash size={16} />
+                </button>
+              </div>
+            );
+          })}
           <button type="button" aria-label="Загрузить фото" className="pressable" disabled={busy}
             onClick={() => fileRef.current?.click()}
-            style={{ width: 84, height: 84, borderRadius: "var(--radius-sm)", border: "1px dashed var(--border)", background: "var(--surface)", color: "var(--text-muted)", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 4 }}>
-            <Upload size={22} />
-            <span style={{ fontSize: 11 }}>Фото</span>
+            style={{ position: "relative", width: 84, height: 84, borderRadius: "var(--radius-sm)", border: "1px dashed var(--border)", background: "var(--surface)", color: "var(--text-muted)", cursor: busy ? "default" : "pointer", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 4 }}>
+            {busy ? (
+              <span style={spinnerStyle} aria-label="Загружаем фото" />
+            ) : (
+              <>
+                <Upload size={22} />
+                <span style={{ fontSize: 11 }}>Фото</span>
+              </>
+            )}
           </button>
         </div>
         <input ref={fileRef} type="file" accept="image/*,video/*" hidden
@@ -204,6 +234,7 @@ function VariantsBlock({
   const [price, setPrice] = useState("");
   const [stock, setStock] = useState("");
   const [photoFor, setPhotoFor] = useState<string | null>(null);
+  const [photoBusy, setPhotoBusy] = useState<string | null>(null);
   const photoRef = useRef<HTMLInputElement>(null);
 
   const priceOk = /^\d+(\.\d{1,2})?$/.test(price.trim());
@@ -254,7 +285,7 @@ function VariantsBlock({
   };
 
   const uploadPhoto = async (variantId: string, file: File) => {
-    setBusy(true);
+    setPhotoBusy(variantId);
     try {
       await api.ownerVariantPhoto(variantId, file);
       hapticNotify("success");
@@ -264,7 +295,7 @@ function VariantsBlock({
       hapticNotify("error");
       alert(e instanceof Error ? e.message : "Ошибка загрузки");
     } finally {
-      setBusy(false);
+      setPhotoBusy(null);
       if (photoRef.current) photoRef.current.value = "";
     }
   };
@@ -298,7 +329,9 @@ function VariantsBlock({
                 onKeyDown={(e) => { if (e.key === "Enter") { setPhotoFor(v.id); photoRef.current?.click(); } }}
                 title="Фото фасовки"
                 style={{ width: 52, height: 52, flex: "0 0 auto", borderRadius: "var(--radius-sm)", overflow: "hidden", background: "var(--surface)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                {photo && "url" in photo && photo.url ? (
+                {photoBusy === v.id ? (
+                  <span style={spinnerStyle} aria-label="Загружаем фото" />
+                ) : photo && "url" in photo && photo.url ? (
                   <img src={photo.url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                 ) : (
                   <Camera size={20} color="var(--text-muted)" />

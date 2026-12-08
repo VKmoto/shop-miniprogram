@@ -56,15 +56,25 @@ def _variants_view(p: Product, media_fn, *, only_active: bool = True) -> list[di
     ]
     out: list[dict] = []
     for v in variants:
+        media = []
+        for m in getattr(v, "media", []):
+            if m.is_broken:
+                continue
+            # отдаём ОБА поля: галерея товара читает url, карточки — thumbnail_url.
+            # Раньше покупателю уходил только thumbnail_url, из-за чего фото
+            # фасовки в галерее не показывалось (выглядело как «товар без фото»).
+            media.append({
+                "id": str(m.id), "kind": m.kind,
+                "url": f"/media/{m.id}",
+                "thumbnail_url": f"/media/{m.id}",
+            })
         out.append({
             "id": str(v.id),
             "label": v.label,
             "price": money(v.price),
             "stock": v.stock,
             "is_active": bool(getattr(v, "is_active", True)),
-            "media": [
-                media_fn(m) for m in getattr(v, "media", []) if not m.is_broken
-            ],
+            "media": media,
         })
     return out
 
@@ -102,6 +112,40 @@ def category_tree(categories, counts: dict[int, int] | None = None) -> list[dict
     return roots
 
 
+def _all_media(p: Product, *, editor: bool = False) -> list[dict]:
+    """Фото товара + фото ВСЕХ фасовок, без повторов.
+
+    Владелица просила видеть фото фасовок в общем списке «Медиа»: они и есть
+    фотографии этого товара, просто привязаны к конкретной фасовке.
+    """
+    seen: set[str] = set()
+    out: list[dict] = []
+    for m in list(_product_media(p)) + [
+        m for v in getattr(p, "variants", []) for m in getattr(v, "media", [])
+    ]:
+        if m.is_broken:
+            continue
+        mid = str(m.id)
+        if mid in seen:
+            continue
+        seen.add(mid)
+        entry = {
+            "id": mid, "kind": m.kind,
+            "url": f"/media/{m.id}", "thumbnail_url": f"/media/{m.id}",
+        }
+        var_id = getattr(m, "variant_id", None)
+        if var_id:
+            label = next(
+                (v.label for v in getattr(p, "variants", []) if v.id == var_id), ""
+            )
+            entry["variant_id"] = str(var_id)
+            entry["variant_label"] = label
+        if editor:
+            entry["sort_order"] = int(getattr(m, "sort_order", 0) or 0)
+        out.append(entry)
+    return out
+
+
 def catalog_product(p: Product) -> dict:
     """Карточка каталога. Если у товара есть фасовки — цена «от» минимальной."""
     min_price = _min_variant_price(p)
@@ -122,7 +166,9 @@ def product_full(p: Product) -> dict:
         # фасовки: покупатель набирает количество по каждой отдельно
         "variants": _variants_view(p, media_ref),
         "category_id": "" if p.category_id is None else str(p.category_id),
-        "media": [media_full(m) for m in _product_media(p)],
+        # галерея = фото товара + фото фасовок (у фасовки может не быть своего —
+        # тогда она показывает фото товара)
+        "media": _all_media(p),
     }
 
 
@@ -130,6 +176,7 @@ def owner_product(p: Product) -> dict:
     d = product_full(p)
     # админке нужны и выключенные фасовки, и фото фасовок в полном виде
     d["variants"] = _variants_view(p, media_full, only_active=False)
+    d["media"] = _all_media(p, editor=True)
     d["is_active"] = bool(p.is_active)
     d["position"] = int(p.position or 0)
     return d
