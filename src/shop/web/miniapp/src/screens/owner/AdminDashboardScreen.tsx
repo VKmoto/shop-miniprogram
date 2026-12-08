@@ -24,6 +24,15 @@ const STATUS_ORDER: OrderStatus[] = [
 
 // Подписи — только период: слово «Выручка» уже в соседней карточке,
 // внутри маленькой карточки оно занимало всю ширину.
+/** Деньги в карточках: шрифт подстраивается под ширину, очень длинная сумма
+    не вылезает за карточку и не ломает равенство колонок. */
+const moneyStyle: CSSProperties = {
+  fontSize: "clamp(17px, 5vw, 22px)",
+  whiteSpace: "nowrap",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+};
+
 const PERIODS: { key: StatsPeriod; label: string }[] = [
   { key: "day", label: "За день" },
   { key: "week", label: "За неделю" },
@@ -63,10 +72,13 @@ export function AdminDashboardScreen() {
         empty={() => <div className="muted">Нет данных</div>}
         content={(s) => (
           <div className="stack" style={{ gap: 16 }}>
-            <div className="row" style={{ gap: 12 }}>
-              <div className="card" style={{ flex: 1, padding: 16 }}>
+            {/* Сетка 1fr/1fr: карточки ровно одной ширины независимо от длины
+                суммы — длинная «1 250 000.00» раньше растягивала левую карточку
+                и верхний ряд был шире нижнего. */}
+            <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 12 }}>
+              <div className="card" style={{ padding: 16, minWidth: 0 }}>
                 <div className="muted" style={{ fontSize: 13 }}>Выручка (всего)</div>
-                <div className="price" style={{ fontSize: 22 }}>
+                <div className="price" style={moneyStyle}>
                   {formatMoney(s.revenue_total)}
                 </div>
               </div>
@@ -77,16 +89,15 @@ export function AdminDashboardScreen() {
                 onChange={setPeriod}
                 amounts={s.revenue_by_period}
                 fallback={s.revenue_period}
-                style={{ flex: 1 }}
               />
             </div>
 
-            <div className="row" style={{ gap: 12 }}>
-              <div className="card" style={{ flex: 1, padding: 16 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 12 }}>
+              <div className="card" style={{ padding: 16, minWidth: 0 }}>
                 <div className="muted" style={{ fontSize: 13 }}>Клиентов</div>
                 <div style={{ fontSize: 22, fontWeight: 800 }}>{s.total_customers}</div>
               </div>
-              <div className="card" style={{ flex: 1, padding: 16 }}>
+              <div className="card" style={{ padding: 16, minWidth: 0 }}>
                 <div className="muted" style={{ fontSize: 13 }}>Повторных</div>
                 <div style={{ fontSize: 22, fontWeight: 800 }}>{s.repeat_customers}</div>
               </div>
@@ -206,13 +217,11 @@ function RevenuePeriodCard({
   onChange,
   amounts,
   fallback,
-  style,
 }: {
   value: StatsPeriod;
   onChange: (next: StatsPeriod) => void;
   amounts?: Partial<Record<StatsPeriod, string>>;
   fallback: string;
-  style?: CSSProperties;
 }) {
   const index = Math.max(0, PERIODS.findIndex((p) => p.key === value));
   const [drag, setDrag] = useState(0);
@@ -281,12 +290,12 @@ function RevenuePeriodCard({
       role="button"
       aria-label={`Период: ${PERIODS[index].label}. Свайп — следующий`}
       style={{
-        ...style,
         padding: 0,
         overflow: "hidden",
         touchAction: "pan-y",
         cursor: "pointer",
         background: "var(--surface-2)",
+        minWidth: 0,
       }}
     >
       <div style={trackStyle}>
@@ -295,7 +304,7 @@ function RevenuePeriodCard({
             <div className="muted" style={{ fontSize: 13, whiteSpace: "nowrap" }}>
               {p.label}
             </div>
-            <div className="price" style={{ fontSize: 22 }}>
+            <div className="price" style={moneyStyle}>
               {formatMoney(amounts?.[p.key] ?? (i === index ? fallback : "0"))}
             </div>
           </div>
