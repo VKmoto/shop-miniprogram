@@ -97,16 +97,23 @@ export function StockModal({ onClose }: { onClose: () => void }) {
                   key={`${r.product_id}:${r.variant}:${i}`}
                   className="row row--between"
                   style={{
-                    gap: 8, padding: "8px 10px", alignItems: "baseline",
+                    gap: 8, padding: "8px 10px", alignItems: "flex-start",
                     borderTop: i === 0 ? "none" : "1px solid var(--border)",
                     opacity: r.is_active ? 1 : 0.55,
                   }}
                 >
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 14, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {/* название переносится по словам, а не обрезается: длинные
+                        названия с фасовкой иначе не прочитать («Шоколад ручной
+                        работы с …»). Фасовка — отдельной строкой. */}
+                    <div style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.3, wordBreak: "break-word" }}>
                       {r.title}
-                      {r.variant ? <span className="muted"> · {r.variant}</span> : null}
                     </div>
+                    {r.variant ? (
+                      <div className="muted" style={{ fontSize: 13, lineHeight: 1.3 }}>
+                        {r.variant}
+                      </div>
+                    ) : null}
                     <div className="muted" style={{ fontSize: 12 }}>
                       {formatMoney(r.price)}
                       {!r.is_active ? " · скрыт" : ""}
