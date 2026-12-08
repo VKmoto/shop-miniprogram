@@ -134,6 +134,30 @@ async def test_assets_no_path_traversal(dist):
         assert r.status == 404
 
 
+async def test_web_index_uses_base_prefix(dist):
+    """Браузерная версия /web: ссылки должны резолвиться в /web/assets/… .
+
+    Регресс, пойманный в проде: при переписывании ./assets → ./web/assets
+    на странице /web/ получался /web/web/assets/… и приложение не грузилось.
+    Теперь префикс задаётся <base href="/web/">, сами ссылки не трогаем.
+    """
+    async with TestClient(TestServer(_app())) as c:
+        for url in ("/web", "/web/", "/web/orders/5"):
+            r = await c.get(url)
+            assert r.status == 200, url
+            html = await r.text()
+            assert '<base href="/web/">' in html, url
+            assert "./web/assets/" not in html, url      # никакого двойного префикса
+            assert "./assets/index-abc.js?v=" in html, url
+
+
+async def test_web_assets_served(dist):
+    async with TestClient(TestServer(_app())) as c:
+        r = await c.get("/web/assets/index-abc.js")
+        assert r.status == 200
+        assert r.headers["Content-Type"] == "text/javascript"
+
+
 async def test_missing_dist_degrades_to_503(tmp_path, monkeypatch):
     """Если dist удалён из repo — понятный 503 вместо падения приложения."""
     monkeypatch.setattr(static_app, "DIST_DIR", tmp_path)  # пустая папка без index.html

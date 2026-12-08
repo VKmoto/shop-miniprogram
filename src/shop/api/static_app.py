@@ -82,10 +82,14 @@ def _index_response(*, status: int = 200, base: str = "") -> web.Response:
     stamp = hashlib.sha256(body).hexdigest()[:12]
     text = body.decode("utf-8")
     if base:
-        # «/web/» живёт по своему префиксу: относительные ./assets/… превращаем в
-        # ./web/assets/…, иначе браузер искал бы их в корне сайта.
-        text = text.replace('./assets/', f'./{base}/assets/')
-    # штамп добавляем ПОСЛЕ переписывания пути
+        # Приложение живёт по своему префиксу (/web/). Относительные ссылки
+        # (./assets/…) разрешаем через <base>: иначе для /web/ они стали бы
+        # /web/web/assets/… (двойной префикс), а для /web без слэша — /assets/…
+        base_tag = f'<base href="/{base}/">'
+        text, replaced = re.subn(r"<head([^>]*)>", rf"<head\1>{base_tag}", text, count=1)
+        if not replaced:      # минимальный HTML без <head> — ставим тег в начало
+            text = base_tag + text
+    # штамп добавляем к ссылкам на ассеты
     text = re.sub(r'(\./(?:app/|web/)?assets/[^"\']*?)(?=")', r"\1?v=" + stamp, text)
     return web.Response(
         status=status, body=text.encode("utf-8"),
