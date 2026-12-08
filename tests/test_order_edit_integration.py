@@ -79,9 +79,15 @@ async def test_owner_adds_item_to_existing_order(client):
     # 450 + 2 × 120 = 690
     assert order["total"] == "690.00"
 
-    # покупатель видит изменённый заказ
-    r = await client.get(f"/api/order/{quote(number, safe='')}", headers=_hdr(BUYER))
+    # покупатель видит изменённый заказ (у него меняется состав и сумма в чате/заказе)
+    r = await client.get(
+        f"/api/orders/{quote(number, safe='')}/timeline", headers=_hdr(BUYER),
+    )
     assert r.status == 200, await r.text()
+    r = await client.get("/api/orders/mine", headers=_hdr(BUYER))
+    assert r.status == 200, await r.text()
+    mine = (await r.json())["orders"]
+    assert any(o["total"] == "690.00" for o in mine)
 
 
 async def test_owner_changes_qty_and_removes_item(client):
