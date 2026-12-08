@@ -70,6 +70,35 @@ def test_owner_sees_inactive_variants():
     assert len(buyer["variants"]) == 1
 
 
+def test_catalog_cover_includes_variant_photos():
+    """Обложка каталога = первое фото из общего списка (товар + фасовки).
+
+    Прод-баг: фото были только у фасовок, и товар в каталоге показывался без
+    картинки — карточка брала media товара, а там было пусто.
+    """
+    p = _product(media=[], variants=[
+        _variant(1, "100 г", "350.00", media=[_media(20, variant_id=1)]),
+        _variant(2, "1 кг", "2800.00", media=[_media(21, variant_id=2)]),
+    ])
+    card = S.catalog_product(p)
+    assert [m["id"] for m in card["media"]] == ["20", "21"]
+    assert card["media"][0]["thumbnail_url"] == "/media/20"
+
+
+def test_catalog_shows_product_photo_first():
+    p = _product(media=[_media(10)], variants=[
+        _variant(1, "100 г", "350.00", media=[_media(20, variant_id=1)]),
+    ])
+    card = S.catalog_product(p)
+    assert [m["id"] for m in card["media"]] == ["10", "20"]
+
+
+def test_catalog_caps_slides():
+    """Для свайпа по обложке хватает пяти фото — не раздуваем ответ каталога."""
+    p = _product(media=[_media(i) for i in range(10, 20)])
+    assert len(S.catalog_product(p)["media"]) == 5
+
+
 def test_min_price_ignores_inactive_variants():
     p = _product(variants=[
         _variant(1, "100 г", "350.00"),

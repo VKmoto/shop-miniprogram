@@ -147,14 +147,20 @@ def _all_media(p: Product, *, editor: bool = False) -> list[dict]:
 
 
 def catalog_product(p: Product) -> dict:
-    """Карточка каталога. Если у товара есть фасовки — цена «от» минимальной."""
+    """Карточка каталога.
+
+    Цена — «от» минимальной по активным фасовкам; обложка — ПЕРВОЕ фото из
+    общего списка (фото товара + фото фасовок): иначе товар, у которого фото
+    загружены только к фасовкам, выглядел в каталоге без картинки.
+    Отдаём до 5 фото — этого хватает для свайпа по обложке.
+    """
     min_price = _min_variant_price(p)
     return {
         "id": str(p.id), "title": p.title,
         "price": money(min_price if min_price is not None else p.price),
         "has_variants": min_price is not None,
         "category_id": "" if p.category_id is None else str(p.category_id),
-        "media": [media_ref(m) for m in _product_media(p)],
+        "media": _all_media(p)[:5],
     }
 
 
