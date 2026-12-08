@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { DownloadSimple, PaperPlaneRight, Warning } from "@phosphor-icons/react";
-import { api } from "../lib/api";
-import { formatMoney } from "../lib/format";
-import { hapticNotify } from "../lib/host";
-import { showToast } from "../lib/toast";
-import { Button } from "../components/Button";
-import { Modal } from "../components/Modal";
-import type { StockRow } from "../lib/types";
+import { api } from "../../lib/api";
+import { formatMoney } from "../../lib/format";
+import { hapticNotify } from "../../lib/host";
+import { showToast } from "../../lib/toast";
+import { Button } from "../../components/Button";
+import { Modal } from "../../components/Modal";
+import type { StockRow } from "../../lib/types";
 
 /** Окно «Остатки»: все товары и фасовки с остатками в одном месте.
 
