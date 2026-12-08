@@ -1,7 +1,9 @@
+import { useRef, useState, type CSSProperties, type TouchEvent } from "react";
 import { Plus, ArrowUp, Megaphone } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { formatMoney } from "../../lib/format";
+import { hapticImpact } from "../../lib/host";
 import { useRouter } from "../../router";
 import { AdminShell } from "./AdminShell";
 import { ScreenState } from "../../components/ScreenState";
@@ -9,7 +11,7 @@ import { SkeletonText } from "../../components/Skeleton";
 import { Button } from "../../components/Button";
 import { OrderStatusPill } from "../../components/OrderStatusPill";
 import { STATUS_LABELS } from "../../components/OrderStatusPill";
-import type { OrderStatus } from "../../lib/types";
+import type { OrderStatus, StatsPeriod } from "../../lib/types";
 
 const STATUS_ORDER: OrderStatus[] = [
   "new",
@@ -20,9 +22,23 @@ const STATUS_ORDER: OrderStatus[] = [
   "cancelled",
 ];
 
+const PERIODS: { key: StatsPeriod; label: string; short: string }[] = [
+  { key: "day", label: "за день", short: "День" },
+  { key: "week", label: "за неделю", short: "Неделя" },
+  { key: "month", label: "за месяц", short: "Месяц" },
+  { key: "year", label: "за год", short: "Год" },
+];
+
 export function AdminDashboardScreen() {
   const router = useRouter();
-  const { data, loading, error, reload } = useApi(() => api.ownerStats(), []);
+  // По умолчанию — месяц; свайпом по карточке периода меняем день/неделю/год.
+  const [period, setPeriod] = useState<StatsPeriod>("month");
+  const { data, loading, error, reload } = useApi(
+    () => api.ownerStats(period),
+    [period],
+  );
+  const periodLabel =
+    PERIODS.find((p) => p.key === (data?.period ?? period))?.label ?? "за месяц";
 
   return (
     <AdminShell
@@ -55,12 +71,14 @@ export function AdminDashboardScreen() {
                 </div>
               </div>
               <div className="card" style={{ flex: 1, padding: 16 }}>
-                <div className="muted" style={{ fontSize: 13 }}>За период</div>
+                <div className="muted" style={{ fontSize: 13 }}>Выручка {periodLabel}</div>
                 <div className="price" style={{ fontSize: 22 }}>
                   {formatMoney(s.revenue_period)}
                 </div>
               </div>
             </div>
+
+            <PeriodSwitcher value={period} onChange={setPeriod} />
 
             <div className="row" style={{ gap: 12 }}>
               <div className="card" style={{ flex: 1, padding: 16 }}>
@@ -168,11 +186,128 @@ export function AdminDashboardScreen() {
 
 function sourceLabel(k: string): string {
   const map: Record<string, string> = {
-    telegram: "Telegram",
-    max: "MAX",
-    miniapp: "Мини-апп",
+    miniapp_telegram: "Мини-апп Telegram",
+    miniapp_max: "Мини-апп MAX",
     phone: "Телефон",
     other: "Другое",
   };
   return map[k] ?? k;
+}
+
+/** Переключатель периода: «День / Неделя / Месяц / Год».
+
+    Владелица просила, чтобы период было видно и можно было менять свайпом.
+    Плавность — за счёт CSS-transition у бегунка и у самой ленты: палец тянет
+    карточку, при отпускании она доезжает до выбранного варианта.
+*/
+function PeriodSwitcher({
+  value,
+  onChange,
+}: {
+  value: StatsPeriod;
+  onChange: (next: StatsPeriod) => void;
+}) {
+  const index = Math.max(0, PERIODS.findIndex((p) => p.key === value));
+  const [drag, setDrag] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const startX = useRef<number | null>(null);
+  const swiped = useRef(false);
+
+  const step = (delta: number) => {
+    const next = Math.min(PERIODS.length - 1, Math.max(0, index + delta));
+    if (next !== index) {
+      onChange(PERIODS[next].key);
+      hapticImpact("light");
+    }
+  };
+
+  const onTouchStart = (e: TouchEvent) => {
+    startX.current = e.touches[0]?.clientX ?? null;
+    swiped.current = false;
+    setDragging(true);
+  };
+
+  const onTouchMove = (e: TouchEvent) => {
+    const start = startX.current;
+    if (start === null) return;
+    const now = e.touches[0]?.clientX ?? start;
+    const dx = now - start;
+    const atEdge =
+      (index === 0 && dx > 0) ||
+      (index === PERIODS.length - 1 && dx < 0);
+    setDrag(dx * (atEdge ? 0.3 : 1));
+  };
+
+  const onTouchEnd = (e: TouchEvent) => {
+    const start = startX.current;
+    startX.current = null;
+    setDragging(false);
+    setDrag(0);
+    if (start === null) return;
+    const end = e.changedTouches[0]?.clientX ?? start;
+    const dx = end - start;
+    if (Math.abs(dx) < 24) return;
+    swiped.current = true;
+    step(dx < 0 ? 1 : -1);
+  };
+
+  const trackStyle: CSSProperties = {
+    display: "flex",
+    transform: `translateX(calc(${-index * 100}% + ${drag}px))`,
+    transition: dragging ? "none" : "transform 300ms cubic-bezier(0.22, 0.61, 0.36, 1)",
+    willChange: "transform",
+  };
+
+  return (
+    <div
+      className="card"
+      onTouchStart={onTouchStart}
+      onTouchMove={onTouchMove}
+      onTouchEnd={onTouchEnd}
+      onClick={() => {
+        if (swiped.current) {
+          swiped.current = false;
+          return;
+        }
+        step(1);
+      }}
+      style={{ padding: 0, overflow: "hidden", touchAction: "pan-y", cursor: "pointer" }}
+      role="button"
+      aria-label={`Период: ${PERIODS[index].short}. Свайп — следующий`}
+    >
+      <div style={trackStyle}>
+        {PERIODS.map((p, i) => (
+          <div
+            key={p.key}
+            style={{
+              flex: "0 0 100%",
+              padding: "12px 14px",
+              textAlign: "center",
+              fontWeight: i === index ? 800 : 600,
+              color: i === index ? "var(--primary)" : "var(--text-muted)",
+            }}
+          >
+            {p.short}
+            <span style={{ display: "block", fontSize: 12, fontWeight: 500, color: "var(--text-muted)" }}>
+              {p.label}
+            </span>
+          </div>
+        ))}
+      </div>
+      <div className="row" style={{ gap: 6, justifyContent: "center", paddingBottom: 10 }} aria-hidden>
+        {PERIODS.map((p, i) => (
+          <span
+            key={p.key}
+            style={{
+              width: i === index ? 16 : 6,
+              height: 6,
+              borderRadius: 999,
+              background: i === index ? "var(--primary)" : "var(--border)",
+              transition: "width 220ms ease, background 220ms ease",
+            }}
+          />
+        ))}
+      </div>
+    </div>
+  );
 }

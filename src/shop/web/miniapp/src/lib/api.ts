@@ -25,6 +25,7 @@ import type {
   Product,
   PromoMessage,
   PromoTarget,
+  StatsPeriod,
   StockRow,
 } from "./types";
 
@@ -173,7 +174,10 @@ export const api = {
 
   /* ---------------- Owner ---------------- */
 
-  ownerStats: () => request<OwnerStats>("/api/owner/stats"),
+  ownerStats: (period?: StatsPeriod) =>
+    request<OwnerStats>(
+      `/api/owner/stats${period ? `?period=${encodeURIComponent(period)}` : ""}`,
+    ),
 
   ownerOrders: (status?: OrderStatus, q?: string) => {
     const params = new URLSearchParams();

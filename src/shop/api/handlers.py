@@ -923,6 +923,24 @@ class _Forbidden(Exception):
     pass
 
 
+def _source_key(source: Optional[str], platform: Optional[str]) -> str:
+    """Ключ источника заказа для «Обзора».
+
+    Мини-апп разделяем по платформе: «Мини-апп Telegram» / «Мини-апп MAX».
+    Остальное — телефон и «другое» (в том числе заказы с промо-кодом: их
+    источник — та же витрина).
+    """
+    src = (source or "").strip().lower()
+    plat = (platform or "").strip().lower()
+    if src in ("", "miniapp") or src.startswith("promo"):
+        return "miniapp_max" if plat == "max" else "miniapp_telegram"
+    if src == "phone":
+        return "phone"
+    if src in ("telegram", "max"):
+        return f"miniapp_{src}"
+    return "other"
+
+
 async def owner_stats(request: web.Request) -> web.Response:
     await _require_owner(request)
     database = request.app[DB_KEY]
@@ -944,19 +962,29 @@ async def owner_stats(request: web.Request) -> web.Response:
             select(OrderItem.title_snap, func.sum(OrderItem.qty))
             .group_by(OrderItem.title_snap).order_by(func.sum(OrderItem.qty).desc()).limit(10)
         )).all()
-        by_source = {}
+        # Источники: разделяем мини-апп по платформе — владелице важно видеть,
+        # откуда пришёл заказ (Telegram или MAX), а не «miniapp» общей кучей.
+        by_source_l = {}
         src_rows = (await session.execute(
-            select(Order.source, func.count()).group_by(Order.source)
+            select(Order.source, Order.platform, func.count())
+            .group_by(Order.source, Order.platform)
         )).all()
-        for src, cnt in src_rows:
-            by_source[src or "other"] = int(cnt)
-        merged = {"telegram": 0, "max": 0, "miniapp": 0, "phone": 0, "other": 0}
-        for k, v in by_source.items():
-            merged[k if k in merged else "other"] = merged.get(k, 0) + v if k in merged else merged["other"] + v
-        # Выручка за период (последние 30 дней) и реальные клиенты: считаем по
-        # привязанным аккаунтам (manual-заказы без account_id клиентами НЕ считаются).
+        for src, platform, cnt in src_rows:
+            key = _source_key(src, platform)
+            by_source_l[key] = by_source_l.get(key, 0) + int(cnt or 0)
+        merged = {
+            "miniapp_telegram": by_source_l.get("miniapp_telegram", 0),
+            "miniapp_max": by_source_l.get("miniapp_max", 0),
+            "phone": by_source_l.get("phone", 0),
+            "other": by_source_l.get("other", 0),
+        }
+        # Выручка за выбранный период (по умолчанию месяц) и реальные клиенты:
+        # считаем по привязанным аккаунтам (manual-заказы без account_id
+        # клиентами НЕ считаются).
         from datetime import datetime, timedelta, timezone as dt_timezone
-        period_from = datetime.now(dt_timezone.utc) - timedelta(days=30)
+        period = str(request.query.get("period") or "month")
+        days = {"day": 1, "week": 7, "month": 30, "year": 365}.get(period, 30)
+        period_from = datetime.now(dt_timezone.utc) - timedelta(days=days)
         period_total = (await session.execute(
             select(func.coalesce(func.sum(Order.total), 0))
             .where(Order.created_at >= period_from)
@@ -978,6 +1006,8 @@ async def owner_stats(request: web.Request) -> web.Response:
         "orders_by_status": by_status,
         "revenue_total": S.money(revenue_total),
         "revenue_period": S.money(Decimal(str(period_total or 0))),
+        "period": period,
+        "period_days": days,
         "top_products": [{"title": t, "qty": int(q or 0), "unit": "шт"} for t, q in top_rows],
         "repeat_customers": int(repeat_customers or 0),
         "total_customers": int(total_customers or 0),

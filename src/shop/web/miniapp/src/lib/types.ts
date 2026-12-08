@@ -169,17 +169,21 @@ export interface CheckoutResponse {
 
 /* ---------------- Owner ---------------- */
 
+/** Период выручки на «Обзоре»: день / неделя / месяц / год. */
+export type StatsPeriod = "day" | "week" | "month" | "year";
+
 export interface OwnerStats {
   orders_by_status: Partial<Record<OrderStatus, number>> & Record<string, number>;
   revenue_total: string;
   revenue_period: string;
+  period?: StatsPeriod;
+  period_days?: number;
   top_products: { title: string; qty: number; unit: string }[];
   repeat_customers: number;
   total_customers: number;
   by_source: {
-    telegram: number;
-    max: number;
-    miniapp: number;
+    miniapp_telegram: number;
+    miniapp_max: number;
     phone: number;
     other: number;
   };

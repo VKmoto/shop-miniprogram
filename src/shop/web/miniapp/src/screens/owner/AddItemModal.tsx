@@ -1,19 +1,19 @@
 import { useMemo, useState } from "react";
+import { Check, MagnifyingGlass } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { formatMoney } from "../../lib/format";
-import { hapticNotify } from "../../lib/host";
+import { hapticImpact, hapticNotify } from "../../lib/host";
 import { Button } from "../../components/Button";
-import { Field } from "../../components/Field";
 import { Modal } from "../../components/Modal";
 import { Stepper } from "../../components/Stepper";
 import type { OwnerProduct } from "../../lib/types";
 
 /** Окно «Добавить позицию» в существующий заказ.
 
-    Покупатель в чате попросил дослать что-то к заказу — владелица выбирает
-    товар (и фасовку, если их несколько) и количество. Цена фиксируется в
-    строке заказа на момент добавления.
+    Оформлено как остальные экраны приложения (карточки + поиск), а не системным
+    выпадающим списком: в вебвью мессенджеров он выглядит чужеродно и на телефоне
+    неудобен.
 */
 export function AddItemModal({
   orderNumber,
@@ -25,28 +25,36 @@ export function AddItemModal({
   onAdded: () => void;
 }) {
   const { data } = useApi(() => api.ownerProducts(), []);
-  const products = useMemo(
-    () => (data ?? []).filter((p) => p.is_active !== false),
-    [data],
-  );
-
-  const [productId, setProductId] = useState("");
+  const [query, setQuery] = useState("");
+  const [product, setProduct] = useState<OwnerProduct | null>(null);
   const [variantId, setVariantId] = useState("");
   const [qty, setQty] = useState(1);
   const [busy, setBusy] = useState(false);
 
-  const product: OwnerProduct | undefined = products.find((p) => p.id === productId);
+  const products = useMemo(() => {
+    const list = (data ?? []).filter((p) => p.is_active !== false);
+    const q = query.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((p) => p.title.toLowerCase().includes(q));
+  }, [data, query]);
+
   const variants = (product?.variants ?? []).filter((v) => v.is_active !== false);
   const chosen = variants.find((v) => v.id === variantId);
   const price = chosen?.price ?? product?.price ?? "";
-  const canAdd = !!productId && (variants.length === 0 || !!variantId) && qty >= 1;
+  const canAdd = !!product && (variants.length === 0 || !!variantId) && qty >= 1;
+
+  const pickProduct = (p: OwnerProduct) => {
+    hapticImpact("light");
+    setProduct(p);
+    setVariantId("");
+  };
 
   const add = async () => {
-    if (!canAdd || busy) return;
+    if (!product || !canAdd || busy) return;
     setBusy(true);
     try {
       await api.ownerOrderAddItem(orderNumber, {
-        product_id: productId,
+        product_id: product.id,
         variant_id: variantId || undefined,
         qty,
       });
@@ -63,65 +71,146 @@ export function AddItemModal({
   return (
     <Modal open onClose={onClose} title="Добавить позицию">
       <div className="stack" style={{ gap: 12 }}>
-        <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-muted)" }}>
-            Товар
-          </span>
-          <select
-            value={productId}
-            onChange={(e) => { setProductId(e.target.value); setVariantId(""); }}
-            style={{
-              minHeight: 48, padding: "10px 12px", fontSize: 16,
-              borderRadius: "var(--radius-sm)", border: "1px solid var(--border)",
-              background: "var(--surface)", color: "var(--text)",
-            }}
-          >
-            <option value="">{data ? "Выберите товар" : "Загрузка…"}</option>
-            {products.map((p) => (
-              <option key={p.id} value={p.id}>{p.title}</option>
-            ))}
-          </select>
-        </label>
-
-        {variants.length > 0 ? (
-          <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-muted)" }}>
-              Фасовка
-            </span>
-            <select
-              value={variantId}
-              onChange={(e) => setVariantId(e.target.value)}
+        {product === null ? (
+          <>
+            <label
               style={{
-                minHeight: 48, padding: "10px 12px", fontSize: 16,
-                borderRadius: "var(--radius-sm)", border: "1px solid var(--border)",
-                background: "var(--surface)", color: "var(--text)",
+                display: "flex", alignItems: "center", gap: 8,
+                padding: "10px 12px", minHeight: 48,
+                border: "1px solid var(--border)", borderRadius: "var(--radius-sm)",
+                background: "var(--surface)",
               }}
             >
-              <option value="">Выберите фасовку</option>
-              {variants.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.label} — {formatMoney(v.price)}
-                  {v.stock !== null ? ` (осталось ${v.stock})` : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : null}
+              <MagnifyingGlass size={18} color="var(--text-muted)" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Поиск товара"
+                style={{
+                  border: 0, outline: "none", background: "transparent",
+                  color: "var(--text)", fontSize: 16, width: "100%",
+                }}
+              />
+            </label>
 
-        <div className="row row--between" style={{ alignItems: "center" }}>
-          <span style={{ fontWeight: 600 }}>Количество</span>
-          <Stepper value={qty} onChange={setQty} min={1} max={999} />
-        </div>
+            <div style={{ maxHeight: "52vh", overflowY: "auto" }} className="stack">
+              {data === undefined ? (
+                <div className="muted" style={{ fontSize: 14, padding: 8 }}>Загрузка…</div>
+              ) : products.length === 0 ? (
+                <div className="muted" style={{ fontSize: 14, padding: 8 }}>
+                  Ничего не найдено
+                </div>
+              ) : (
+                products.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="pressable"
+                    onClick={() => pickProduct(p)}
+                    style={{
+                      display: "flex", alignItems: "center", gap: 10, width: "100%",
+                      padding: "10px 8px", border: 0, background: "transparent",
+                      borderBottom: "1px solid var(--border)", color: "var(--text)",
+                      textAlign: "left", cursor: "pointer",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: 44, height: 44, flex: "0 0 auto",
+                        borderRadius: "var(--radius-sm)", overflow: "hidden",
+                        background: "var(--surface-2)",
+                      }}
+                    >
+                      {p.media?.[0]?.url ? (
+                        <img
+                          src={p.media[0].url}
+                          alt=""
+                          style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                        />
+                      ) : null}
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, fontSize: 15, lineHeight: 1.3 }}>
+                        {p.title}
+                      </div>
+                      <div className="muted" style={{ fontSize: 13 }}>
+                        {p.has_variants ? `от ${formatMoney(p.price)}` : formatMoney(p.price)}
+                        {p.stock !== null && p.stock <= 0 ? " · нет в наличии" : ""}
+                      </div>
+                    </div>
+                  </button>
+                ))
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="pressable"
+              onClick={() => { setProduct(null); setVariantId(""); }}
+              style={{
+                border: 0, background: "transparent", color: "var(--primary)",
+                fontWeight: 700, fontSize: 14, textAlign: "left",
+                padding: "2px 0", cursor: "pointer",
+              }}
+            >
+              ← Другой товар
+            </button>
+            <div style={{ fontWeight: 700, fontSize: 17 }}>{product.title}</div>
 
-        {price ? (
-          <div className="muted" style={{ fontSize: 13 }}>
-            Цена: {formatMoney(price)} · к заказу +{formatMoney(price)} × {qty}
-          </div>
-        ) : null}
+            {variants.length > 0 ? (
+              <div className="stack" style={{ gap: 6 }}>
+                <div className="muted" style={{ fontSize: 13, fontWeight: 600 }}>Фасовка</div>
+                {variants.map((v) => {
+                  const active = v.id === variantId;
+                  const soldOut = v.stock !== null && v.stock <= 0;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      className="pressable"
+                      disabled={soldOut}
+                      onClick={() => { hapticImpact("light"); setVariantId(v.id); }}
+                      style={{
+                        display: "flex", alignItems: "center", gap: 10, width: "100%",
+                        padding: "10px 12px", textAlign: "left", cursor: soldOut ? "default" : "pointer",
+                        borderRadius: "var(--radius-sm)",
+                        border: `1px solid ${active ? "var(--primary)" : "var(--border)"}`,
+                        background: "var(--surface)", color: "var(--text)",
+                        opacity: soldOut ? 0.55 : 1,
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontWeight: 600 }}>{v.label}</div>
+                        <div className="muted" style={{ fontSize: 13 }}>
+                          {formatMoney(v.price)}
+                          {v.stock !== null ? soldOut ? " · нет в наличии" : ` · осталось ${v.stock}` : ""}
+                        </div>
+                      </div>
+                      {active ? <Check size={18} weight="bold" color="var(--primary)" /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
 
-        <Button block disabled={!canAdd || busy} loading={busy} onClick={() => void add()}>
-          Добавить в заказ
-        </Button>
+            <div className="row row--between" style={{ alignItems: "center" }}>
+              <span style={{ fontWeight: 600 }}>Количество</span>
+              <Stepper value={qty} onChange={setQty} min={1} max={999} />
+            </div>
+
+            {price ? (
+              <div className="muted" style={{ fontSize: 13 }}>
+                К заказу +{formatMoney(price)} × {qty}
+              </div>
+            ) : null}
+
+            <Button block disabled={!canAdd || busy} loading={busy} onClick={() => void add()}>
+              Добавить в заказ
+            </Button>
+          </>
+        )}
       </div>
     </Modal>
   );
