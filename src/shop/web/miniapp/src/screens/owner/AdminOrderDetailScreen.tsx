@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Check, CheckSquare, ChatCircleDots, Phone, Truck } from "@phosphor-icons/react";
+import { useEffect, useState, type CSSProperties } from "react";
+import { Check, CheckSquare, ChatCircleDots, Phone, Plus, Trash, Truck } from "@phosphor-icons/react";
 import { api, ApiRequestError } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { formatMoney, formatDateTime, orderNo } from "../../lib/format";
@@ -12,8 +12,27 @@ import { Modal } from "../../components/Modal";
 import { ScreenState } from "../../components/ScreenState";
 import { SkeletonText } from "../../components/Skeleton";
 import { OrderStatusPill } from "../../components/OrderStatusPill";
+import { Stepper } from "../../components/Stepper";
+import { AddItemModal } from "./AddItemModal";
 import { useRouter } from "../../router";
 import type { OrderStatus, OwnerOrderFull } from "../../lib/types";
+
+/** Маленькая кнопка «−/+» в строке состава заказа. */
+const stepBtnStyle: CSSProperties = {
+  width: 32,
+  height: 32,
+  borderRadius: "var(--radius-sm)",
+  border: "1px solid var(--border)",
+  background: "var(--surface)",
+  color: "var(--text)",
+  fontWeight: 700,
+  fontSize: 16,
+  lineHeight: "1",
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  cursor: "pointer",
+};
 
 // Allowed transitions per DESIGN/flow.
 const TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
@@ -71,6 +90,45 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
 
   const doneCount = items.filter((it) => it.checklist.done).length;
   const itemsCount = items.length;
+
+  // Состав можно править только ДО отправки (новый / принят / собирается).
+  const editable = ["new", "approved", "assembling"].includes(order.status);
+  const [addOpen, setAddOpen] = useState(false);
+  const [editBusy, setEditBusy] = useState(false);
+
+  const changeQty = async (itemId: string, qty: number) => {
+    if (editBusy) return;
+    setEditBusy(true);
+    try {
+      if (qty <= 0) {
+        await api.ownerOrderRemoveItem(order.number, itemId);
+      } else {
+        await api.ownerOrderSetItemQty(order.number, itemId, qty);
+      }
+      hapticNotify("success");
+      onReload();
+    } catch (e) {
+      hapticNotify("error");
+      if (e instanceof ApiRequestError && e.message) alert(e.message);
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
+  const removeItem = async (itemId: string) => {
+    if (editBusy) return;
+    setEditBusy(true);
+    try {
+      await api.ownerOrderRemoveItem(order.number, itemId);
+      hapticNotify("success");
+      onReload();
+    } catch (e) {
+      hapticNotify("error");
+      if (e instanceof ApiRequestError && e.message) alert(e.message);
+    } finally {
+      setEditBusy(false);
+    }
+  };
 
   const changeStatus = async (to: OrderStatus) => {
     setBusy(true);
@@ -163,9 +221,21 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
       </div>
 
       <div className="card stack" style={{ padding: 16, gap: 10 }}>
-        <div className="section-title" style={{ marginBottom: 0 }}>Состав</div>
+        <div className="row row--between" style={{ alignItems: "center" }}>
+          <div className="section-title" style={{ marginBottom: 0 }}>Состав</div>
+          {editable ? (
+            <button type="button" className="pressable" onClick={() => setAddOpen(true)}
+              style={{
+                display: "inline-flex", alignItems: "center", gap: 4,
+                border: 0, background: "transparent", color: "var(--primary)",
+                fontWeight: 700, fontSize: 13, cursor: "pointer", padding: "6px 2px",
+              }}>
+              <Plus size={16} weight="bold" /> Добавить
+            </button>
+          ) : null}
+        </div>
         {items.map((it) => (
-          <div key={it.id} className="row" style={{ gap: 10, alignItems: "flex-start" }}>
+          <div key={it.id} className="row" style={{ gap: 8, alignItems: "flex-start" }}>
             <Check
               size={18}
               weight="bold"
@@ -175,10 +245,31 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
                 flexShrink: 0,
               }}
             />
-            <div style={{ flex: 1 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontWeight: 600 }}>{it.title_snap}</div>
-              <div className="muted" style={{ fontSize: 13 }}>{it.qty} × {formatMoney(it.price_snap)}</div>
+              <div className="muted" style={{ fontSize: 13 }}>
+                {it.qty} × {formatMoney(it.price_snap)}
+              </div>
             </div>
+            {editable ? (
+              <div className="row" style={{ gap: 2, flexShrink: 0 }}>
+                <button type="button" aria-label="Меньше" className="pressable"
+                  disabled={busy} onClick={() => void changeQty(it.id, it.qty - 1)}
+                  style={stepBtnStyle}>
+                  −
+                </button>
+                <button type="button" aria-label="Больше" className="pressable"
+                  disabled={busy} onClick={() => void changeQty(it.id, it.qty + 1)}
+                  style={stepBtnStyle}>
+                  +
+                </button>
+                <button type="button" aria-label="Убрать позицию" className="pressable"
+                  disabled={busy} onClick={() => void removeItem(it.id)}
+                  style={{ ...stepBtnStyle, color: "var(--danger)" }}>
+                  <Trash size={16} weight="bold" />
+                </button>
+              </div>
+            ) : null}
           </div>
         ))}
         <Button
@@ -190,6 +281,14 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
           Чек-лист сборки · {doneCount} из {itemsCount}
         </Button>
       </div>
+
+      {addOpen ? (
+        <AddItemModal
+          onClose={() => setAddOpen(false)}
+          onAdded={() => { setAddOpen(false); onReload(); }}
+          orderNumber={order.number}
+        />
+      ) : null}
 
       <Modal
         open={checklistOpen}

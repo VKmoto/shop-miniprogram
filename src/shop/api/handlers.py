@@ -1057,6 +1057,79 @@ async def owner_checklist(request: web.Request) -> web.Response:
         return web.json_response({"ok": True})
 
 
+# ---- owner: правка состава существующего заказа
+async def _owner_order_view(session, order) -> dict:
+    """Свежая карточка заказа для ответа после правки."""
+    await session.refresh(order, attribute_names=["items", "history"])
+    for item in order.items:
+        await session.refresh(item, attribute_names=["checklist"])
+    return S.owner_order_full(order)
+
+
+async def owner_order_add_item(request: web.Request) -> web.Response:
+    """POST /api/owner/orders/{number}/items — добавить позицию в заказ."""
+    await _require_owner(request)
+    number = request.match_info["number"]
+    body = await _json_body(request)
+    pid = _int(body.get("product_id"))
+    variant_id = _int(body.get("variant_id"))
+    qty = _int(body.get("qty"), 1)
+    if pid is None or qty is None or qty < 1:
+        return _err(400, "bad_request", "Некорректные параметры")
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        order = await orders_svc.get_order(session, number)
+        if order is None:
+            return _err(404, "not_found", "Заказ не найден")
+        try:
+            await orders_svc.add_order_item(
+                session, order, product_id=pid, variant_id=variant_id, qty=qty,
+            )
+        except orders_svc.OrderError as exc:
+            return _err(400, "order_edit", str(exc))
+        return web.json_response(await _owner_order_view(session, order))
+
+
+async def owner_order_set_item(request: web.Request) -> web.Response:
+    """PATCH /api/owner/orders/{number}/items/{item_id} {qty} — количество строки."""
+    await _require_owner(request)
+    number = request.match_info["number"]
+    item_id = _int(request.match_info["item_id"])
+    body = await _json_body(request)
+    qty = _int(body.get("qty"))
+    if item_id is None or qty is None:
+        return _err(400, "bad_request", "Некорректные параметры")
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        order = await orders_svc.get_order(session, number)
+        if order is None:
+            return _err(404, "not_found", "Заказ не найден")
+        try:
+            await orders_svc.set_order_item_qty(session, order, item_id, qty)
+        except orders_svc.OrderError as exc:
+            return _err(400, "order_edit", str(exc))
+        return web.json_response(await _owner_order_view(session, order))
+
+
+async def owner_order_remove_item(request: web.Request) -> web.Response:
+    """DELETE /api/owner/orders/{number}/items/{item_id} — убрать позицию."""
+    await _require_owner(request)
+    number = request.match_info["number"]
+    item_id = _int(request.match_info["item_id"])
+    if item_id is None:
+        return _err(400, "bad_request", "Некорректные параметры")
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        order = await orders_svc.get_order(session, number)
+        if order is None:
+            return _err(404, "not_found", "Заказ не найден")
+        try:
+            await orders_svc.remove_order_item(session, order, item_id)
+        except orders_svc.OrderError as exc:
+            return _err(400, "order_edit", str(exc))
+        return web.json_response(await _owner_order_view(session, order))
+
+
 async def owner_manual_order(request: web.Request) -> web.Response:
     await _require_owner(request)
     body = await _json_body(request)
@@ -1600,6 +1673,10 @@ def setup_api_routes(app: web.Application) -> None:
     add("POST", "/api/owner/orders/{number}/tracking", owner_order_tracking)
     add("POST", "/api/owner/orders/{number}/payment-details", owner_send_payment_details)
     add("POST", "/api/owner/orders/{number}/checklist/{item_id}", owner_checklist)
+    # правка состава заказа (добавить/убрать/изменить количество)
+    add("POST", "/api/owner/orders/{number}/items", owner_order_add_item)
+    add("PATCH", "/api/owner/orders/{number}/items/{item_id}", owner_order_set_item)
+    add("DELETE", "/api/owner/orders/{number}/items/{item_id}", owner_order_remove_item)
     add("GET", "/api/owner/products", owner_products)
     add("GET", "/api/owner/stock", owner_stock)
     add("POST", "/api/owner/stock/send", owner_stock_send)

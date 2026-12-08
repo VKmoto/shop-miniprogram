@@ -205,6 +205,23 @@ export const api = {
       { done },
     ),
 
+  // правка состава заказа: покупатель попросил добавить/убрать позиции
+  ownerOrderAddItem: (
+    number: string,
+    payload: { product_id: string; variant_id?: string; qty: number },
+  ) => post<OwnerOrderFull>(
+    `/api/owner/orders/${encodeURIComponent(number)}/items`, payload,
+  ),
+  ownerOrderSetItemQty: (number: string, item_id: string, qty: number) =>
+    patch<OwnerOrderFull>(
+      `/api/owner/orders/${encodeURIComponent(number)}/items/${encodeURIComponent(item_id)}`,
+      { qty },
+    ),
+  ownerOrderRemoveItem: (number: string, item_id: string) =>
+    del<OwnerOrderFull>(
+      `/api/owner/orders/${encodeURIComponent(number)}/items/${encodeURIComponent(item_id)}`,
+    ),
+
   ownerManualOrder: (payload: {
     customer_name: string;
     customer_phone: string;

@@ -47,6 +47,19 @@ class OrderError(ValueError):
     pass
 
 
+# Правка состава заказа владелицей разрешена только ДО отправки: после отправки
+# позиции уже уехали покупателю, а отменённый заказ править бессмысленно.
+EDITABLE_STATUSES = ("new", "approved", "assembling")
+
+
+def _ensure_editable(order: Order) -> None:
+    if order.status not in EDITABLE_STATUSES:
+        raise OrderError(
+            "Править состав можно только до отправки: статус заказа уже «%s»"
+            % order.status
+        )
+
+
 def _now() -> datetime:
     return datetime.now(dt_timezone.utc)
 
@@ -353,6 +366,131 @@ async def toggle_checklist(
             await session.flush()
             return entry
     raise OrderError(f"позиция {item_id} не найдена в заказе")
+
+
+# ------------------------------------------------------------------ правка состава
+async def _recalc_total(session: AsyncSession, order: Order) -> Decimal:
+    """Пересчитать сумму заказа по строкам (цены — снапшоты строк, не каталога)."""
+    rows = await session.scalars(
+        select(OrderItem).where(OrderItem.order_id == order.id)
+    )
+    total = Decimal("0.00")
+    for item in rows.all():
+        total += Decimal(str(item.price_snap)) * int(item.qty)
+    order.total = total
+    order.last_activity_at = _now()
+    return total
+
+
+def _line_title(item: OrderItem) -> str:
+    return item.title_snap or "позиция"
+
+
+def _money_text(value) -> str:
+    return f"{Decimal(str(value)):.2f}"
+
+
+async def add_order_item(
+    session: AsyncSession,
+    order: Order,
+    *,
+    product_id: int,
+    variant_id: Optional[int] = None,
+    qty: int = 1,
+) -> OrderItem:
+    """Добавить позицию в существующий заказ (или увеличить количество такой же).
+
+    Цена берётся текущая (по фасовке, если она указана) и фиксируется в строке —
+    если владелица потом поменяет цену в каталоге, старые заказы это не заденет.
+    """
+    _ensure_editable(order)
+    if qty < 1:
+        raise OrderError("количество должно быть больше нуля")
+    product = await catalog_repo.get_product(session, product_id)
+    if product is None:
+        raise OrderError(f"товар {product_id} не найден")
+
+    variant = None
+    if variant_id:
+        from shop.db import variant_repo
+
+        variant = await variant_repo.get_variant(session, variant_id)
+        if variant is None or variant.product_id != product.id:
+            raise OrderError("фасовка не найдена у этого товара")
+
+    title = product.title
+    price = Decimal(str(product.price))
+    if variant is not None:
+        title = f"{product.title} · {variant.label}"
+        price = Decimal(str(variant.price))
+
+    # такая же строка уже есть (тот же товар и фасовка) — увеличиваем количество
+    for item in order.items:
+        if item.product_id == product.id and (item.variant_id or None) == (variant_id or None):
+            item.qty = int(item.qty) + qty
+            await _recalc_total(session, order)
+            await _note_change(session, order, f"добавлено: {_line_title(item)} × {qty}")
+            await session.flush()
+            return item
+
+    item = OrderItem(
+        order_id=order.id, product_id=product.id, variant_id=variant_id,
+        title_snap=title, price_snap=price, qty=qty,
+    )
+    session.add(item)
+    await session.flush()
+    session.add(OrderItemChecklist(order_item_id=item.id, done=False))
+    await _recalc_total(session, order)
+    await _note_change(session, order, f"добавлено: {title} × {qty}")
+    await session.flush()
+    return item
+
+
+async def set_order_item_qty(
+    session: AsyncSession, order: Order, item_id: int, qty: int
+) -> None:
+    """Изменить количество строки; qty <= 0 — убрать строку."""
+    _ensure_editable(order)
+    item = next((i for i in order.items if i.id == item_id), None)
+    if item is None:
+        raise OrderError(f"позиция {item_id} не найдена в заказе")
+    if qty <= 0:
+        await remove_order_item(session, order, item_id)
+        return
+    if qty > 999:
+        raise OrderError("слишком много: максимум 999")
+    item.qty = int(qty)
+    await _recalc_total(session, order)
+    await _note_change(session, order, f"{_line_title(item)} — теперь {qty} шт")
+    await session.flush()
+
+
+async def remove_order_item(session: AsyncSession, order: Order, item_id: int) -> None:
+    """Убрать строку из заказа (например, товара не оказалось на складе)."""
+    _ensure_editable(order)
+    item = next((i for i in order.items if i.id == item_id), None)
+    if item is None:
+        raise OrderError(f"позиция {item_id} не найдена в заказе")
+    title = _line_title(item)
+    for entry in list(item.checklist):
+        await session.delete(entry)
+    await session.delete(item)
+    await session.flush()
+    await _recalc_total(session, order)
+    await _note_change(session, order, f"убрано: {title}")
+    await session.flush()
+
+
+async def _note_change(session: AsyncSession, order: Order, what: str) -> None:
+    """Системное сообщение в чат заказа: покупатель видит, что заказ изменился."""
+    text = (
+        "Заказ изменён\n"
+        f"• {what}\n"
+        f"Итого: {_money_text(order.total)} ₽"
+    )
+    await chat_svc.add_message(
+        session, order.id, author="owner", text=text, is_system=True,
+    )
 
 
 # Псевдо-тип для аргумента checkout (avoid importing model type cycle in signature).
