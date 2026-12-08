@@ -29,6 +29,9 @@ interface ChatThreadProps {
 
 /** Интервал опроса новых сообщений, мс. */
 const POLL_MS = 5000;
+/** Как часто максимум автоматически прокручивать к свежему сообщению (мс).
+    Владелица попросила не дёргать экран: раз в три минуты достаточно. */
+const AUTOSCROLL_MS = 3 * 60 * 1000;
 
 export function ChatThread({ number, me, fill = false }: ChatThreadProps) {
   const [messages, setMessages] = useState<ChatMessage[] | null>(null);
@@ -80,10 +83,40 @@ export function ChatThread({ number, me, fill = false }: ChatThreadProps) {
     return () => window.clearInterval(timer);
   }, [load]);
 
-  // Держим прокрутку у последнего сообщения — в пределах контейнера чата.
+  // Прокрутка к последнему сообщению — только когда это уместно.
+  // Раньше эффект дёргался на каждый опрос (раз в 5 с) и «тянул» экран вниз,
+  // даже если человек читал историю выше. Теперь:
+  //  • при первом открытии чата — сразу вниз (надо видеть свежее);
+  //  • дальше — только если пользователь и так стоит у нижнего края;
+  //  • плюс не чаще, чем раз в AUTOSCROLL_MS, чтобы не дёргать во время чтения.
+  const nearBottom = useRef(true);
+  const lastAutoScroll = useRef(0);
+  const opened = useRef(false);
+
   useEffect(() => {
     const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    const onScroll = () => {
+      nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const now = Date.now();
+    const first = !opened.current && !loading;
+    if (first) opened.current = true;
+    if (!first) {
+      // не первый показ: уважаем чтение истории и ограничиваем частоту
+      if (!nearBottom.current) return;
+      if (now - lastAutoScroll.current < AUTOSCROLL_MS) return;
+    }
+    lastAutoScroll.current = now;
+    el.scrollTop = el.scrollHeight;
+    nearBottom.current = true;
   }, [messages, loading]);
 
   const append = useCallback((m: ChatMessage) => {
@@ -92,6 +125,14 @@ export function ChatThread({ number, me, fill = false }: ChatThreadProps) {
       if (prev.some((x) => x.id === m.id)) return prev;
       return [...prev, m];
     });
+    // Своё отправленное сообщение показываем сразу — здесь прокрутка уместна
+    // всегда (человек только что написал и ждёт видеть свой пузырь).
+    const el = listRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+      nearBottom.current = true;
+      lastAutoScroll.current = Date.now();
+    }
   }, []);
 
   const send = useCallback(async () => {

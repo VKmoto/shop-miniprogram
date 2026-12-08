@@ -69,6 +69,22 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
   const update = (i: number, patch: Partial<DeliveryOption>) =>
     setOptions((opts) => opts.map((o, j) => (j === i ? { ...o, ...patch } : o)));
 
+  // Переключатель «часов/дней» сохраняем СРАЗУ при нажатии: это выключатель, а не
+  // поле формы — человек ждёт, что выбор останется. Раньше единица уезжала только
+  // по кнопке «Сохранить», и при следующем открытии настроек снова были «часы».
+  const changeUnit = async (next: ReminderUnit) => {
+    if (next === remUnit) return;
+    const prev = remUnit;
+    setRemUnit(next);
+    try {
+      await api.ownerPatchSettings({ reminder_unit: next });
+      hapticNotify("success");
+    } catch {
+      setRemUnit(prev);   // сервер не принял — возвращаем как было, без вранья
+      hapticNotify("error");
+    }
+  };
+
   return (
     <div className="stack" style={{ gap: 16 }}>
       {/* Промо-рассылка — отделена от настроек, но вход здесь тоже (как договорились). */}
@@ -136,7 +152,7 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
                   type="button"
                   role="radio"
                   aria-checked={active}
-                  onClick={() => setRemUnit(key)}
+                  onClick={() => void changeUnit(key)}
                   className="pressable"
                   style={{
                     display: "inline-flex",

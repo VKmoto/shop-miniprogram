@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import uuid
 from decimal import Decimal
 from typing import Optional
@@ -32,6 +33,14 @@ from shop.db.session import DBUnavailable
 from shop.domain.cart import CartError, CartLine, cart_totals
 from shop.domain.orders import IllegalTransition
 from shop.kit.miniapp import MiniAppAuthError, validate_init_data
+from shop.kit.web_auth import (
+    COOKIE_NAME as WEB_COOKIE,
+    SESSION_TTL_S as WEB_SESSION_TTL_S,
+    WIDGET_MAX_AGE_S,
+    read_session as read_web_session,
+    sign_session as sign_web_session,
+    verify_widget,
+)
 from shop.api import serialize as S
 from shop.api.dispatcher import DISPATCHER_KEY
 from shop.services import chat as chat_svc
@@ -136,19 +145,124 @@ def _verify_init_data(raw: Optional[str]) -> tuple[str, int, str, str, str]:
 
 
 async def _authenticate(request: web.Request) -> Authed:
+    """Кто пришёл: мини-апп (X-Init-Data) или браузер (cookie после входа)."""
     raw = request.headers.get("X-Init-Data")
-    platform, user_id, owner_id, disp, start_param = _verify_init_data(raw)
+    if raw:
+        platform, user_id, owner_id, disp, start_param = _verify_init_data(raw)
+        database = request.app[DB_KEY]
+        async with database.session() as session:
+            account = await account_repo.upsert_account(
+                session, platform=platform, external_id=str(user_id), display_name=disp or None
+            )
+            is_owner = (owner_id and user_id == owner_id) or await account_repo.is_owner_account(session, account)
+        return Authed(
+            account=account, role="owner" if is_owner else "buyer",
+            platform=platform, user_id=user_id, display_name=account.display_name or "",
+            start_param=start_param,
+        )
+    # Браузер: сеанс в cookie, выданный после входа через Telegram Login Widget.
+    sess = read_web_session(_web_secret(), request.cookies.get(WEB_COOKIE, ""))
+    if sess is None:
+        raise MiniAppAuthError("нужно войти")
+    account_id, platform = sess
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        from shop.db.models import PlatformAccount
+
+        account = await session.get(PlatformAccount, account_id)
+        if account is None:
+            raise MiniAppAuthError("аккаунт не найден")
+        is_owner = await account_repo.is_owner_account(session, account)
+    return Authed(
+        account=account, role="owner" if is_owner else "buyer",
+        platform=platform, user_id=str(account.external_id),
+        display_name=account.display_name or "",
+    )
+
+
+# ------------------------------------------------------------------ вход из браузера
+def _web_secret() -> str:
+    """Секрет для подписи cookie-сеанса (не пустой даже без WEBHOOK_SECRET)."""
+    if config.WEBHOOK_SECRET:
+        return config.WEBHOOK_SECRET
+    import hashlib
+
+    return hashlib.sha256((config.TELEGRAM_BOT_TOKEN or "shop").encode()).hexdigest()
+
+
+_bot_username_cache: dict[str, tuple[float, str]] = {}
+
+
+async def _telegram_username(request: web.Request) -> str:
+    """@username бота для виджета входа (кэш на час, getMe — сетевой вызов)."""
+    token = config.TELEGRAM_BOT_TOKEN
+    if not token:
+        return ""
+    hit = _bot_username_cache.get("tg")
+    if hit and time.time() - hit[0] < 3600:
+        return hit[1]
+    username = ""
+    try:
+        session = await _get_http_session(request)
+        async with session.get(
+            f"https://api.telegram.org/bot{token}/getMe",
+            timeout=__import__("aiohttp").ClientTimeout(total=10),
+        ) as resp:
+            data = await resp.json(content_type=None)
+        username = str(((data or {}).get("result") or {}).get("username") or "")
+    except Exception:  # noqa: BLE001 — вход не должен падать из-за сети
+        logger.warning("веб-вход: не удалось получить username бота")
+    _bot_username_cache["tg"] = (time.time(), username)
+    return username
+
+
+async def web_config(request: web.Request) -> web.Response:
+    """Публичные настройки веб-входа: какого бота показывать в виджете."""
+    username = await _telegram_username(request)
+    return web.json_response({
+        "bot_username": username,
+        # ready=False → виджет не показываем, объясняем причину на экране
+        "ready": bool(username and config.TELEGRAM_BOT_TOKEN),
+    })
+
+
+async def web_auth(request: web.Request) -> web.Response:
+    """Принять данные Telegram Login Widget, проверить подпись и выдать сеанс."""
+    body = await _json_body(request)
+    payload = body.get("payload") if isinstance(body.get("payload"), dict) else body
+    data = verify_widget(payload, config.TELEGRAM_BOT_TOKEN, max_age_s=WIDGET_MAX_AGE_S)
+    if data is None:
+        return _err(401, "web_auth_failed",
+                    "Не удалось подтвердить вход через Telegram. Попробуйте ещё раз.")
+    user_id = str(data["id"])
+    disp = " ".join(
+        x for x in (str(data.get("first_name") or ""), str(data.get("last_name") or "")) if x
+    ).strip()
     database = request.app[DB_KEY]
     async with database.session() as session:
         account = await account_repo.upsert_account(
-            session, platform=platform, external_id=str(user_id), display_name=disp or None
+            session, platform="telegram", external_id=user_id, display_name=disp or None
         )
-        is_owner = (owner_id and user_id == owner_id) or await account_repo.is_owner_account(session, account)
-    return Authed(
-        account=account, role="owner" if is_owner else "buyer",
-        platform=platform, user_id=user_id, display_name=account.display_name or "",
-        start_param=start_param,
+        is_owner = (
+            config.TELEGRAM_OWNER_ID and user_id == str(config.TELEGRAM_OWNER_ID)
+        ) or await account_repo.is_owner_account(session, account)
+        account_id = int(account.id)
+    token = sign_web_session(_web_secret(), account_id, "telegram")
+    resp = web.json_response({"ok": True, "role": "owner" if is_owner else "buyer"})
+    resp.set_cookie(
+        WEB_COOKIE, token,
+        max_age=WEB_SESSION_TTL_S, httponly=True, samesite="Lax",
+        secure=True, path="/",
     )
+    logger.info("веб-вход: аккаунт %s (tg %s) вошёл как %s",
+                account_id, user_id, "владелец" if is_owner else "покупатель")
+    return resp
+
+
+async def web_logout(request: web.Request) -> web.Response:
+    resp = web.json_response({"ok": True})
+    resp.del_cookie(WEB_COOKIE, path="/")
+    return resp
 
 
 # ------------------------------------------------------------------ helpers
@@ -1175,6 +1289,10 @@ def setup_api_routes(app: web.Application) -> None:
     add = r.add_route
     # buyer
     add("GET", "/api/me", me)
+    # вход из обычного браузера (Telegram Login Widget → cookie-сеанс)
+    add("GET", "/api/web/config", web_config)
+    add("POST", "/api/web/auth", web_auth)
+    add("POST", "/api/web/logout", web_logout)
     add("GET", "/api/catalog", catalog)
     add("GET", "/api/product/{id}", product)
     add("GET", "/api/cart", cart_get)

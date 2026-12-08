@@ -335,8 +335,7 @@ export const api = {
     );
   },
 
-  ownerSettings: () => request<OwnerSettings>("/api/owner/settings"),
-  ownerPatchSettings: (
+  ownerSettings: () => request<OwnerSettings>("/api/owner/settings"),  ownerPatchSettings: (
     payload: Partial<{
       reminder_value: number;
       reminder_unit: OwnerSettings["reminder_unit"];
@@ -345,4 +344,11 @@ export const api = {
       delivery_options: OwnerSettings["delivery_options"];
     }>,
   ) => patch<{ ok: true }>("/api/owner/settings", payload),
+
+  // --- вход из обычного браузера (Telegram Login Widget) ---
+  webConfig: () =>
+    request<{ bot_username: string; ready: boolean }>("/api/web/config"),
+  webAuth: (payload: Record<string, unknown>) =>
+    post<{ ok: true; role: "owner" | "buyer" }>("/api/web/auth", { payload }),
+  webLogout: () => post<{ ok: true }>("/api/web/logout"),
 };

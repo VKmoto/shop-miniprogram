@@ -64,7 +64,8 @@ _ASSET_CACHE = "public, max-age=60, must-revalidate"
 _HTML_CACHE = "no-store, no-cache, max-age=0, must-revalidate, no-transform"
 
 
-def _index_response(*, status: int = 200) -> web.Response:
+def _index_response(*, status: int = 200, base: str = "") -> web.Response:
+    """index.html; base — префикс, в котором живёт приложение ("" для корня, "web")."""
     index = DIST_DIR / "index.html"
     if not index.is_file():
         logger.error("мини-апп: не найден %s — соберите бандл (vite build) и закоммитьте dist/", index)
@@ -76,12 +77,16 @@ def _index_response(*, status: int = 200) -> web.Response:
     # «штамп сборки» = SHA-256 index.html. Добавляем его как query ?v=… к ссылкам
     # на ассеты: при каждой пересборке ссылка меняется, и закэшированный в браузере
     # старый ответ (например с неправильным MIME) автоматически обходится — старый
-    # URL просто перестаёт использоваться. Иммутабельный кэш ассетов при этом
-    # остаётся законным: имя файла+штамп уникальны для конкретной сборки.
+    # URL просто перестаёт использоваться.
     import hashlib
     stamp = hashlib.sha256(body).hexdigest()[:12]
     text = body.decode("utf-8")
-    text = re.sub(r'(\./(?:app/)?assets/[^"\']*?)(?=")', r"\1?v=" + stamp, text)
+    if base:
+        # «/web/» живёт по своему префиксу: относительные ./assets/… превращаем в
+        # ./web/assets/…, иначе браузер искал бы их в корне сайта.
+        text = text.replace('./assets/', f'./{base}/assets/')
+    # штамп добавляем ПОСЛЕ переписывания пути
+    text = re.sub(r'(\./(?:app/|web/)?assets/[^"\']*?)(?=")', r"\1?v=" + stamp, text)
     return web.Response(
         status=status, body=text.encode("utf-8"),
         content_type="text/html", charset="utf-8",
@@ -115,6 +120,16 @@ async def handle_app_index(request: web.Request) -> web.Response:
         return _index_response()
     # иначе (чистый /app) — переписываем ссылки, чтобы они вели внутрь /app
     return _index_response_rewritten()
+
+
+async def handle_web_index(request: web.Request) -> web.Response:
+    """Браузерная версия магазина: тот же мини-апп по адресу /web (со слэшем или без).
+
+    Внутри мессенджера приложение живёт на /app, а в обычном браузере — на /web:
+    так у входа по Telegram Login Widget свой адрес, и видно, каким путём пришёл
+    человек (в логах и статистике).
+    """
+    return _index_response(base="web")
 
 
 async def handle_app_asset(request: web.Request) -> web.Response:
@@ -152,3 +167,10 @@ def setup_miniapp_routes(app: web.Application) -> None:
     app.router.add_get("/app/assets/{name}", handle_app_asset)
     app.router.add_get("/app/{tail:.*}", handle_app_index)
     app.router.add_get("/assets/{name}", handle_app_asset)
+
+    # Браузерная версия: тот же бандл под /web (ссылки внутри переписаны на
+    # ./web/assets/…), вход — через Telegram Login Widget (см. api/handlers).
+    app.router.add_get("/web", handle_web_index)
+    app.router.add_get("/web/", handle_web_index)
+    app.router.add_get("/web/assets/{name}", handle_app_asset)
+    app.router.add_get("/web/{tail:.*}", handle_web_index)

@@ -1,10 +1,11 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { RouterProvider, useRouter, matchRoute } from "./router";
 import { SessionProvider, useSession } from "./state/session";
 import { CartProvider } from "./state/cart";
 import { detectHost } from "./lib/host";
 import { Toaster } from "./components/Toaster";
 import { ChatScreen } from "./screens/ChatScreen";
+import { LoginScreen } from "./screens/LoginScreen";
 
 import { CatalogScreen } from "./screens/buyer/CatalogScreen";
 import { ProductScreen } from "./screens/buyer/ProductScreen";
@@ -81,12 +82,37 @@ function Routes() {
   return <CatalogScreen />;
 }
 
+/** Браузерный вход: вне мессенджеров данные запуска взять неоткуда, поэтому
+    показываем экран входа через Telegram Login Widget. Внутри Telegram/MAX
+    (или при живом cookie-сеансе) — сразу приложение. */
+function WebGate({ children }: { children: ReactNode }) {
+  const { me, loading, reload } = useSession();
+  const host = detectHost();
+  if (host.kind !== "web") return <>{children}</>;
+  if (loading) {
+    return (
+      <div
+        style={{
+          minHeight: "100dvh", display: "flex", alignItems: "center",
+          justifyContent: "center", background: "var(--bg)", color: "var(--text)",
+        }}
+      >
+        <div className="muted">Загружаем магазин…</div>
+      </div>
+    );
+  }
+  if (!me) return <LoginScreen onLogged={reload} />;
+  return <>{children}</>;
+}
+
 export default function App() {
   return (
     <RouterProvider initialPath="/catalog">
       <SessionProvider>
         <CartProvider>
-          <Routes />
+          <WebGate>
+            <Routes />
+          </WebGate>
           <Toaster />
         </CartProvider>
       </SessionProvider>
