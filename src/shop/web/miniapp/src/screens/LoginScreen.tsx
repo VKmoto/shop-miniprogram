@@ -1,23 +1,28 @@
-import { useEffect, useRef, useState } from "react";
-import { TelegramLogo, ShieldCheck } from "@phosphor-icons/react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ClipboardText, ShieldCheck } from "@phosphor-icons/react";
 import { api } from "../lib/api";
 import { Button } from "../components/Button";
+import { Field } from "../components/Field";
 
-/** Вход в браузерную версию магазина через Telegram Login Widget.
+/** Вход в браузерную версию магазина.
 
-   Внутри мессенджеров приложение авторизуется само (подписанные данные запуска).
-   В обычном браузере таких данных нет, поэтому человек входит кнопкой Telegram:
-   виджет присылает подписанный профиль, наш сервер проверяет подпись и ставит
-   cookie-сеанс (см. shop/kit/web_auth.py). После входа — обычный магазин.
+   Основной способ — КОД ИЗ БОТА: в MAX-боте есть кнопка «Войти с компьютера»,
+   она присылает код и кнопку «Скопировать код». Здесь остаётся вставить код и
+   войти. Почему так: страница не может опереться на telegram.org (в РФ он часто
+   недоступен), а мессенджер у человека работает.
 
-   Если виджет не появился (бывает, когда telegram.org недоступен из сети),
-   показываем это прямо, а не пустой экран. */
+   Второй способ — Telegram Login Widget: показываем его ниже и только если
+   telegram.org вообще загрузился. */
 export function LoginScreen({ onLogged }: { onLogged: () => void }) {
-  const holder = useRef<HTMLDivElement | null>(null);
-  const [cfg, setCfg] = useState<{ bot_username: string; ready: boolean } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [widgetMissing, setWidgetMissing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [cfg, setCfg] = useState<{ bot_username: string; ready: boolean } | null>(null);
+  const [widgetOk, setWidgetOk] = useState(false);
+  const holder = useRef<HTMLDivElement | null>(null);
+
+  const codeOk = /^\d{6}$/.test(code.trim());
 
   useEffect(() => {
     let alive = true;
@@ -30,6 +35,7 @@ export function LoginScreen({ onLogged }: { onLogged: () => void }) {
     };
   }, []);
 
+  // Telegram-виджет: вставляем скрипт и через 6с проверяем, появился ли iframe.
   useEffect(() => {
     if (!cfg?.ready || !holder.current) return;
     const w = window as unknown as Record<string, unknown>;
@@ -50,22 +56,45 @@ export function LoginScreen({ onLogged }: { onLogged: () => void }) {
     script.src = "https://telegram.org/js/telegram-widget.js?22";
     script.async = true;
     script.setAttribute("data-telegram-login", cfg.bot_username);
-    script.setAttribute("data-size", "large");
+    script.setAttribute("data-size", "medium");
     script.setAttribute("data-radius", "12");
-    script.setAttribute("data-request-access", "write");
     script.setAttribute("data-onauth", "onTelegramAuth(user)");
     box.appendChild(script);
-
-    // Если скрипт не загрузился за 6 секунд (домен telegram.org недоступен),
-    // показываем подсказку вместо пустого места.
-    const timer = window.setTimeout(() => {
-      if (!box.querySelector("iframe")) setWidgetMissing(true);
-    }, 6000);
+    const timer = window.setTimeout(() => setWidgetOk(!!box.querySelector("iframe")), 6000);
     return () => {
       window.clearTimeout(timer);
       delete w.onTelegramAuth;
     };
   }, [cfg, onLogged]);
+
+  const submit = useCallback(async () => {
+    if (!codeOk || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.webAuthCode(code.trim());
+      onLogged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Код не подошёл");
+      setBusy(false);
+    }
+  }, [busy, code, codeOk, onLogged]);
+
+  const pasteFromClipboard = useCallback(async () => {
+    setNotice(null);
+    setError(null);
+    try {
+      const text = await navigator.clipboard.readText();
+      const digits = (text.match(/\d{6}/) ?? [""])[0];
+      if (!digits) {
+        setNotice("В буфере нет кода — нажмите «Скопировать код» в боте.");
+        return;
+      }
+      setCode(digits);
+    } catch {
+      setNotice("Браузер не дал доступ к буферу — введите шесть цифр вручную.");
+    }
+  }, []);
 
   return (
     <div
@@ -79,64 +108,94 @@ export function LoginScreen({ onLogged }: { onLogged: () => void }) {
         color: "var(--text)",
       }}
     >
-      <div style={{ maxWidth: 420, width: "100%", margin: "0 auto", textAlign: "center" }}>
-        <div
-          style={{
-            width: 64,
-            height: 64,
-            margin: "0 auto 16px",
-            borderRadius: 20,
-            background: "var(--brand-leaf)",
-            color: "#fff",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <ShieldCheck size={34} weight="duotone" />
+      <div style={{ maxWidth: 420, width: "100%", margin: "0 auto" }}>
+        <div style={{ textAlign: "center", marginBottom: 20 }}>
+          <div
+            style={{
+              width: 64,
+              height: 64,
+              margin: "0 auto 16px",
+              borderRadius: 20,
+              background: "var(--brand-leaf)",
+              color: "#fff",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <ShieldCheck size={34} weight="duotone" />
+          </div>
+          <h1 style={{ fontSize: 24, fontWeight: 800, margin: "0 0 8px" }}>Магазин RawFerma</h1>
+          <p className="muted" style={{ margin: 0, fontSize: 15, lineHeight: 1.45 }}>
+            Войдите по коду из бота — без пароля и почты.
+          </p>
         </div>
-        <h1 style={{ fontSize: 24, fontWeight: 800, margin: "0 0 8px" }}>Магазин RawFerma</h1>
-        <p className="muted" style={{ margin: "0 0 24px", fontSize: 15, lineHeight: 1.45 }}>
-          Войдите через Telegram — так мы узнаем, кто вы, и покажем ваши заказы.
-          Никаких паролей и почты.
-        </p>
 
-        {cfg === null ? <div className="muted">Загружаем…</div> : null}
-
-        {cfg && !cfg.ready ? (
-          <div className="card" style={{ padding: 16, textAlign: "left", fontSize: 14 }}>
-            Вход через браузер пока не настроен: не удалось получить имя бота.
-            Откройте магазин из Telegram или MAX — там вход происходит сам.
-          </div>
-        ) : null}
-
-        {cfg?.ready ? <div ref={holder} style={{ display: "flex", justifyContent: "center" }} /> : null}
-
-        {busy ? <div className="muted" style={{ marginTop: 12 }}>Проверяем вход…</div> : null}
-
-        {error ? (
-          <div role="alert" style={{ color: "var(--danger)", fontSize: 14, marginTop: 12 }}>
-            {error}
-          </div>
-        ) : null}
-
-        {widgetMissing && !busy ? (
-          <div className="card stack" style={{ padding: 16, gap: 10, marginTop: 16, textAlign: "left" }}>
-            <div className="row" style={{ gap: 8 }}>
-              <TelegramLogo size={20} weight="duotone" color="var(--brand-leaf)" />
-              <b>Кнопка входа не загрузилась</b>
+        <div className="card stack" style={{ padding: 16, gap: 12 }}>
+          <Field
+            label="Код из бота"
+            required
+            value={code}
+            onChange={(v) => setCode(v.replace(/\D/g, "").slice(0, 6))}
+            inputMode="numeric"
+            placeholder="Шесть цифр, например 123456"
+            hint="Код присылает бот MAX по кнопке «Войти с компьютера»"
+            error={code.length > 0 && !codeOk ? "Нужно ровно 6 цифр" : undefined}
+          />
+          <div className="row" style={{ gap: 8 }}>
+            <div style={{ flex: 1 }}>
+              <Button
+                variant="secondary"
+                block
+                icon={<ClipboardText size={18} weight="duotone" />}
+                onClick={() => void pasteFromClipboard()}
+              >
+                Вставить
+              </Button>
             </div>
-            <div className="muted" style={{ fontSize: 14, lineHeight: 1.45 }}>
-              Обычно это значит, что сайт telegram.org недоступен из вашей сети.
-              Откройте магазин из самого Telegram или MAX — там вход происходит
-              автоматически, без кнопки.
+            <div style={{ flex: 1 }}>
+              <Button
+                block
+                disabled={!codeOk || busy}
+                loading={busy}
+                onClick={() => void submit()}
+              >
+                Войти
+              </Button>
             </div>
-            <Button
-              variant="secondary"
-              onClick={() => window.location.reload()}
-            >
-              Попробовать снова
-            </Button>
+          </div>
+          {notice ? (
+            <div className="muted" style={{ fontSize: 13 }}>
+              {notice}
+            </div>
+          ) : null}
+          {error ? (
+            <div role="alert" style={{ color: "var(--danger)", fontSize: 14 }}>
+              {error}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="muted" style={{ fontSize: 13, lineHeight: 1.5, marginTop: 14 }}>
+          1. Откройте бота в MAX и нажмите «Войти с компьютера».<br />
+          2. В полученном сообщении нажмите «Скопировать код».<br />
+          3. Вернитесь сюда, нажмите «Вставить» и «Войти».
+        </div>
+
+        {cfg?.ready ? (
+          <div style={{ marginTop: 22 }}>
+            <div className="muted" style={{ fontSize: 13, textAlign: "center", marginBottom: 8 }}>
+              Или войдите через Telegram
+            </div>
+            <div
+              ref={holder}
+              style={{ display: "flex", justifyContent: "center", minHeight: widgetOk ? 0 : 8 }}
+            />
+            {!widgetOk ? (
+              <div className="muted" style={{ fontSize: 12, textAlign: "center", marginTop: 6 }}>
+                Кнопка Telegram не загрузилась (telegram.org недоступен) — используйте код из бота.
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>

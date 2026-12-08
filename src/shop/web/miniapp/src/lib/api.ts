@@ -350,5 +350,7 @@ export const api = {
     request<{ bot_username: string; ready: boolean }>("/api/web/config"),
   webAuth: (payload: Record<string, unknown>) =>
     post<{ ok: true; role: "owner" | "buyer" }>("/api/web/auth", { payload }),
+  webAuthCode: (code: string) =>
+    post<{ ok: true; role: "owner" | "buyer" }>("/api/web/auth/code", { code }),
   webLogout: () => post<{ ok: true }>("/api/web/logout"),
 };

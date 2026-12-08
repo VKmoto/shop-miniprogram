@@ -293,6 +293,31 @@ class Setting(Base):
     value: Mapped[Any] = mapped_column(JSONB)
 
 
+class WebLoginCode(Base):
+    """Одноразовый код входа в браузерную версию магазина (выдаёт бот).
+
+    Зачем: Telegram Login Widget требует загрузки telegram.org в браузере, а он
+    в РФ часто недоступен. Код выдаётся ботом в мессенджере (там Telegram
+    доступен) и вводится на странице /web — так вход работает у всех.
+
+    Храним сам код (6 цифр, короткий срок жизни) и привязку к аккаунту: после
+    ввода код «сгорает» (used=True), повторно им войти нельзя.
+    """
+
+    __tablename__ = "web_login_codes"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    code: Mapped[str] = mapped_column(String(12), unique=True, index=True)
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("platform_accounts.id", ondelete="CASCADE"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class ContactGrant(Base):
     """Согласие покупателя поделиться контактом (152-ФЗ, SPEC §2.13)."""
 

@@ -234,6 +234,48 @@ def _is_https(request: web.Request) -> bool:
     return proto == "https"
 
 
+def _web_login_response(request: web.Request, account, *, platform: str,
+                        is_owner: bool) -> web.Response:
+    """Выдать cookie-сеанс браузера (общий путь для виджета и кода из бота)."""
+    token = sign_web_session(_web_secret(), int(account.id), platform)
+    resp = web.json_response({"ok": True, "role": "owner" if is_owner else "buyer"})
+    resp.set_cookie(
+        WEB_COOKIE, token,
+        max_age=WEB_SESSION_TTL_S, httponly=True, samesite="Lax",
+        # Secure — только на https: на http (локальная проверка, тесты) браузер
+        # такую cookie просто не сохранит, и вход «не сработает».
+        secure=_is_https(request), path="/",
+    )
+    return resp
+
+
+async def web_auth_code(request: web.Request) -> web.Response:
+    """Вход по коду из бота: бот выдаёт 6 цифр, человек вводит их на /web.
+
+    Нужен там, где telegram.org недоступен (РФ) — виджет просто не загрузится.
+    """
+    from shop.services import web_login as web_login_svc
+
+    body = await _json_body(request)
+    code = str(body.get("code") or "")
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        account_id = await web_login_svc.consume_code(session, code)
+        if account_id is None:
+            return _err(401, "code_invalid",
+                        "Код не подошёл или истёк. Получите новый в боте.")
+        from shop.db.models import PlatformAccount
+
+        account = await session.get(PlatformAccount, account_id)
+        if account is None:
+            return _err(401, "auth", "Аккаунт не найден")
+        is_owner = await account_repo.is_owner_account(session, account)
+        platform = account.platform
+    logger.info("веб-вход по коду: аккаунт %s (%s)", account_id,
+                "владелец" if is_owner else "покупатель")
+    return _web_login_response(request, account, platform=platform, is_owner=is_owner)
+
+
 async def web_auth(request: web.Request) -> web.Response:
     """Принять данные Telegram Login Widget, проверить подпись и выдать сеанс."""
     body = await _json_body(request)
@@ -255,15 +297,7 @@ async def web_auth(request: web.Request) -> web.Response:
             config.TELEGRAM_OWNER_ID and user_id == str(config.TELEGRAM_OWNER_ID)
         ) or await account_repo.is_owner_account(session, account)
         account_id = int(account.id)
-    token = sign_web_session(_web_secret(), account_id, "telegram")
-    resp = web.json_response({"ok": True, "role": "owner" if is_owner else "buyer"})
-    resp.set_cookie(
-        WEB_COOKIE, token,
-        max_age=WEB_SESSION_TTL_S, httponly=True, samesite="Lax",
-        # Secure — только на https: на http (локальная проверка, тесты) браузер
-        # такую cookie просто не сохранит, и вход «не сработает».
-        secure=_is_https(request), path="/",
-    )
+    resp = _web_login_response(request, account, platform="telegram", is_owner=is_owner)
     logger.info("веб-вход: аккаунт %s (tg %s) вошёл как %s",
                 account_id, user_id, "владелец" if is_owner else "покупатель")
     return resp
@@ -1302,6 +1336,7 @@ def setup_api_routes(app: web.Application) -> None:
     # вход из обычного браузера (Telegram Login Widget → cookie-сеанс)
     add("GET", "/api/web/config", web_config)
     add("POST", "/api/web/auth", web_auth)
+    add("POST", "/api/web/auth/code", web_auth_code)
     add("POST", "/api/web/logout", web_logout)
     add("GET", "/api/catalog", catalog)
     add("GET", "/api/product/{id}", product)

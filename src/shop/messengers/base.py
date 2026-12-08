@@ -9,6 +9,7 @@
   link            → tg: url / max: type=link
   web_app         → tg: web_app / max: type=open_app (deep link mini-app)
   request_contact → tg: request_contact / max: type=request_contact
+  clipboard       → tg: copy_text / max: type=clipboard (копирует текст в буфер)
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Literal, Optional, Protocol, runtime_checkable
 
-ButtonKind = Literal["callback", "link", "web_app", "request_contact"]
+ButtonKind = Literal["callback", "link", "web_app", "request_contact", "clipboard"]
 
 # Лимиты MAX: ≤7 кнопок в ряду (для link/open_app/request_* — ≤3), рядов ≤30.
 MAX_BUTTONS_PER_ROW = 7
@@ -37,6 +38,7 @@ class ButtonSpec:
     payload: dict = field(default_factory=dict)   # для callback
     url: str = ""                                  # для link
     app_path: str = ""                             # для web_app/open_app
+    copy_text: str = ""                            # для clipboard
 
     def callback_data(self) -> str:
         """Компактный callback_data для TG с проверкой лимита 64 байта."""
@@ -63,7 +65,7 @@ def validate_rows(rows: list[list[ButtonSpec]]) -> None:
         interactive = [b for b in row if b.kind != "callback"]
         if len(interactive) > MAX_INTERACTIVE_PER_ROW:
             raise ButtonError(
-                f"интерактивных (link/web_app/request_contact) в ряду "
+                f"интерактивных (link/web_app/request_contact/clipboard) в ряду "
                 f"{len(interactive)} > {MAX_INTERACTIVE_PER_ROW}"
             )
 

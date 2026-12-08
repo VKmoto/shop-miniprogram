@@ -13,6 +13,8 @@ def test_all_expected_tables_present():
         "order_messages",
         "carts", "cart_items", "payment_details", "settings", "contact_grants",
         "order_contacts", "promo_messages", "miniapp_attempts",
+        # одноразовые коды входа в браузерную версию (выдаёт бот)
+        "web_login_codes",
     }
     assert set(Base.metadata.tables) == expected
 

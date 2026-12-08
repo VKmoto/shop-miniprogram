@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 
+from shop import config
 from shop.bot.owner_handlers import _full_number  # noqa: F401  (переиспользуем хелпер номера)
 from shop.db import account_repo
 from shop.kit.i18n import status_label, t
@@ -29,6 +30,9 @@ logger = logging.getLogger("shop.bot")
 _ME_CACHE: dict[str, tuple[str, str]] = {}
 
 ACTION_MINE = "mine"
+# Вход в браузерную версию: кнопка есть ТОЛЬКО в MAX — она нужна людям, у которых
+# нет доступа к Telegram (в браузере telegram.org часто заблокирован).
+ACTION_WEBLOGIN = "weblogin"
 
 
 async def _get_me_cached(api) -> tuple[str, str]:
@@ -58,7 +62,15 @@ async def build_greeting_buttons(api) -> list[list[ButtonSpec]]:
         kind="callback", text=t("app.my_orders_button"), payload={"a": ACTION_MINE}
     )
     # web_app — 1 «интерактивная» (лимит MAX ≤3 в ряду), callback не считается.
-    return [[shop_btn, mine_btn]]
+    rows = [[shop_btn, mine_btn]]
+    # Кнопка входа в браузере — только MAX: она нужна тем, у кого нет Telegram
+    # (в браузере telegram.org недоступен). В Telegram это лишнее.
+    if getattr(api, "platform", "") == "max":
+        rows.append([ButtonSpec(
+            kind="callback", text=t("app.web_login_button"),
+            payload={"a": ACTION_WEBLOGIN},
+        )])
+    return rows
 
 
 async def _send_greeting(api, upd) -> None:
@@ -81,7 +93,10 @@ async def handle_started(api, upd, *, database) -> None:
 
 
 async def handle_message(api, upd, *, database) -> None:
-    """Текстовое сообщение / /start: то же приветствие-витрина."""
+    """Текстовое сообщение / /start: то же приветствие-витрина.
+
+    Никаких текстовых команд: всё делается кнопками (решение владелицы).
+    """
     await _send_greeting(api, upd)
 
 
@@ -102,10 +117,46 @@ def build_my_orders_text(orders: list[dict]) -> str:
     return "\n".join(lines)
 
 
+async def _send_web_login_code(api, upd, *, database) -> None:
+    """Прислать код входа в браузер по кнопке «Войти с компьютера».
+
+    Почему через бота: страница /web не может опереться на telegram.org (в РФ он
+    часто недоступен), а бот живёт в мессенджере, который у человека работает.
+    Код идёт отдельным сообщением с кнопкой «Скопировать код» — один тап, и он в
+    буфере обмена; на странице останется нажать «Вставить».
+    """
+    from shop.services import web_login as web_login_svc
+
+    if not upd.chat_id:
+        logger.warning("login: пустой chat_id для %s user=%s", upd.platform, upd.user_id)
+        return
+    async with database.session() as session:
+        account = await account_repo.upsert_account(
+            session, platform=upd.platform, external_id=str(upd.user_id),
+        )
+        code = await web_login_svc.issue_code(session, int(account.id))
+    base = (config.WEBHOOK_URL or "").rstrip("/")
+    url = f"{base}/web/" if base else "/web/"
+    text = (
+        f"{t('web_login.title')}\n\n"
+        f"{t('web_login.code_line', code=code)}\n"
+        f"{t('web_login.ttl', minutes=web_login_svc.CODE_TTL_MIN)}\n\n"
+        f"{t('web_login.howto', url=url)}"
+    )
+    buttons = [[ButtonSpec(
+        kind="clipboard", text=t("web_login.copy_button"), copy_text=code,
+    )]]
+    await api.send_text(upd.chat_id, text, buttons)
+
+
 async def handle_buyer_callback(api, upd, *, database) -> None:
-    """Callback покупателя: «Мои заказы» (a=="mine")."""
+    """Callback покупателя: «Мои заказы» или «Войти с компьютера» (код)."""
     data = upd.data or {}
     action = str(data.get("a") or "")
+
+    if action == ACTION_WEBLOGIN:
+        await _send_web_login_code(api, upd, database=database)
+        return
 
     if action != ACTION_MINE:
         await api.answer_callback(upd.callback_id, notification=t("orders.unknown_command"))

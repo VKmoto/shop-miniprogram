@@ -1,21 +1,17 @@
 {
   "app.shop_button": "🛍 Open shop",
   "app.my_orders_button": "📦 My orders",
-
   "greeting.text": "Hello!\nHoney, herbs, pastila, chocolate.\nOpen the shop to place an order.",
-
   "orders.none": "You have no orders yet. Take a look at the shop 🍯",
   "orders.list_header": "📦 Your orders:",
   "orders.list_line": "• {number} — {label} — {total} ₽",
   "orders.unknown_command": "No such command",
-
   "status.new": "New",
   "status.approved": "Approved",
   "status.assembling": "Assembling",
   "status.shipped": "Shipped",
   "status.completed": "Completed",
   "status.cancelled": "Cancelled",
-
   "owner.notif_approved": "Order approved",
   "owner.notif_rejected": "Order cancelled",
   "owner.notif_status": "Status: {label}",
@@ -25,7 +21,6 @@
   "owner.order_not_found": "Order not found",
   "owner.illegal_transition": "Not allowed: {reason}",
   "owner.error": "Error: {reason}",
-
   "notify.new_order": "🆕 New order {number}",
   "notify.open_chat_button": "💬 Open chat",
   "notify.replied_owner": "💬 New reply in the chat for order {number}",
@@ -42,13 +37,11 @@
   "chat.payment_header": "💳 Payment details",
   "chat.owner_placeholder": "Seller",
   "chat.buyer_placeholder": "Buyer",
-
   "buyer.contact_title": "Buyer: {value}",
   "buyer.contact_title_bare": "Buyer",
   "buyer.profile_line": "Profile: {link}",
   "buyer.contact_not_found": "Buyer contacts not found",
   "buyer.contact_shown": "Buyer contacts",
-
   "reminder.title": "⏳ You have not replied to the order",
   "reminder.since": "⌛ Since the last message: {days} {unit}",
   "reminder.since_hours": "⌛ Since the buyer's last message: {hours} {unit}",
@@ -58,6 +51,11 @@
   "unit.hour.one": "hour",
   "unit.hour.few": "hours",
   "unit.hour.many": "hours",
-
-  "promo.default_text": "🍯 Take a look at our healthy-food shop!\nHoney, dried herbs, pastila and chocolate of our own production — press the button below and place an order."
+  "promo.default_text": "🍯 Take a look at our healthy-food shop!\nHoney, dried herbs, pastila and chocolate of our own production — press the button below and place an order.",
+  "app.web_login_button": "💻 Log in on desktop",
+  "web_login.title": "Log in to the store on desktop",
+  "web_login.code_line": "Code: {code}",
+  "web_login.ttl": "The code is valid for {minutes} minutes and works once.",
+  "web_login.howto": "1. Tap “Copy code” below — the code goes to your clipboard.\n2. Open {url} on your computer\n3. Paste the code into “Code from the bot” and tap “Log in”.",
+  "web_login.copy_button": "Copy code"
 }

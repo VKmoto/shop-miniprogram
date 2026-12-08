@@ -1,21 +1,17 @@
 {
   "app.shop_button": "🛍 Открыть магазин",
   "app.my_orders_button": "📦 Мои заказы",
-
   "greeting.text": "Здравствуйте!\nМёд, травы, пастила, шоколад.\nОткройте магазин, чтобы сделать заказ.",
-
   "orders.none": "У вас пока нет заказов. Загляните в магазин 🍯",
   "orders.list_header": "📦 Ваши заказы:",
   "orders.list_line": "• {number} — {label} — {total} ₽",
   "orders.unknown_command": "Нет такой команды",
-
   "status.new": "Новый",
   "status.approved": "Одобрен",
   "status.assembling": "Собирается",
   "status.shipped": "Отправлен",
   "status.completed": "Выполнен",
   "status.cancelled": "Отменён",
-
   "owner.notif_approved": "Заказ одобрен",
   "owner.notif_rejected": "Заказ отменён",
   "owner.notif_status": "Статус: {label}",
@@ -25,7 +21,6 @@
   "owner.order_not_found": "Заказ не найден",
   "owner.illegal_transition": "Нельзя: {reason}",
   "owner.error": "Ошибка: {reason}",
-
   "notify.new_order": "🆕 Новый заказ {number}",
   "notify.open_chat_button": "💬 Открыть чат",
   "notify.replied_owner": "💬 Ответили в чате по заказу {number}",
@@ -42,13 +37,11 @@
   "chat.payment_header": "💳 Реквизиты для оплаты",
   "chat.owner_placeholder": "Владелица",
   "chat.buyer_placeholder": "Покупатель",
-
   "buyer.contact_title": "Покупатель: {value}",
   "buyer.contact_title_bare": "Покупатель",
   "buyer.profile_line": "Профиль: {link}",
   "buyer.contact_not_found": "Контакты покупателя не найдены",
   "buyer.contact_shown": "Контакты покупателя",
-
   "reminder.title": "⏳ Вы не ответили на заказ",
   "reminder.since": "⌛ С последнего сообщения: {days} {unit}",
   "reminder.since_hours": "⌛ С последнего сообщения покупателя: {hours} {unit}",
@@ -58,6 +51,11 @@
   "unit.hour.one": "час",
   "unit.hour.few": "часа",
   "unit.hour.many": "часов",
-
-  "promo.default_text": "🍯 Загляните в лавку здоровой еды!\nМёд, сушёные травы, пастила и шоколад собственного производства — жмём кнопку ниже и оформляем заказ."
+  "promo.default_text": "🍯 Загляните в лавку здоровой еды!\nМёд, сушёные травы, пастила и шоколад собственного производства — жмём кнопку ниже и оформляем заказ.",
+  "app.web_login_button": "💻 Войти с компьютера",
+  "web_login.title": "Вход в магазин с компьютера",
+  "web_login.code_line": "Код: {code}",
+  "web_login.ttl": "Код действует {minutes} минут и срабатывает один раз.",
+  "web_login.howto": "1. Нажмите «Скопировать код» ниже — код попадёт в буфер обмена.\n2. Откройте на компьютере {url}\n3. Вставьте код в поле «Код из бота» и нажмите «Войти».",
+  "web_login.copy_button": "Скопировать код"
 }

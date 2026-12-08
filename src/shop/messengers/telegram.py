@@ -54,6 +54,11 @@ def _markup(rows: list[list[ButtonSpec]]) -> InlineKeyboardMarkup:
                 line.append(InlineKeyboardButton(text=b.text, web_app=WebAppInfo(url=url)))
             elif b.kind == "request_contact":
                 line.append(InlineKeyboardButton(text=b.text, request_contact=True))
+            elif b.kind == "clipboard":
+                # Кнопка «скопировать текст» придумана для MAX (вход с компьютера
+                # нужен людям без Telegram). В Telegram её не используем: молча
+                # пропускаем, чтобы не отправить клавиатуру с пустым рядом.
+                continue
         kb_rows.append(line)
     return InlineKeyboardMarkup(inline_keyboard=kb_rows)
 

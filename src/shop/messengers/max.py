@@ -78,6 +78,12 @@ def _attachment_for(rows: list[list[ButtonSpec]]) -> dict:
                     )
             elif b.kind == "request_contact":
                 line.append({"type": "request_contact", "text": b.text})
+            elif b.kind == "clipboard":
+                # MAX копирует payload в буфер по тапу (docs: тип clipboard)
+                line.append({
+                    "type": "clipboard", "text": b.text,
+                    "payload": b.copy_text or b.payload.get("text", ""),
+                })
         buttons.append(line)
     return {"type": "inline_keyboard", "payload": {"buttons": buttons}}
 
@@ -116,9 +122,18 @@ def normalize_max_update(raw: dict) -> Optional[NormalizedUpdate]:
             chat_ref = f"u:{user_id}"
         else:
             chat_ref = ""
+        text = str(body.get("text") or "")
+        # «/start» — тот же старт, что кнопка «Начать»: MAX не всегда присылает
+        # отдельное событие bot_started, и приветствие иначе не появлялось.
+        if text.strip().lower() in ("/start", "start", "начать"):
+            return NormalizedUpdate(
+                kind="started", platform="max",
+                chat_id=chat_ref, user_id=user_id,
+                is_owner=bool(user_id) and user_id == str(MAX_OWNER_ID),
+            )
         return NormalizedUpdate(
             kind="message", platform="max", chat_id=chat_ref, user_id=user_id,
-            text=body.get("text", "") or "", message_id=str(body.get("mid") or ""),
+            text=text, message_id=str(body.get("mid") or ""),
             is_owner=bool(user_id) and user_id == str(MAX_OWNER_ID),
         )
     if ev == "message_callback":
