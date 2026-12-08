@@ -483,12 +483,14 @@ async def remove_order_item(session: AsyncSession, order: Order, item_id: int) -
 
 async def _note_change(session: AsyncSession, order: Order, what: str) -> None:
     """Системное сообщение в чат заказа: покупатель видит, что заказ изменился."""
+    from shop.db import chat_repo
+
     text = (
         "Заказ изменён\n"
         f"• {what}\n"
         f"Итого: {_money_text(order.total)} ₽"
     )
-    await chat_svc.add_message(
+    await chat_repo.add_message(
         session, order.id, author="owner", text=text, is_system=True,
     )
 

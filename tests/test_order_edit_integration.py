@@ -122,7 +122,9 @@ async def test_cannot_edit_shipped_order(client):
         json={"product_id": bread, "qty": 1}, headers=_hdr(OWNER),
     )
     assert r.status == 400
-    assert "до отправки" in (await r.text())
+    # сообщение в JSON приходит с \u-экранированием, поэтому сравниваем по смыслу
+    body = await r.json()
+    assert "до отправки" in body["error"]["message"]
 
 
 async def test_order_change_is_visible_in_chat_as_system_message(client):
