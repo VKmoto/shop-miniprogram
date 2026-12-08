@@ -1,4 +1,4 @@
-import { useRef, useState, type TouchEvent } from "react";
+import { useRef, useState, type CSSProperties, type TouchEvent } from "react";
 import { ShoppingBag } from "@phosphor-icons/react";
 import { formatMoney } from "../lib/format";
 import { hapticImpact } from "../lib/host";
@@ -28,9 +28,13 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
   const [failed, setFailed] = useState<string[]>([]);
   const startX = useRef<number | null>(null);
   const swiped = useRef(false);
+  // Сдвиг ленты во время перетаскивания (px). 0 — лента стоит на слайде index.
+  const [drag, setDrag] = useState(0);
+  const [dragging, setDragging] = useState(false);
 
   const shown = slides.filter((s) => !failed.includes(s));
-  const src = shown[Math.min(index, Math.max(shown.length - 1, 0))];
+  // если какое-то фото не открылось, список короче — не уезжаем в пустоту
+  const current = Math.min(index, Math.max(shown.length - 1, 0));
 
   const go = (delta: number) => {
     if (shown.length < 2) return;
@@ -41,17 +45,43 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
   const onTouchStart = (e: TouchEvent) => {
     startX.current = e.touches[0]?.clientX ?? null;
     swiped.current = false;
+    setDragging(true);
+  };
+
+  const onTouchMove = (e: TouchEvent) => {
+    const start = startX.current;
+    if (start === null) return;
+    const now = e.touches[0]?.clientX ?? start;
+    // «резинка»: за краями ленты сдвиг идёт вполсилы
+    const atEdge =
+      (index === 0 && now > start) ||
+      (index === shown.length - 1 && now < start);
+    setDrag((now - start) * (atEdge ? 0.35 : 1));
   };
 
   const onTouchEnd = (e: TouchEvent) => {
     const start = startX.current;
     startX.current = null;
+    setDragging(false);
+    setDrag(0);
     if (start === null) return;
     const end = e.changedTouches[0]?.clientX ?? start;
     const dx = end - start;
     if (Math.abs(dx) < 30) return;      // это тап, а не свайп
     swiped.current = true;
     go(dx < 0 ? 1 : -1);
+  };
+
+  // Лента слайдов: translate(-index*100% + drag). CSS-transition даёт плавный
+  // «уезд» одной фотографии и приезд следующей; во время перетаскивания
+  // transition выключен, чтобы лента шла точно за пальцем.
+  const trackStyle: CSSProperties = {
+    display: "flex",
+    width: "100%",
+    height: "100%",
+    transform: `translateX(calc(${-current * 100}% + ${drag}px))`,
+    transition: dragging ? "none" : "transform 320ms cubic-bezier(0.22, 0.61, 0.36, 1)",
+    willChange: "transform",
   };
 
   return (
@@ -81,18 +111,47 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
           display: "block",
           cursor: "pointer",
           position: "relative",
+          overflow: "hidden",
+          touchAction: "pan-y",   // вертикальную прокрутку страницы не ломаем
         }}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
       >
-        {src ? (
-          <img
-            src={src}
-            alt=""
-            loading="lazy"
-            onTouchStart={onTouchStart}
-            onTouchEnd={onTouchEnd}
-            onError={() => setFailed((prev) => (prev.includes(src) ? prev : [...prev, src]))}
-            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-          />
+        {shown.length > 0 ? (
+          <div style={trackStyle}>
+            {shown.map((s, i) => (
+              <div
+                key={s}
+                style={{
+                  flex: "0 0 100%",
+                  width: "100%",
+                  height: "100%",
+                  position: "relative",
+                }}
+              >
+                <img
+                  src={s}
+                  alt=""
+                  loading="lazy"
+                  draggable={false}
+                  onError={() => setFailed((prev) => (prev.includes(s) ? prev : [...prev, s]))}
+                  style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                />
+                {/* тонкий разделитель между фотографиями ленты */}
+                {i < shown.length - 1 ? (
+                  <span
+                    aria-hidden
+                    style={{
+                      position: "absolute", right: 0, top: 0, bottom: 0, width: 1,
+                      background: "rgba(255,255,255,0.7)",
+                      boxShadow: "0 0 4px rgba(0,0,0,0.25)",
+                    }}
+                  />
+                ) : null}
+              </div>
+            ))}
+          </div>
         ) : (
           <div
             style={{
@@ -123,7 +182,7 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
                 key={s}
                 style={{
                   width: 6, height: 6, borderRadius: "50%",
-                  background: i === index ? "var(--primary)" : "rgba(255,255,255,0.75)",
+                  background: i === current ? "var(--primary)" : "rgba(255,255,255,0.75)",
                   boxShadow: "0 0 2px rgba(0,0,0,0.4)",
                 }}
               />
