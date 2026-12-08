@@ -1,6 +1,9 @@
 """Фасовки сквозь поток: товар → фасовки → корзина → заказ (реальные API+Postgres)."""
 from __future__ import annotations
 
+import urllib.parse
+from urllib.parse import quote
+
 import pytest
 import pytest_asyncio
 from aiohttp.test_utils import TestClient, TestServer
@@ -77,7 +80,7 @@ async def test_cart_accepts_two_variants_of_same_product(client):
     # 2 × 350 + 1 × 2800
     assert cart["total"] == "3500.00"
     labels = sorted(i["variant_label"] for i in cart["items"])
-    assert labels == ["100 г", "1 кг"]
+    assert labels == sorted(["100 г", "1 кг"])
 
 
 async def test_checkout_keeps_variant_in_snapshot(client):
@@ -94,7 +97,8 @@ async def test_checkout_keeps_variant_in_snapshot(client):
     assert r.status == 200, await r.text()
     number = (await r.json())["order_number"]
 
-    r = await client.get(f"/api/owner/orders/{number}", headers=_hdr(OWNER))
+    r = await client.get(f"/api/owner/orders/{quote(number, safe='')}",
+                         headers=_hdr(OWNER))
     order = await r.json()
     titles = sorted(i["title_snap"] for i in order["items"])
     assert titles == ["Шоколад ручной работы · 1 кг", "Шоколад ручной работы · 100 г"]
