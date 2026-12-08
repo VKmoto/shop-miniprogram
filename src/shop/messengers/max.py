@@ -144,9 +144,15 @@ def normalize_max_update(raw: dict) -> Optional[NormalizedUpdate]:
         user_id = str(cb_user.get("user_id") or cb.get("user_id") or "")
         msg = raw.get("message", {}) or {}
         recipient = msg.get("recipient", {}) or {}
-        chat_id = str(recipient.get("chat_id") or "")
-        if not chat_id and user_id:
+        # В диалоге recipient.chat_id — идентификатор диалога, а писать надо
+        # пользователю (как и в message_created), иначе MAX отвечает ошибкой и
+        # кнопка «выглядит нерабочей».
+        if (recipient.get("chat_type") == "dialog") and user_id:
             chat_id = f"u:{user_id}"
+        else:
+            chat_id = str(recipient.get("chat_id") or "")
+            if not chat_id and user_id:
+                chat_id = f"u:{user_id}"
         return NormalizedUpdate(
             kind="callback", platform="max",
             chat_id=chat_id, user_id=user_id,

@@ -121,6 +121,29 @@ def test_max_normalize_callback_json_payload():
     assert upd.user_id == "1001" and upd.chat_id == "5"
 
 
+def test_max_callback_in_dialog_targets_user_not_dialog_id():
+    """В диалоге нажатие кнопки должно вести в ЛИЧНЫЙ диалог пользователя.
+
+    Прод-баг: кнопка «Войти с компьютера» «визуально не работала» — ответ уходил
+    по recipient.chat_id (id диалога), а не пользователю, и MAX отклонял отправку.
+    """
+    from shop.messengers.max import MaxAdapter
+
+    adapter = MaxAdapter.__new__(MaxAdapter)
+    raw = {
+        "update_type": "message_callback",
+        "callback": {"callback_id": "c1", "user": {"user_id": 115030210},
+                     "payload": '{"a":"weblogin"}'},
+        "message": {"recipient": {"chat_type": "dialog", "chat_id": 589823201,
+                                  "user_id": 115030210},
+                    "body": {"mid": "m1"}},
+    }
+    upd = adapter.normalize_update(raw)
+    assert upd.chat_id == "u:115030210"
+    assert upd.user_id == "115030210"
+    assert upd.data == {"a": "weblogin"}
+
+
 def test_max_normalize_callback_broken_payload_no_crash():
     from shop.messengers.max import MaxAdapter
 
