@@ -310,10 +310,10 @@ class Cart(Base):
 
 class CartItem(Base):
     __tablename__ = "cart_items"
-    # Уникальность позиции — по «товар + фасовка»: один товар может лежать в
-    # корзине несколькими фасовками. Проверяем в репозитории (NULL в UNIQUE
-    # в Postgres считается разным, поэтому полагаться на ограничение нельзя).
-    __table_args__ = (UniqueConstraint("cart_id", "product_id", name="uq_cart_product"),)
+    # Один товар может лежать в корзине несколькими фасовками, поэтому уникального
+    # ключа «cart + product» больше нет: позицию определяет пара
+    # (product_id, variant_id), а дубли предотвращает репозиторий.
+    __table_args__ = (Index("ix_cart_items_cart_product", "cart_id", "product_id"),)
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     cart_id: Mapped[int] = mapped_column(ForeignKey("carts.id", ondelete="CASCADE"), index=True)
