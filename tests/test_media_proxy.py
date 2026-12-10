@@ -271,6 +271,39 @@ async def test_fetch_media_max_photo_heal_failure_returns_none():
     assert await fetch_media_bytes(deps, 22, platform="max") is None
 
 
+async def test_fetch_media_max_video_without_url_self_heals(monkeypatch):
+    """Видео, загруженное до появления mid: /videos не дал ссылку — публикуем
+    ролик в диалог владелицы и находим ссылку через GET /messages."""
+    import shop.db.media_repo as media_repo_mod
+
+    row = media_row(id=31, kind="video", max_token=MAX_TOK)
+    db = FakeDatabase({31: row})
+    saved: dict = {}
+
+    async def fake_set_ids(session, media_id, **kw):
+        saved.update({"id": media_id, **kw})
+
+    monkeypatch.setattr(media_repo_mod, "set_ids_for", fake_set_ids)
+
+    class Client:
+        async def send_video_message(self, user_id, filename, token):
+            # реальный ответ MAX: {"message": {"body": {"mid": ...}}}
+            return {"message": {"body": {"mid": "m31"}}}
+
+    async def fake_fetch_max(client, token, *, message_ids=None, kind="photo"):
+        # до появления mid ссылки нет; после — находится
+        return "https://v.example/v.mp4" if message_ids else None
+
+    monkeypatch.setattr(
+        "shop.bot.notify.owner_chat_id", lambda platform: "u:115030210", raising=False
+    )
+    deps = MediaDeps(database=db, max_client=Client(), fetch_max=fake_fetch_max)
+    result = await fetch_media_bytes(deps, 31, platform="max")
+    assert isinstance(result, RedirectInfo)
+    assert result.url.startswith("https://")
+    assert saved == {"id": 31, "messenger_mid": "m31"}
+
+
 async def test_deps_from_app_dict_like():
     """aiohttp-приложение (dict) с app['media_deps'] тоже принимается."""
     db = FakeDatabase({8: media_row(id=8, tg_file_id=TG_ID)})

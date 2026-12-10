@@ -102,11 +102,24 @@ function EditBody({
   };
 
   const upload = async (file: File) => {
+    // Проверяем размер до отправки: иначе телефон будет долго грузить файл,
+    // а сервер всё равно откажет (и человек увидит непонятную ошибку).
+    const video = file.type.startsWith("video/");
+    const limitMb = video ? 50 : 10;
+    if (file.size > limitMb * 1024 * 1024) {
+      hapticNotify("error");
+      alert(
+        `${video ? "Видео" : "Фото"} весит ${(file.size / 1024 / 1024).toFixed(1)} МБ, ` +
+        `а можно до ${limitMb} МБ. Сожмите файл или снимите короче.`,
+      );
+      if (fileRef.current) fileRef.current.value = "";
+      return;
+    }
     setBusy(true);
     try {
       await api.ownerUploadMedia(id, file);
       hapticNotify("success");
-      showToast("Фото добавлено");
+      showToast(video ? "Видео добавлено" : "Фото добавлено");
       onSaved();
     } catch (e) {
       hapticNotify("error");

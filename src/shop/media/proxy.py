@@ -325,6 +325,46 @@ async def _heal_max_mid(deps: "MediaDeps", media_id: int, token: str) -> Optiona
         return None
 
 
+async def _heal_max_video_mid(
+    deps: "MediaDeps", media_id: int, token: str
+) -> Optional[str]:
+    """Self-heal для ВИДЕО: опубликовать ролик в диалог владелицы и запомнить mid.
+
+    Нужно, если `GET /videos/{token}` ссылку не отдал (так бывает у видео,
+    загруженных до появления этого пути): по mid прокси найдёт ссылку через
+    GET /messages, как у фото. Одна попытка на строку за процесс.
+    """
+    if media_id in _heal_attempted:
+        return None
+    _heal_attempted.add(media_id)
+    sender = getattr(deps.max_client, "send_video_message", None)
+    if not callable(sender):
+        return None
+    try:
+        from shop.bot.notify import owner_chat_id
+        from shop.messengers.max import extract_message_id
+
+        uid = str(owner_chat_id("max")).removeprefix("u:")
+        if not uid.isdigit():
+            return None
+        resp = await sender(int(uid), "видео товара", token)
+        mid = extract_message_id(resp) or ""
+        if not mid:
+            return None
+        from shop.db import media_repo
+
+        async with deps.database.session() as session:
+            await media_repo.set_ids_for(session, media_id, messenger_mid=mid)
+        logger.info(
+            "медиа %s: создано сообщение-носитель (mid=%s) — видео восстановлено",
+            media_id, mid,
+        )
+        return mid
+    except Exception:  # noqa: BLE001 — восстановление не должно ломать показ
+        logger.exception("медиа %s: не удалось восстановить видео", media_id)
+        return None
+
+
 async def fetch_media_bytes(
     app_or_deps: Any,
     media_id: int,
@@ -396,24 +436,36 @@ async def fetch_media_bytes(
         # внутри fetch_max_url: сначала messages, потом videos (на фото-токен
         # /videos отвечает 400 «Invalid video token»).
         mid = getattr(media, "messenger_mid", None)
-        if not mid and getattr(media, "kind", "photo") == "photo":
+        kind = getattr(media, "kind", "photo")
+        if not mid and kind == "photo":
             mid = await _heal_max_mid(deps, media_id, token)
         ids = [str(mid)] if mid else (message_ids or [])
         try:
             url = await deps.fetch_max(
-                deps.max_client, token, message_ids=ids,
-                kind=getattr(media, "kind", "photo"),
+                deps.max_client, token, message_ids=ids, kind=kind,
             )
         except Exception:
             url = None
+        if not url and kind == "video":
+            # Видео, загруженное до появления «сообщения-носителя»: GET /videos
+            # ссылку не отдал. Восстанавливаем через диалог владелицы — ролик
+            # начнёт показываться без повторной загрузки.
+            mid = await _heal_max_video_mid(deps, media_id, token)
+            if mid:
+                try:
+                    url = await deps.fetch_max(
+                        deps.max_client, token, message_ids=[str(mid)], kind=kind,
+                    )
+                except Exception:
+                    url = None
         if not url:
-            # Без mid ссылку не достать: фото загружено до появления колонки или
+            # Без mid ссылку не достать: медиа загружено до появления колонки или
             # сообщение-носитель не создалось. Пишем причину — иначе 404 в
             # мини-аппе ничем не объяснить (реальный инцидент с фото товара).
             logger.warning(
-                "медиа %s: не удалось получить ссылку MAX (mid=%s, токен %s симв.) — "
-                "фото нужно загрузить заново",
-                media_id, mid or "нет", len(token),
+                "медиа %s: не удалось получить ссылку MAX (mid=%s, токен %s симв., %s) — "
+                "нужно загрузить заново",
+                media_id, mid or "нет", len(token), kind,
             )
             return None
         return RedirectInfo(url=url)

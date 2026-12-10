@@ -70,11 +70,19 @@ async function request<T>(
   if (!response.ok) {
     const errObj = (data as { error?: { code?: string; message?: string } })?.error;
     const status = response.status;
+    // Понятные причины вместо «Не получилось»: сервер не всегда отвечает JSON
+    // (например, 413 от aiohttp приходит простым текстом).
+    const byStatus: Record<number, string> = {
+      401: "Нужно открыть из мессенджера",
+      403: "Нет доступа",
+      413: "Файл слишком большой: видео — до 50 МБ, фото — до 10 МБ",
+      503: "Магазин перезагружается, попробуйте через минуту",
+      504: "Сервер не ответил вовремя, попробуйте ещё раз",
+    };
     const message =
       errObj?.message ??
-      (status === 401
-        ? "Нужно открыть из мессенджера"
-        : "Не получилось. Попробуйте ещё раз");
+      byStatus[status] ??
+      "Не получилось. Попробуйте ещё раз";
     throw new ApiRequestError(message, errObj?.code ?? "error", status);
   }
 

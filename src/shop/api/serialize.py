@@ -160,8 +160,9 @@ def catalog_product(p: Product) -> dict:
         "price": money(min_price if min_price is not None else p.price),
         "has_variants": min_price is not None,
         "category_id": "" if p.category_id is None else str(p.category_id),
-        # обложка — только фото: <img> не покажет mp4, видео живёт в карточке
-        "media": [m for m in _all_media(p) if m["kind"] == "photo"][:5],
+        # обложка = первое медиа (фото или видео): видео карточка умеет
+        # показывать первым кадром, иначе ролик «пропадал» из каталога
+        "media": _all_media(p)[:5],
     }
 
 

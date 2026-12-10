@@ -1,5 +1,5 @@
 import { useRef, useState, type CSSProperties, type TouchEvent } from "react";
-import { ShoppingBag } from "@phosphor-icons/react";
+import { ShoppingBag, PlayCircle } from "@phosphor-icons/react";
 import { formatMoney } from "../lib/format";
 import { hapticImpact } from "../lib/host";
 import type { CatalogProduct } from "../lib/types";
@@ -12,12 +12,22 @@ interface ProductCardProps {
   disabled?: boolean;
 }
 
-/** Обложка = первое фото из списка (фото товара + фасовок).
-    Если фото несколько — по обложке можно свайпать (карусель). */
-function slideList(product: CatalogProduct): string[] {
+/** Обложка = первое медиа из списка (фото товара + фото/видео фасовок).
+    Если медиа несколько — по обложке можно свайпать (карусель). */
+interface Slide {
+  id: string;
+  url: string;
+  kind: "photo" | "video";
+}
+
+function slideList(product: CatalogProduct): Slide[] {
   return (product.media ?? [])
-    .map((m) => m.thumbnail_url || `/media/${m.id}`)
-    .filter(Boolean)
+    .map((m) => ({
+      id: m.id,
+      url: m.thumbnail_url || `/media/${m.id}`,
+      kind: m.kind === "video" ? ("video" as const) : ("photo" as const),
+    }))
+    .filter((s) => Boolean(s.url))
     .slice(0, 5);
 }
 
@@ -122,7 +132,7 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
           <div style={trackStyle}>
             {shown.map((s, i) => (
               <div
-                key={s}
+                key={s.id}
                 style={{
                   flex: "0 0 100%",
                   width: "100%",
@@ -130,15 +140,43 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
                   position: "relative",
                 }}
               >
-                <img
-                  src={s}
-                  alt=""
-                  loading="lazy"
-                  draggable={false}
-                  onError={() => setFailed((prev) => (prev.includes(s) ? prev : [...prev, s]))}
-                  style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                />
-                {/* тонкий разделитель между фотографиями ленты */}
+                {s.kind === "video" ? (
+                  // Видео-обложка: показываем первый кадр (preload=metadata),
+                  // звук выключен и без автозапуска — в каталоге это картинка
+                  // с значком «плей», а не плеер.
+                  <>
+                    <video
+                      src={`${s.url}#t=0.1`}
+                      muted
+                      playsInline
+                      preload="metadata"
+                      draggable={false}
+                      onError={() => setFailed((prev) => (prev.includes(s.id) ? prev : [...prev, s.id]))}
+                      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                    />
+                    <span
+                      aria-hidden
+                      style={{
+                        position: "absolute", right: 8, top: 8,
+                        width: 28, height: 28, borderRadius: "50%",
+                        background: "rgba(0,0,0,0.5)", color: "#fff",
+                        display: "flex", alignItems: "center", justifyContent: "center",
+                      }}
+                    >
+                      <PlayCircle size={18} weight="fill" />
+                    </span>
+                  </>
+                ) : (
+                  <img
+                    src={s.url}
+                    alt=""
+                    loading="lazy"
+                    draggable={false}
+                    onError={() => setFailed((prev) => (prev.includes(s.id) ? prev : [...prev, s.id]))}
+                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                  />
+                )}
+                {/* тонкий разделитель между кадрами ленты */}
                 {i < shown.length - 1 ? (
                   <span
                     aria-hidden
@@ -179,7 +217,7 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
           >
             {shown.map((s, i) => (
               <span
-                key={s}
+                key={s.id}
                 style={{
                   width: 6, height: 6, borderRadius: "50%",
                   background: i === current ? "var(--primary)" : "rgba(255,255,255,0.75)",

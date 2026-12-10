@@ -1435,6 +1435,18 @@ async def owner_upload_media(request: web.Request) -> web.Response:
         return _err(400, "media", str(exc))
     except LookupError as exc:
         return _err(404, "not_found", str(exc))
+    except NotImplementedError:
+        return _err(
+            400, "media",
+            "Этот мессенджер не принимает такой тип файла. Попробуйте фото "
+            "или пришлите файл другого формата.",
+        )
+    except Exception as exc:  # noqa: BLE001 — владелица должна видеть причину
+        logger.exception("медиа: загрузка %s (%s) не удалась", filename, kind)
+        return _err(
+            400, "media",
+            f"Не удалось загрузить {kind}: {exc}. Проверьте формат и размер файла.",
+        )
     return web.json_response(info)
 
 

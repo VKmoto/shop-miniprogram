@@ -77,7 +77,12 @@ def _media(mid, kind="photo"):
     return SimpleNamespace(id=mid, kind=kind, is_broken=False, variant_id=None)
 
 
-def test_catalog_cover_skips_video():
+def test_catalog_cover_supports_video():
+    """Видео тоже попадает в обложку: карточка показывает первый кадр.
+
+    Раньше видео из каталога выкидывалось — и товар, у которого загрузили
+    только ролик, выглядел «без фото».
+    """
     from shop.api import serialize as S
 
     product = SimpleNamespace(
@@ -86,7 +91,7 @@ def test_catalog_cover_skips_video():
         media=[_media(1, "video"), _media(2, "photo")], variants=[],
     )
     card = S.catalog_product(product)
-    assert [m["id"] for m in card["media"]] == ["2"]
+    assert [(m["id"], m["kind"]) for m in card["media"]] == [("1", "video"), ("2", "photo")]
 
 
 def test_product_page_keeps_video():

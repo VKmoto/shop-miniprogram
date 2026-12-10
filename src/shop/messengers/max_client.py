@@ -364,6 +364,36 @@ class MaxAPI:
         }
         return await self._post_message_with_attachment_retry(user_id, body, filename)
 
+    async def send_video_message(self, user_id: int, filename: str, token: str) -> dict:
+        """Публикует видео в личный диалог и возвращает ответ POST /messages.
+
+        Нужно как запасной путь: обычно ссылку на ролик отдаёт GET /videos/{token},
+        но если MAX отвечает там ошибкой, спасает сообщение-носитель — по его mid
+        прокси достанет ссылку через GET /messages (как у фото).
+        """
+        body = {
+            "text": filename,
+            "attachments": [{"type": "video", "payload": {"token": token}}],
+        }
+        return await self._post_message_with_attachment_retry(user_id, body, filename)
+
+    async def get_video_url(self, token: str) -> Optional[str]:
+        """Ссылка на видео по токену (GET /videos/{token}); None — не отдал."""
+        resp = await self._request("GET", f"/videos/{token}")
+        if not isinstance(resp, dict) or resp.get("error"):
+            return None
+        for key in ("url", "videoUrl", "video_url"):
+            value = resp.get(key)
+            if isinstance(value, str) and value.startswith("http"):
+                return value
+        data = resp.get("data")
+        if isinstance(data, dict):
+            for key in ("url", "videoUrl", "video_url"):
+                value = data.get(key)
+                if isinstance(value, str) and value.startswith("http"):
+                    return value
+        return None
+
     async def get_messages_result(self, message_ids) -> dict:
         """Сырой ответ GET /messages — для диагностики (там видно текст ошибки)."""
         ids = [str(mid) for mid in (message_ids or []) if mid]

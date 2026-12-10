@@ -278,11 +278,27 @@ class MaxAdapter:
         """
         if kind == "video":
             # Видео: MAX отдаёт токен на шаге /uploads, а мини-апп показывает
-            # ролик через GET /videos/{token} — сообщение-носитель не нужно.
+            # ролик через GET /videos/{token}. Если этот эндпоинт ссылку не
+            # вернул — кладём сообщение-носитель в личный диалог владелицы,
+            # и прокси достанет ссылку через GET /messages (как у фото).
             payload = await self.client.upload_video(filename, data)
             if not payload or not payload.get("token"):
-                raise RuntimeError("MAX не вернул токен видео")
-            return MediaRef(kind="video", max_token=str(payload["token"]))
+                raise RuntimeError(
+                    "MAX не принял видео: не вернул токен загрузки. "
+                    "Проверьте формат (MP4/MOV/WEBM/MKV) и размер до 50 МБ."
+                )
+            token = str(payload["token"])
+            if await self.client.get_video_url(token):
+                return MediaRef(kind="video", max_token=token)
+            mid = ""
+            owner_chat = self._as_int(owner_chat_id[2:]) if owner_chat_id.startswith("u:") else self._as_int(owner_chat_id)
+            if owner_chat:
+                resp = await self.client.send_video_message(owner_chat, filename, token)
+                mid = extract_message_id(resp) or ""
+            logger.warning(
+                "MAX: видео %s показано через сообщение-носитель (mid=%r)", filename, mid,
+            )
+            return MediaRef(kind="video", max_token=token, messenger_mid=mid or None)
         if kind != "photo":
             raise NotImplementedError(f"медиа {kind!r} в MAX не поддерживается")
         payload = await self.client.upload_image(filename, data)
