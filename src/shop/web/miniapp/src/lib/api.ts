@@ -112,20 +112,20 @@ export async function uploadProductMedia(
     );
   }
 
+  // Сначала всегда пробуем прямую отправку в MAX (файл идёт с телефона на CDN
+  // MAX, наш сервер видит только запрос «дай ссылку»). Если платформа не MAX
+  // или CDN недоступен — падаем на обычные пути.
+  try {
+    return await uploadDirect(productId, file, kind, onProgress);
+  } catch {
+    /* MAX недоступен (Telegram / нет сети) — идём дальше */
+  }
+
   if (file.size <= SINGLE_UPLOAD_LIMIT) {
     onProgress?.(15);
     const res = await api.ownerUploadMedia(productId, file);
     onProgress?.(100);
     return res;
-  }
-
-  // Крупный файл: сначала пробуем отправить его напрямую в MAX (сервер даёт
-  // только одноразовую ссылку приёмника). Если MAX недоступен из этого
-  // окружения — грузим кусками через наш сервер, он сразу перешлёт файл.
-  try {
-    return await uploadDirect(productId, file, kind, onProgress);
-  } catch {
-    /* прямой путь не сработал — падаем в куски */
   }
 
   const started = await api.ownerUploadStart();

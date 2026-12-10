@@ -298,19 +298,13 @@ async def test_fetch_media_max_video_without_url_self_heals(monkeypatch):
         "shop.bot.notify.owner_chat_id", lambda platform: "u:115030210", raising=False
     )
 
-    async def fake_fetch_url(url):
-        # видео отдаём своими байтами (через редирект в вебвью не играло)
-        return b"\x00\x00\x00\x18ftypisom" + b"\x00" * 32
-
     deps = MediaDeps(
         database=db, max_client=Client(), fetch_max=fake_fetch_max,
-        fetch_url=fake_fetch_url,
     )
     result = await fetch_media_bytes(deps, 31, platform="max")
-    assert isinstance(result, tuple)
-    data, content_type = result
-    assert data.startswith(b"\x00\x00\x00\x18ftypisom")
-    assert content_type == "video/mp4"
+    # видео отдаём 302 на CDN — трафик идёт мимо нашего сервера
+    assert isinstance(result, RedirectInfo)
+    assert result.url.startswith("https://")
     assert saved == {"id": 31, "messenger_mid": "m31"}
 
 
@@ -427,6 +421,41 @@ async def test_fetch_max_url_photo_goes_to_messages_first():
     url = await fetch_max_url(FakeClient(), MAX_TOK, message_ids=["m1"])
     assert url == "https://fs.updatecdn.ru/img/9.jpg"
     assert calls == ["messages"]
+
+
+async def test_fetch_max_url_video_from_message_payload():
+    """Видео: url приходит в payload сообщения (токен может не совпадать).
+
+    Прод-баг: разбор смотрел только вложения типа image, поэтому ролик
+    «терялся» и плеер в мини-аппе оставался пустым.
+    """
+    class FakeClient:
+        async def get_messages(self, message_ids):
+            return [{"body": {"mid": "m1", "attachments": [
+                {"type": "video", "payload": {"token": "OTHER", "url": "https://v/x.mp4"}},
+            ]}}]
+
+    url = await fetch_max_url(FakeClient(), MAX_TOK, message_ids=["m1"], kind="video")
+    assert url == "https://v/x.mp4"
+
+
+async def test_fetch_max_url_video_single_message_fallback():
+    """Если списком url не пришёл — пробуем одиночное сообщение GET /messages/{id}."""
+    class FakeClient:
+        async def get_messages(self, message_ids):
+            return [{"body": {"mid": "m1", "attachments": [
+                {"type": "video", "payload": {"token": "OTHER"}},
+            ]}}]
+
+        async def _request(self, method, path):
+            if path == "/messages/m1":
+                return {"message": {"body": {"mid": "m1", "attachments": [
+                    {"type": "video", "payload": {"token": "OTHER", "url": "https://v/y.mp4"}},
+                ]}}}
+            return {"error": "not.found"}
+
+    url = await fetch_max_url(FakeClient(), MAX_TOK, message_ids=["m1"], kind="video")
+    assert url == "https://v/y.mp4"
 
 
 def test_max_messages_from_any_response_shape():

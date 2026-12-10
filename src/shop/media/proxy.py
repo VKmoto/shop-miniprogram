@@ -41,6 +41,10 @@ _tg_cache: dict[int, tuple[float, bytes, str]] = {}
 # за процесс: иначе каждый показ фото спамил бы чат владелицы).
 _heal_attempted: set[int] = set()
 
+# mid, которые мы восстановили в этом процессе. Даже если запись в БД не дойдёт,
+# следующий показ того же видео в этом контейнере найдёт сообщение-носитель.
+_mid_cache: dict[int, str] = {}
+
 
 def clear_cache() -> None:
     """Полностью очистить кэш TG-байт (для тестов и админ-перезагрузки)."""
@@ -55,10 +59,10 @@ class RedirectInfo:
 
 
 async def fetch_remote_bytes(url: str) -> Optional[bytes]:
-    """Скачать файл по прямой ссылке (видео MAX отдаём через свой сервер).
+    """Запасной путь: скачать файл по прямой ссылке (не используется для видео).
 
-    Через редирект видео в вебвью не проигрывалось: браузер не доходил до
-    CDN-ссылки. Поэтому тянем байты сами — тот же путь, что у Telegram.
+    Видео MAX отдаём 302 прямо на CDN, чтобы трафик шёл мимо нашего сервера.
+    Функция оставлена для случаев, когда редирект невозможен.
     """
     import aiohttp
 
@@ -159,41 +163,58 @@ def _pick_video_url(resp: Any) -> Optional[str]:
     return None
 
 
-def _pick_attachment_url(messages: list[dict], token: str) -> Optional[str]:
-    """Из массива сообщений GET /messages взять ссылку на картинку.
+def _pick_attachment_url(
+    messages: list[dict], token: str, kind: str = "photo"
+) -> Optional[str]:
+    """Из массива сообщений GET /messages взять ссылку на вложение.
 
-    Формат вложения image (см. docs-api GET /messages):
-        {"type":"image","payload":{"photo_id":…,"token":…,"url":…,"expires":…}}
-    Ссылка короткоживущая — именно поэтому отдаём 302, а не кэшируем URL.
+    Формат (docs-api GET /messages / объект Update):
+        {"type":"image"|"video","payload":{"token":…,"url":…,"expires":…}}
+    Для видео `url` появляется в payload уже после отправки сообщения —
+    это штатный способ получить ссылку (и он же дублируется в GET /videos).
 
     Токен в payload сообщения НЕ обязан совпадать с токеном из POST /uploads:
-    MAX хранит вложения под своим идентификатором (проверено на проде — ключи
-    есть, а по токену не совпадало). Поэтому: сначала пробуем точное совпадение,
-    а если его нет — берём ссылку единственного изображения из запрошенного
-    сообщения (мы запрашиваем именно то сообщение-носитель, которое сами создали).
+    MAX хранит вложения под своим идентификатором (проверено на проде). Поэтому
+    сначала ищем точное совпадение, затем — вложение НУЖНОГО ТИПА с url
+    (для видео раньше смотрели только image и ролик «терялся»).
     """
-    fallback: Optional[str] = None
+    wanted = {"video"} if kind == "video" else {"image", "photo"}
+    exact: Optional[str] = None
+    same_kind: Optional[str] = None
+    any_url: Optional[str] = None
+    shapes: list[str] = []
     for msg in messages or []:
         if not isinstance(msg, dict):
             continue
-        body = msg.get("body")
-        if not isinstance(body, dict):
-            continue
+        body = msg.get("body") if isinstance(msg.get("body"), dict) else msg
         for att in body.get("attachments") or []:
             if not isinstance(att, dict):
                 continue
             payload = att.get("payload")
             if not isinstance(payload, dict):
                 continue
+            shapes.append(f"{att.get('type')}:{sorted(payload.keys())[:6]}")
             url = payload.get("url") or payload.get("downloadUrl")
             usable = isinstance(url, str) and url.startswith("http")
-            if payload.get("token") == token and usable:
-                return url
-            if usable and fallback is None and att.get("type") == "image":
-                fallback = url
-    if fallback:
-        logger.info("MAX: ссылка на фото взята из сообщения без совпадения токена")
-    return fallback
+            if not usable:
+                continue
+            if payload.get("token") == token and exact is None:
+                exact = url
+            if str(att.get("type") or "") in wanted and same_kind is None:
+                same_kind = url
+            if any_url is None:
+                any_url = url
+    if exact:
+        return exact
+    if same_kind:
+        logger.info("MAX: ссылка на %s взята из сообщения без совпадения токена", kind)
+        return same_kind
+    if any_url:
+        logger.info("MAX: ссылка на %s взята из вложения другого типа", kind)
+        return any_url
+    if shapes:
+        logger.warning("MAX: в сообщении нет url, вложения: %s", shapes[:4])
+    return None
 
 
 async def fetch_max_url(
@@ -206,9 +227,9 @@ async def fetch_max_url(
     """Свежая ссылка MAX по токену вложения. None — если получить не удалось.
 
     Источники (по документации dev.max.ru):
-    1) GET /messages по message_ids — поиск вложения с payload.token == token.
-       Единственный путь для ФОТО: у эндпоинта GET /videos/{token} только
-       видео-токены, на фото он отвечает 400 «Invalid video token».
+    1) GET /messages по message_ids — вложение с payload.url (и для фото, и для
+       видео). Плюс GET /messages/{id} — одиночное сообщение: иногда только оно
+       отдаёт url видео.
     2) GET /videos/{token} — прямая ссылка, только для ВИДЕО.
     client — ЛЮБОЙ объект с get_messages/_request: в тестах подаём фейк.
     """
@@ -218,12 +239,27 @@ async def fetch_max_url(
             messages = await getter(message_ids)
         except Exception:
             messages = []
-        url = _pick_attachment_url(messages or [], token)
+        url = _pick_attachment_url(messages or [], token, kind)
         if url:
             return url
+
+        # запасной путь: одиночное сообщение (по докам отдаёт url вложения)
+        request = getattr(client, "_request", None)
+        if callable(request) and messages:
+            for mid in list(message_ids)[:2]:
+                try:
+                    resp = await request("GET", f"/messages/{mid}")
+                except Exception:
+                    continue
+                single = resp.get("message") if isinstance(resp, dict) else None
+                if isinstance(single, dict):
+                    url = _pick_attachment_url([single], token, kind)
+                    if url:
+                        logger.info("MAX: ссылка на %s найдена в одиночном сообщении", kind)
+                        return url
         if messages:
             logger.warning(
-                "MAX: сообщение %s найдено, но ссылки на фото нет (вложения: %s)",
+                "MAX: сообщение %s найдено, но ссылки нет (вложения: %s)",
                 list(message_ids)[:2], _attachment_shape(messages),
             )
 
@@ -384,6 +420,7 @@ async def _heal_max_video_mid(
             "медиа %s: создано сообщение-носитель (mid=%s) — видео восстановлено",
             media_id, mid,
         )
+        _mid_cache[media_id] = mid
         return mid
     except Exception:  # noqa: BLE001 — восстановление не должно ломать показ
         logger.exception("медиа %s: не удалось восстановить видео", media_id)
@@ -460,7 +497,7 @@ async def fetch_media_bytes(
         # (messenger_mid из БД). Видео — через GET /videos/{token}. Порядок
         # внутри fetch_max_url: сначала messages, потом videos (на фото-токен
         # /videos отвечает 400 «Invalid video token»).
-        mid = getattr(media, "messenger_mid", None)
+        mid = getattr(media, "messenger_mid", None) or _mid_cache.get(media_id)
         kind = getattr(media, "kind", "photo")
         if not mid and kind == "photo":
             mid = await _heal_max_mid(deps, media_id, token)
@@ -494,12 +531,10 @@ async def fetch_media_bytes(
             )
             return None
         if kind == "video":
-            # Видео отдаём своими байтами: браузер в вебвью не доходил до
-            # CDN-ссылки через 302, и плеер оставался пустым.
-            data = await deps.fetch_url(url)
-            if not data:
-                return None
-            return data, "video/mp4"
+            # Видео отдаём 302 на CDN MAX: телефон качает ролик напрямую
+            # (Range, буферизация — всё на стороне CDN), наш сервер в трафике
+            # не участвует. Байты через Амверу гонять нельзя.
+            return RedirectInfo(url=url, content_type="video/mp4")
         return RedirectInfo(url=url)
 
     return None
