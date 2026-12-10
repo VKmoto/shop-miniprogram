@@ -20,6 +20,7 @@ tg_file_id / max_token. Значит на каждый запрос нужно:
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from dataclasses import dataclass
@@ -150,16 +151,25 @@ async def fetch_tg_bytes(bot: Any, file_id: str) -> bytes:
 
 # ------------------------------------------------------------------ MAX: ссылка
 def _pick_video_url(resp: Any) -> Optional[str]:
-    """URL из ответа GET /videos/{token} (обёртки data/videos разных форм)."""
+    """URL из ответа GET /videos/{token}.
+
+    MAX отдаёт ссылки во вложенном объекте `urls`:
+        {"token": "…", "urls": {"mp4_1080": "…", "mp4_720": "…", "hls": "…"}}
+    Раньше здесь искали плоское `url`, поэтому видео не находилось никогда.
+    """
     if not isinstance(resp, dict):
         return None
+    data = resp.get("data") if isinstance(resp.get("data"), dict) else resp
+    urls = data.get("urls")
+    if isinstance(urls, dict):
+        for key in ("mp4_720", "mp4_1080", "mp4_480", "mp4_360", "mp4_240", "mp4_144", "hls"):
+            value = urls.get(key)
+            if isinstance(value, str) and value.startswith("http"):
+                return value
     for key in ("url", "videoUrl", "video_url"):
-        v = resp.get(key)
+        v = data.get(key)
         if isinstance(v, str) and v.startswith("http"):
             return v
-    data = resp.get("data")
-    if isinstance(data, dict):
-        return _pick_video_url(data)
     return None
 
 
@@ -415,12 +425,12 @@ async def _heal_max_video_mid(
         from shop.db import media_repo
 
         async with deps.database.session() as session:
-            await media_repo.set_ids_for(session, media_id, messenger_mid=mid)
-        logger.info(
-            "медиа %s: создано сообщение-носитель (mid=%s) — видео восстановлено",
-            media_id, mid,
-        )
+            saved = await media_repo.set_ids_for(session, media_id, messenger_mid=mid)
         _mid_cache[media_id] = mid
+        logger.info(
+            "медиа %s: создано сообщение-носитель (mid=%s, запись=%s) — видео восстановлено",
+            media_id, mid, saved,
+        )
         return mid
     except Exception:  # noqa: BLE001 — восстановление не должно ломать показ
         logger.exception("медиа %s: не удалось восстановить видео", media_id)
@@ -501,25 +511,32 @@ async def fetch_media_bytes(
         kind = getattr(media, "kind", "photo")
         if not mid and kind == "photo":
             mid = await _heal_max_mid(deps, media_id, token)
-        ids = [str(mid)] if mid else (message_ids or [])
-        try:
-            url = await deps.fetch_max(
-                deps.max_client, token, message_ids=ids, kind=kind,
-            )
-        except Exception:
-            url = None
+
+        async def _try(ids_: list[str]) -> Optional[str]:
+            try:
+                return await deps.fetch_max(
+                    deps.max_client, token, message_ids=ids_, kind=kind,
+                )
+            except Exception:
+                return None
+
+        url = await _try([str(mid)] if mid else (message_ids or []))
+
         if not url and kind == "video":
-            # Видео, загруженное до появления «сообщения-носителя»: GET /videos
-            # ссылку не отдал. Восстанавливаем через диалог владелицы — ролик
-            # начнёт показываться без повторной загрузки.
-            mid = await _heal_max_video_mid(deps, media_id, token)
-            if mid:
-                try:
-                    url = await deps.fetch_max(
-                        deps.max_client, token, message_ids=[str(mid)], kind=kind,
-                    )
-                except Exception:
-                    url = None
+            # Видео: MAX отдаёт url вложения не сразу после отправки сообщения.
+            # Ждём и повторяем — иначе первый показ всегда даёт пустой плеер.
+            for delay in (1.0, 2.0, 3.0):
+                await asyncio.sleep(delay)
+                url = await _try([str(mid)] if mid else (message_ids or []))
+                if url:
+                    break
+                if not mid:
+                    # сообщения-носителя не было — создаём и пробуем снова
+                    mid = await _heal_max_video_mid(deps, media_id, token)
+                    if mid:
+                        url = await _try([str(mid)])
+                        if url:
+                            break
         if not url:
             # Без mid ссылку не достать: медиа загружено до появления колонки или
             # сообщение-носитель не создалось. Пишем причину — иначе 404 в

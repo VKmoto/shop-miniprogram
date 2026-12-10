@@ -391,21 +391,40 @@ class MaxAPI:
         }
         return await self._post_message_with_attachment_retry(user_id, body, filename)
 
-    async def get_video_url(self, token: str) -> Optional[str]:
-        """Ссылка на видео по токену (GET /videos/{token}); None — не отдал."""
+    # Порядок предпочтения: 720p — компромисс качества и веса для телефона.
+    _VIDEO_URL_KEYS = ("mp4_720", "mp4_1080", "mp4_480", "mp4_360", "mp4_240", "mp4_144", "hls")
+
+    async def get_video_info(self, token: str) -> Optional[dict]:
+        """Ответ GET /videos/{token}: {"urls": {...}, "thumbnail": {...}, …}."""
         resp = await self._request("GET", f"/videos/{token}")
         if not isinstance(resp, dict) or resp.get("error"):
+            logger.warning("MAX: /videos/%s не отдал данные: %r", token[:8], resp)
             return None
-        for key in ("url", "videoUrl", "video_url"):
-            value = resp.get(key)
-            if isinstance(value, str) and value.startswith("http"):
-                return value
-        data = resp.get("data")
-        if isinstance(data, dict):
-            for key in ("url", "videoUrl", "video_url"):
-                value = data.get(key)
+        # _request заворачивает не-dict в {"data": ...}
+        data = resp.get("data") if isinstance(resp.get("data"), dict) else resp
+        return data if isinstance(data, dict) else None
+
+    async def get_video_url(self, token: str) -> Optional[str]:
+        """Ссылка на видео по токену (GET /videos/{token}); None — не отдал.
+
+        ВАЖНО: MAX возвращает ссылки во вложенном объекте `urls`
+        ({"urls": {"mp4_720": "…", "mp4_1080": "…", "hls": "…"}}), а не плоским
+        полем `url`. Из-за этого видео раньше не находилось вообще.
+        """
+        info = await self.get_video_info(token)
+        if not info:
+            return None
+        urls = info.get("urls")
+        if isinstance(urls, dict):
+            for key in self._VIDEO_URL_KEYS:
+                value = urls.get(key)
                 if isinstance(value, str) and value.startswith("http"):
                     return value
+        # запасные варианты на случай изменения схемы
+        for key in ("url", "videoUrl", "video_url"):
+            value = info.get(key)
+            if isinstance(value, str) and value.startswith("http"):
+                return value
         return None
 
     async def get_messages_result(self, message_ids) -> dict:
