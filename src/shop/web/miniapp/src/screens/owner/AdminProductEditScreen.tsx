@@ -1,5 +1,5 @@
 import { useRef, useState, type CSSProperties } from "react";
-import { Upload, Trash, Camera, Plus } from "@phosphor-icons/react";
+import { Upload, Trash, Camera, Plus, PlayCircle } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { hapticNotify } from "../../lib/host";
@@ -154,6 +154,10 @@ function EditBody({
 
       <div className="card stack" style={{ padding: 14, gap: 10 }}>
         <div className="section-title" style={{ marginBottom: 0 }}>Медиа</div>
+        <div className="muted" style={{ fontSize: 12 }}>
+          Фото — до 10 МБ, видео — до 50 МБ (MP4). Видео грузится дольше: плитка
+          «Фото» покажет кружок, пока ролик загружается.
+        </div>
         {initial.media.length === 0 ? <div className="muted" style={{ fontSize: 14 }}>Нет фото</div> : null}
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           {initial.media.map((m) => {
@@ -164,8 +168,9 @@ function EditBody({
                   <img src={m.url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }}
                     onError={() => setBroken((prev) => (prev.includes(m.id) ? prev : [...prev, m.id]))} />
                 ) : (
-                  <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                    <Camera size={24} color="var(--text-muted)" />
+                  <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 2 }}>
+                    <PlayCircle size={24} color="var(--text-muted)" />
+                    <span style={{ fontSize: 10, color: "var(--text-muted)" }}>видео</span>
                   </div>
                 )}
                 {variantLabel ? (

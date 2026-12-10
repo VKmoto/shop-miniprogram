@@ -307,8 +307,11 @@ export const api = {
   ownerUploadMedia: (id: string, file: File) => {
     const form = new FormData();
     form.append("file", file);
+    // Видео и фото уходят в мессенджер по-разному (Telegram send_video vs
+    // send_photo, MAX /uploads?type=video vs image) — тип передаём явно.
+    const kind = file.type.startsWith("video/") ? "video" : "photo";
     return request<{ media_id: string }>(
-      `/api/owner/products/${encodeURIComponent(id)}/media`,
+      `/api/owner/products/${encodeURIComponent(id)}/media?kind=${kind}`,
       { method: "POST", body: form },
     );
   },

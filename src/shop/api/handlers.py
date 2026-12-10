@@ -1406,24 +1406,30 @@ async def owner_upload_media(request: web.Request) -> web.Response:
     """POST /api/owner/products/{id}/media?kind=photo|video (multipart: file).
 
     Байты транзитом уходят в мессенджер, в БД — только идентификатор.
+    Если kind не передан, тип определяем по содержимому файла.
     """
-    from shop.media.upload import MediaUploadError, save_product_media
+    from shop.media.upload import MediaUploadError, detect_kind, save_product_media
 
     a = await _require_owner(request)
     pid = _int(request.match_info["id"])
-    kind = request.query.get("kind", "photo")
-    if kind not in ("photo", "video"):
+    kind = request.query.get("kind")
+    if kind is not None and kind not in ("photo", "video"):
         return _err(400, "bad_request", "kind бывает photo или video")
     reader = await request.multipart()
     part = await reader.next()
     if part is None:
         return _err(400, "bad_request", "Ожидается multipart-файл")
     data = await part.read(decode=False)
+    filename = part.filename or "file"
+    if kind is None:
+        kind = detect_kind(data, filename)
+        if kind is None:
+            return _err(400, "media", "Это не фото и не видео — выберите другой файл")
     database = request.app[DB_KEY]
     try:
         info = await save_product_media(
             database, product_id=pid, data=data,
-            filename=part.filename or "file", kind=kind, platform=a.platform,
+            filename=filename, kind=kind, platform=a.platform,
         )
     except MediaUploadError as exc:
         return _err(400, "media", str(exc))

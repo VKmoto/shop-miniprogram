@@ -357,7 +357,10 @@ async def fetch_media_bytes(
     # 2) Telegram: байты (с коротким кэшем) + MIME по сигнатуре.
     if mode == "tg_file":
         file_id = plan["file_id"]
-        if deps.use_cache:
+        # Видео в кэш не кладём: 50 МБ × несколько роликов — это память,
+        # которой на хостинге мало. Фото кэшируем как раньше.
+        cacheable = deps.use_cache and getattr(media, "kind", "photo") != "video"
+        if cacheable:
             hit = _tg_cache.get(media_id)
             if hit and hit[0] > time.monotonic():
                 return hit[1], hit[2]
@@ -377,7 +380,7 @@ async def fetch_media_bytes(
         if not data:
             return None
         content_type = detect_content_type(data)
-        if deps.use_cache:
+        if cacheable:
             if len(_tg_cache) >= _TG_CACHE_MAX:
                 _tg_cache.clear()
             _tg_cache[media_id] = (time.monotonic() + _TG_CACHE_TTL_S, data, content_type)

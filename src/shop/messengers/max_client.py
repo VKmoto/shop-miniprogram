@@ -29,6 +29,18 @@ def _image_mime(filename: str) -> str:
     return "image/jpeg"
 
 
+def _video_mime(filename: str) -> str:
+    """MIME видео по расширению. MAX принимает MP4, MOV, MKV, WEBM."""
+    name = (filename or "").lower()
+    if name.endswith((".mov", ".qt")):
+        return "video/quicktime"
+    if name.endswith((".webm",)):
+        return "video/webm"
+    if name.endswith((".mkv",)):
+        return "video/x-matroska"
+    return "video/mp4"
+
+
 def _extract_upload_token(data) -> Optional[str]:
     """Достаёт токен файла из ответа upload-хоста.
 
@@ -183,6 +195,26 @@ class MaxAPI:
         # картинки. Настоящая ссылка появится в ответе на отправку сообщения, и её
         # подхватит published_photo_urls().
         logger.info("Изображение %s загружено (токен %s символов)", filename, len(token))
+        return {"token": token}
+
+    async def upload_video(self, filename: str, content: bytes) -> Optional[dict]:
+        """Загружает видео и возвращает payload для вложения `{"token": ...}`.
+
+        Особенность MAX: для видео токен приходит уже в ответе `POST /uploads`
+        (тип `video`), а заливка файла на выданную ссылку нужна, чтобы MAX
+        обработал ролик. Дальше мини-апп показывает видео через `GET /videos/{token}`,
+        поэтому сообщение-носитель в чат владелицы не нужно (в отличие от фото).
+        """
+        meta = await self._request("POST", "/uploads", params={"type": "video"})
+        if meta.get("error"):
+            logger.error("Не удалось получить ссылку для видео %s: %s", filename, meta)
+            return None
+        token = await self._upload_file(
+            meta, filename, content, mime=_video_mime(filename)
+        )
+        if not token:
+            return None
+        logger.info("Видео %s загружено (токен %s символов)", filename, len(token))
         return {"token": token}
 
     async def send_file(

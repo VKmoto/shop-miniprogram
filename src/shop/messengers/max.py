@@ -276,8 +276,15 @@ class MaxAdapter:
         ответе POST /messages приходит body.mid — его сохраняем как
         messenger_mid, по нему прокси позже найдёт свежий url фото.
         """
+        if kind == "video":
+            # Видео: MAX отдаёт токен на шаге /uploads, а мини-апп показывает
+            # ролик через GET /videos/{token} — сообщение-носитель не нужно.
+            payload = await self.client.upload_video(filename, data)
+            if not payload or not payload.get("token"):
+                raise RuntimeError("MAX не вернул токен видео")
+            return MediaRef(kind="video", max_token=str(payload["token"]))
         if kind != "photo":
-            raise NotImplementedError("видео-загрузка MAX (/uploads?type=video) — Этап 3")
+            raise NotImplementedError(f"медиа {kind!r} в MAX не поддерживается")
         payload = await self.client.upload_image(filename, data)
         if not payload or not payload.get("token"):
             raise RuntimeError("MAX не вернул токен фото")

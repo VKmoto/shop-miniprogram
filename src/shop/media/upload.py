@@ -37,6 +37,19 @@ def _validate(kind: str, data: bytes, filename: str) -> None:
         raise MediaUploadError(err)
 
 
+def detect_kind(data: bytes, filename: str) -> Optional[str]:
+    """Тип медиа по содержимому: "photo" | "video" | None (не медиа).
+
+    Нужен, когда браузер прислал файл без явного указания типа: смотрим
+    сигнатуру, а не расширение — с телефона приходят mp4 с любым именем.
+    """
+    if validate_video(data, filename) is None:
+        return "video"
+    if validate_photo(data, filename) is None:
+        return "photo"
+    return None
+
+
 def _make_adapter(platform: str) -> Any:
     """Создать адаптер по платформе (только когда он не пришёл параметром)."""
     if platform == "max":
