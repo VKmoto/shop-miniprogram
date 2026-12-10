@@ -302,7 +302,7 @@ async def test_fetch_media_max_video_without_url_self_heals(monkeypatch):
         database=db, max_client=Client(), fetch_max=fake_fetch_max,
     )
     result = await fetch_media_bytes(deps, 31, platform="max")
-    # видео отдаём 302 на CDN — трафик идёт мимо нашего сервера
+    # видео отдаём 302 на CDN (прокси байтов запрещён владельцем)
     assert isinstance(result, RedirectInfo)
     assert result.url.startswith("https://")
     assert saved["id"] == 31

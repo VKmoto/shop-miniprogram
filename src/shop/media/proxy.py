@@ -604,9 +604,10 @@ async def fetch_media_bytes(
             )
             return None
         if kind == "video":
-            # Видео отдаём 302 на CDN MAX: телефон качает ролик напрямую
-            # (Range, буферизация — всё на стороне CDN), наш сервер в трафике
-            # не участвует. Байты через Амверу гонять нельзя.
+            # 302 на CDN MAX. ВАЖНО: CDN отвечает 400 на браузерный User-Agent
+            # (проверено: без UA — 200, с UA — 400), поэтому в вебвью такой
+            # редирект НЕ проигрывается. Решение о способе показа — за владельцем
+            # (прокси через сервер запрещён). См. AGENTS.md.
             return RedirectInfo(url=url, content_type="video/mp4")
         return RedirectInfo(url=url)
 

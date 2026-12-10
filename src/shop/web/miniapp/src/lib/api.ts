@@ -112,15 +112,9 @@ export async function uploadProductMedia(
     );
   }
 
-  // Сначала всегда пробуем прямую отправку в MAX (файл идёт с телефона на CDN
-  // MAX, наш сервер видит только запрос «дай ссылку»). Если платформа не MAX
-  // или CDN недоступен — падаем на обычные пути.
-  try {
-    return await uploadDirect(productId, file, kind, onProgress);
-  } catch {
-    /* MAX недоступен (Telegram / нет сети) — идём дальше */
-  }
-
+  // Прямую отправку в MAX из браузера пробовать бессмысленно: CDN MAX
+  // отвечает 400 на браузерный User-Agent (проверено), поэтому и загрузка,
+  // и воспроизведение идут через наш сервер.
   if (file.size <= SINGLE_UPLOAD_LIMIT) {
     onProgress?.(15);
     const res = await api.ownerUploadMedia(productId, file);
