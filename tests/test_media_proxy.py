@@ -305,7 +305,8 @@ async def test_fetch_media_max_video_without_url_self_heals(monkeypatch):
     # видео отдаём 302 на CDN — трафик идёт мимо нашего сервера
     assert isinstance(result, RedirectInfo)
     assert result.url.startswith("https://")
-    assert saved == {"id": 31, "messenger_mid": "m31"}
+    assert saved["id"] == 31
+    assert saved["messenger_mid"] == "m31"
 
 
 async def test_deps_from_app_dict_like():

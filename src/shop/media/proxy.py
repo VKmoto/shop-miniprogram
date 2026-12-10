@@ -415,7 +415,7 @@ async def _heal_max_video_mid(
         return None
     try:
         from shop.bot.notify import owner_chat_id
-        from shop.messengers.max import extract_message_id
+        from shop.messengers.max import extract_attachment_token, extract_message_id
 
         uid = str(owner_chat_id("max")).removeprefix("u:")
         if not uid.isdigit():
@@ -424,14 +424,24 @@ async def _heal_max_video_mid(
         mid = extract_message_id(resp) or ""
         if not mid:
             return None
+        # В ответе на отправку лежит видео-токен вложения — именно он подходит
+        # для GET /videos. Сохраняем и его: без этого каждый показ заново
+        # «лечился» и падал, если процесс перезапускался.
+        video_token = extract_attachment_token(resp) or ""
         from shop.db import media_repo
 
         async with deps.database.session() as session:
-            saved = await media_repo.set_ids_for(session, media_id, messenger_mid=mid)
+            saved = await media_repo.set_ids_for(
+                session, media_id,
+                messenger_mid=mid,
+                max_token=video_token or None,
+            )
         _mid_cache[media_id] = mid
+        if video_token:
+            _video_token_cache[media_id] = video_token
         logger.info(
-            "медиа %s: создано сообщение-носитель (mid=%s, запись=%s) — видео восстановлено",
-            media_id, mid, saved,
+            "медиа %s: сообщение-носитель создано (mid=%s, видео-токен=%s, запись=%s)",
+            media_id, mid, "да" if video_token else "нет", saved,
         )
         return mid
     except Exception:  # noqa: BLE001 — восстановление не должно ломать показ

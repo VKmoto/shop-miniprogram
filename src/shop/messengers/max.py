@@ -43,6 +43,23 @@ def extract_message_id(resp) -> Optional[str]:
     return None
 
 
+def extract_attachment_token(resp) -> Optional[str]:
+    """Токен вложения из ответа POST /messages (видео-токен для GET /videos)."""
+    if not isinstance(resp, dict):
+        return None
+    msg = resp.get("message") if isinstance(resp.get("message"), dict) else resp
+    body = msg.get("body") if isinstance(msg.get("body"), dict) else msg
+    for att in (body.get("attachments") or []):
+        if not isinstance(att, dict):
+            continue
+        payload = att.get("payload")
+        if isinstance(payload, dict):
+            token = payload.get("token")
+            if isinstance(token, str) and token:
+                return token
+    return None
+
+
 def _attachment_for(rows: list[list[ButtonSpec]]) -> dict:
     """ButtonSpec → inline_keyboard-вложение MAX."""
     buttons: list[list[dict]] = []
@@ -277,10 +294,11 @@ class MaxAdapter:
         messenger_mid, по нему прокси позже найдёт свежий url фото.
         """
         if kind == "video":
-            # Видео: MAX отдаёт токен на шаге /uploads, а мини-апп показывает
-            # ролик через GET /videos/{token}. Если этот эндпоинт ссылку не
-            # вернул — кладём сообщение-носитель в личный диалог владелицы,
-            # и прокси достанет ссылку через GET /messages (как у фото).
+            # Видео: загрузка → /uploads даёт токен, а ссылки для плеера отдаёт
+            # GET /videos/{videoToken}. Видео-токен появляется в сообщении,
+            # поэтому ВСЕГДА публикуем ролик в диалог владелицы и запоминаем
+            # и mid, и токен из payload: тогда следующие показы — один запрос
+            # /videos без «лечения» (иначе первый показ падал с 404).
             payload = await self.client.upload_video(filename, data)
             if not payload or not payload.get("token"):
                 raise RuntimeError(
@@ -288,17 +306,19 @@ class MaxAdapter:
                     "Проверьте формат (MP4/MOV/WEBM/MKV) и размер до 50 МБ."
                 )
             token = str(payload["token"])
-            if await self.client.get_video_url(token):
-                return MediaRef(kind="video", max_token=token)
             mid = ""
+            video_token = token
             owner_chat = self._as_int(owner_chat_id[2:]) if owner_chat_id.startswith("u:") else self._as_int(owner_chat_id)
             if owner_chat:
                 resp = await self.client.send_video_message(owner_chat, filename, token)
                 mid = extract_message_id(resp) or ""
-            logger.warning(
-                "MAX: видео %s показано через сообщение-носитель (mid=%r)", filename, mid,
+                video_token = extract_attachment_token(resp) or token
+            logger.info(
+                "MAX: видео %s загружено (mid=%r, токен видео %s симв.)",
+                filename, mid, len(video_token),
             )
-            return MediaRef(kind="video", max_token=token, messenger_mid=mid or None)
+            return MediaRef(kind="video", max_token=video_token,
+                            messenger_mid=mid or None)
         if kind != "photo":
             raise NotImplementedError(f"медиа {kind!r} в MAX не поддерживается")
         payload = await self.client.upload_image(filename, data)

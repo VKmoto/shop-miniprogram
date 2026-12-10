@@ -41,20 +41,25 @@ async def save_max_direct(
     сообщение-носитель (фото): заводим его в диалоге владелицы и запоминаем mid.
     """
     from shop.bot.notify import owner_chat_id
-    from shop.messengers.max import MaxAdapter, extract_message_id
+    from shop.messengers.max import MaxAdapter, extract_attachment_token, extract_message_id
 
     adapter = MaxAdapter()
     mid: Optional[str] = None
+    video_token: Optional[str] = None
     try:
         client = adapter.client
-        url = await client.get_video_url(token) if kind == "video" else None
-        if not url:
-            chat_id = owner_chat_id("max")
-            uid = adapter._as_int(chat_id[2:]) if chat_id.startswith("u:") else adapter._as_int(chat_id)
-            if uid:
-                sender = client.send_video_message if kind == "video" else client.send_photo_message
-                resp = await sender(uid, filename, token)
-                mid = extract_message_id(resp) or None
+        chat_id = owner_chat_id("max")
+        uid = adapter._as_int(chat_id[2:]) if chat_id.startswith("u:") else adapter._as_int(chat_id)
+        # Сообщение-носитель нужно всегда: для видео только из него приходит
+        # видео-токен (по нему GET /videos отдаёт ссылки), для фото — mid,
+        # без которого прокси не достанет картинку.
+        if uid and kind == "video":
+            resp = await client.send_video_message(uid, filename, token)
+            mid = extract_message_id(resp) or None
+            video_token = extract_attachment_token(resp) or None
+        elif uid:
+            resp = await client.send_photo_message(uid, filename, token)
+            mid = extract_message_id(resp) or None
     finally:
         await adapter.close()
 
@@ -64,12 +69,12 @@ async def save_max_direct(
             raise LookupError(f"товар {product_id} не найден")
         media = await media_repo.add_media(
             session, product_id, kind,
-            max_token=token, messenger_mid=mid,
+            max_token=video_token or token, messenger_mid=mid,
             variant_id=variant_id,
         )
         new_id = int(media.id)
     return {"id": new_id, "product_id": product_id, "kind": kind,
-            "max_token": token, "messenger_mid": mid}
+            "max_token": video_token or token, "messenger_mid": mid}
 
 
 def _validate(kind: str, data: bytes, filename: str) -> None:
