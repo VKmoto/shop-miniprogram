@@ -297,10 +297,20 @@ async def test_fetch_media_max_video_without_url_self_heals(monkeypatch):
     monkeypatch.setattr(
         "shop.bot.notify.owner_chat_id", lambda platform: "u:115030210", raising=False
     )
-    deps = MediaDeps(database=db, max_client=Client(), fetch_max=fake_fetch_max)
+
+    async def fake_fetch_url(url):
+        # видео отдаём своими байтами (через редирект в вебвью не играло)
+        return b"\x00\x00\x00\x18ftypisom" + b"\x00" * 32
+
+    deps = MediaDeps(
+        database=db, max_client=Client(), fetch_max=fake_fetch_max,
+        fetch_url=fake_fetch_url,
+    )
     result = await fetch_media_bytes(deps, 31, platform="max")
-    assert isinstance(result, RedirectInfo)
-    assert result.url.startswith("https://")
+    assert isinstance(result, tuple)
+    data, content_type = result
+    assert data.startswith(b"\x00\x00\x00\x18ftypisom")
+    assert content_type == "video/mp4"
     assert saved == {"id": 31, "messenger_mid": "m31"}
 
 

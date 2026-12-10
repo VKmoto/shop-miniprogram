@@ -1,6 +1,6 @@
 import { useRef, useState, type CSSProperties } from "react";
 import { Upload, Trash, Camera, Plus, PlayCircle } from "@phosphor-icons/react";
-import { api } from "../../lib/api";
+import { api, MEDIA_LIMITS_MB, uploadProductMedia } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { hapticNotify } from "../../lib/host";
 import { showToast } from "../../lib/toast";
@@ -64,6 +64,9 @@ function EditBody({
   const [stock, setStock] = useState(initial.stock === null ? "" : String(initial.stock));
   const [categoryId, setCategoryId] = useState(initial.category_id);
   const [busy, setBusy] = useState(false);
+  // Прогресс загрузки в процентах: видео идёт кусками, и человеку нужно видеть,
+  // что процесс жив (иначе кажется, что приложение зависло).
+  const [progress, setProgress] = useState<number | null>(null);
   // Фасовки: локальная копия, чтобы правки применялись сразу
   const [variants, setVariants] = useState(initial.variants ?? []);
   // Фото, которое не открылось (сервер не смог отдать картинку). Показываем
@@ -104,8 +107,8 @@ function EditBody({
   const upload = async (file: File) => {
     // Проверяем размер до отправки: иначе телефон будет долго грузить файл,
     // а сервер всё равно откажет (и человек увидит непонятную ошибку).
-    const video = file.type.startsWith("video/");
-    const limitMb = video ? 50 : 10;
+    const video = file.type.startsWith("video/") || /\.(mp4|mov|webm|mkv)$/i.test(file.name);
+    const limitMb = video ? MEDIA_LIMITS_MB.video : MEDIA_LIMITS_MB.photo;
     if (file.size > limitMb * 1024 * 1024) {
       hapticNotify("error");
       alert(
@@ -116,8 +119,9 @@ function EditBody({
       return;
     }
     setBusy(true);
+    setProgress(0);
     try {
-      await api.ownerUploadMedia(id, file);
+      await uploadProductMedia(id, file, setProgress);
       hapticNotify("success");
       showToast(video ? "Видео добавлено" : "Фото добавлено");
       onSaved();
@@ -126,6 +130,7 @@ function EditBody({
       alert(e instanceof Error ? e.message : "Ошибка загрузки");
     } finally {
       setBusy(false);
+      setProgress(null);
       if (fileRef.current) fileRef.current.value = "";
     }
   };
@@ -213,7 +218,12 @@ function EditBody({
             onClick={() => fileRef.current?.click()}
             style={{ position: "relative", width: 84, height: 84, borderRadius: "var(--radius-sm)", border: "1px dashed var(--border)", background: "var(--surface)", color: "var(--text-muted)", cursor: busy ? "default" : "pointer", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 4 }}>
             {busy ? (
-              <span style={spinnerStyle} aria-label="Загружаем фото" />
+              <>
+                <span style={spinnerStyle} aria-label="Загружаем файл" />
+                {progress !== null ? (
+                  <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{progress}%</span>
+                ) : null}
+              </>
             ) : (
               <>
                 <Upload size={22} />

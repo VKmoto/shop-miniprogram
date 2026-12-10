@@ -941,6 +941,133 @@ def _source_key(source: Optional[str], platform: Optional[str]) -> str:
     return "other"
 
 
+async def owner_upload_ticket(request: web.Request) -> web.Response:
+    """POST /api/owner/uploads/ticket — одноразовая ссылка на приёмник MAX.
+
+    Файл по ней браузер отправит напрямую в MAX: Amvera не увидит сам ролик,
+    лимит прокси в 10 МБ перестаёт мешать. Токен бота наружу не отдаём —
+    только адрес приёмника и медиа-токен.
+    """
+    from shop.messengers.max import MaxAdapter
+
+    a = await _require_owner(request)
+    if a.platform != "max":
+        return _err(400, "platform", "Прямая загрузка доступна только в MAX")
+    body = await _json_body(request)
+    kind = "video" if str(body.get("kind")) == "video" else "photo"
+    adapter = MaxAdapter()
+    try:
+        ticket = await adapter.client.create_upload(kind)
+    finally:
+        await adapter.close()
+    if not ticket:
+        return _err(502, "upload", "MAX не выдал ссылку на загрузку — попробуйте ещё раз")
+    return web.json_response({**ticket, "kind": kind})
+
+
+async def owner_upload_direct(request: web.Request) -> web.Response:
+    """POST /api/owner/uploads/direct — запомнить медиа, залитое браузером в MAX."""
+    from shop.media.upload import MediaUploadError, save_max_direct
+
+    a = await _require_owner(request)
+    if a.platform != "max":
+        return _err(400, "platform", "Прямая загрузка доступна только в MAX")
+    body = await _json_body(request)
+    pid = _int(body.get("product_id"))
+    token = str(body.get("token") or "").strip()
+    kind = "video" if str(body.get("kind")) == "video" else "photo"
+    filename = str(body.get("filename") or ("video.mp4" if kind == "video" else "photo.jpg"))
+    if pid is None or not token:
+        return _err(400, "bad_request", "Нужны товар и токен загрузки")
+    database = request.app[DB_KEY]
+    try:
+        info = await save_max_direct(
+            database, product_id=pid, token=token, kind=kind, filename=filename,
+            variant_id=_int(body.get("variant_id")),
+        )
+    except LookupError as exc:
+        return _err(404, "not_found", str(exc))
+    except MediaUploadError as exc:
+        return _err(400, "media", str(exc))
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("медиа: прямая загрузка %s не удалась", filename)
+        return _err(400, "media", f"MAX не принял файл: {exc}")
+    return web.json_response(info)
+
+
+# ---- owner: загрузка больших файлов частями (лимит прокси ~10 МБ на запрос)
+async def owner_upload_start(request: web.Request) -> web.Response:
+    """POST /api/owner/uploads — начать загрузку, вернуть upload_id."""
+    from shop.media import chunked
+
+    await _require_owner(request)
+    return web.json_response({
+        "upload_id": chunked.start(), "chunk_bytes": chunked.CHUNK_BYTES,
+    })
+
+
+async def owner_upload_chunk(request: web.Request) -> web.Response:
+    """PUT /api/owner/uploads/{id}?offset=N — тело запроса = кусок файла."""
+    from shop.media import chunked
+
+    await _require_owner(request)
+    upload_id = request.match_info["id"]
+    offset = _int(request.query.get("offset"))
+    data = await request.read()
+    if not data:
+        return _err(400, "bad_request", "Пустой кусок")
+    try:
+        size = chunked.append(upload_id, data, offset=offset)
+    except chunked.UploadError as exc:
+        return _err(400, "upload", str(exc))
+    return web.json_response({"received": size})
+
+
+async def owner_upload_finish(request: web.Request) -> web.Response:
+    """POST /api/owner/uploads/{id}/finish — склеить и сохранить медиа товара."""
+    from shop.media import chunked
+    from shop.media.upload import MediaUploadError, detect_kind, save_product_media
+
+    a = await _require_owner(request)
+    upload_id = request.match_info["id"]
+    body = await _json_body(request)
+    pid = _int(body.get("product_id"))
+    variant_id = _int(body.get("variant_id"))
+    if pid is None:
+        return _err(400, "bad_request", "Нужен товар")
+    try:
+        data = chunked.finish(upload_id)
+    except chunked.UploadError as exc:
+        return _err(400, "upload", str(exc))
+    kind = detect_kind(data, str(body.get("filename") or "video.mp4"))
+    if kind is None:
+        return _err(400, "media", "Это не фото и не видео — выберите другой файл")
+    database = request.app[DB_KEY]
+    try:
+        info = await save_product_media(
+            database, product_id=pid, data=data,
+            filename=str(body.get("filename") or "video.mp4"),
+            kind=kind, platform=a.platform, variant_id=variant_id,
+        )
+    except MediaUploadError as exc:
+        return _err(400, "media", str(exc))
+    except LookupError as exc:
+        return _err(404, "not_found", str(exc))
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("медиа: сборка %s (%s) не удалась", body.get("filename"), kind)
+        return _err(400, "media", f"Не удалось сохранить файл: {exc}")
+    return web.json_response(info)
+
+
+async def owner_upload_cancel(request: web.Request) -> web.Response:
+    """DELETE /api/owner/uploads/{id} — бросить незаконченную загрузку."""
+    from shop.media import chunked
+
+    await _require_owner(request)
+    chunked.discard(request.match_info["id"])
+    return web.json_response({"ok": True})
+
+
 # ---- шапка магазина: фото владелицы можно заменить из админки
 async def _header_photo_url(session) -> Optional[str]:
     """Ссылка на загруженное фото шапки (None — показываем встроенное)."""
@@ -1397,9 +1524,37 @@ async def media(request: web.Request) -> web.StreamResponse:
     if isinstance(result, RedirectInfo):
         return web.HTTPFound(result.url)
     data, content_type = result
-    return web.Response(
-        body=data, content_type=content_type,
-        headers={"Cache-Control": "public, max-age=300"})
+    # Range: без него <video> не может ни перемотать, ни показать первый кадр —
+    # браузер считает, что файл «не поддерживает поиск», и плеер стоит пустым.
+    headers = {
+        "Cache-Control": "public, max-age=300",
+        "Accept-Ranges": "bytes",
+    }
+    range_header = request.headers.get("Range", "")
+    if data and range_header.startswith("bytes="):
+        spec = range_header[len("bytes="):].split(",")[0].strip()
+        start_raw, _, end_raw = spec.partition("-")
+        try:
+            if start_raw:
+                start = int(start_raw)
+                end = int(end_raw) if end_raw else len(data) - 1
+            else:                        # «bytes=-500» — последние 500 байт
+                length = int(end_raw)
+                start = max(0, len(data) - length)
+                end = len(data) - 1
+        except ValueError:
+            start, end = 0, len(data) - 1
+        end = min(end, len(data) - 1)
+        if start > end or start >= len(data):
+            return web.Response(
+                status=416, headers={"Content-Range": f"bytes */{len(data)}"},
+            )
+        chunk = data[start:end + 1]
+        headers["Content-Range"] = f"bytes {start}-{end}/{len(data)}"
+        return web.Response(
+            status=206, body=chunk, content_type=content_type, headers=headers,
+        )
+    return web.Response(body=data, content_type=content_type, headers=headers)
 
 
 async def owner_upload_media(request: web.Request) -> web.Response:
@@ -1845,6 +2000,13 @@ def setup_api_routes(app: web.Application) -> None:
     add("DELETE", "/api/owner/header-photo", owner_header_photo_reset)
     # media
     add("POST", "/api/owner/products/{id}/media", owner_upload_media)
+    # крупные файлы частями (входной прокси режет тело >10 МБ)
+    add("POST", "/api/owner/uploads", owner_upload_start)
+    add("POST", "/api/owner/uploads/ticket", owner_upload_ticket)
+    add("POST", "/api/owner/uploads/direct", owner_upload_direct)
+    add("PUT", "/api/owner/uploads/{id}", owner_upload_chunk)
+    add("POST", "/api/owner/uploads/{id}/finish", owner_upload_finish)
+    add("DELETE", "/api/owner/uploads/{id}", owner_upload_cancel)
     add("DELETE", "/api/owner/media/{id}", owner_delete_media)
     add("GET", "/media/{id}", media)
 

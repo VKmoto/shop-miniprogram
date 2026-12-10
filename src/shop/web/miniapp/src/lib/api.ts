@@ -89,6 +89,100 @@ async function request<T>(
   return data as T;
 }
 
+export const SINGLE_UPLOAD_LIMIT = 8 * 1024 * 1024;   // проходи�� прокси без 413
+export const MEDIA_LIMITS_MB = { photo: 10, video: 50 } as const;
+
+/** Загрузить фото/видео товара: мелкое — одним запросом, крупное — частями.
+    onProgress получает проценты (0–100), чтобы плитка показывала прогресс. */
+export async function uploadProductMedia(
+  productId: string,
+  file: File,
+  onProgress?: (percent: number) => void,
+): Promise<{ media_id: string }> {
+  const kind = file.type.startsWith("video/") || /\.(mp4|mov|webm|mkv)$/i.test(file.name)
+    ? "video"
+    : "photo";
+  const limitMb = MEDIA_LIMITS_MB[kind];
+  if (file.size > limitMb * 1024 * 1024) {
+    throw new ApiRequestError(
+      `${kind === "video" ? "Видео" : "Фото"} весит ${(file.size / 1024 / 1024).toFixed(1)} МБ, ` +
+      `а можно до ${limitMb} МБ. Сожмите файл или снимите короче.`,
+      "media_too_big",
+      413,
+    );
+  }
+
+  if (file.size <= SINGLE_UPLOAD_LIMIT) {
+    onProgress?.(15);
+    const res = await api.ownerUploadMedia(productId, file);
+    onProgress?.(100);
+    return res;
+  }
+
+  // Крупный файл: сначала пробуем отправить его напрямую в MAX (сервер даёт
+  // только одноразовую ссылку приёмника). Если MAX недоступен из этого
+  // окружения — грузим кусками через наш сервер, он сразу перешлёт файл.
+  try {
+    return await uploadDirect(productId, file, kind, onProgress);
+  } catch {
+    /* прямой путь не сработал — падаем в куски */
+  }
+
+  const started = await api.ownerUploadStart();
+  const chunkSize = Math.max(512 * 1024, started.chunk_bytes || 2 * 1024 * 1024);
+  let offset = 0;
+  try {
+    while (offset < file.size) {
+      const chunk = file.slice(offset, Math.min(offset + chunkSize, file.size));
+      const res = await api.ownerUploadChunk(started.upload_id, chunk, offset);
+      offset = res.received;
+      onProgress?.(Math.min(95, Math.round((offset / file.size) * 90) + 5));
+    }
+    const done = await api.ownerUploadFinish(started.upload_id, {
+      product_id: productId,
+      filename: file.name || "video.mp4",
+    });
+    onProgress?.(100);
+    return done;
+  } catch (err) {
+    // Не оставляем мусор на сервере
+    try {
+      await api.ownerUploadCancel(started.upload_id);
+    } catch {
+      /* уже собрано или удалено */
+    }
+    throw err;
+  }
+}
+
+/** Прямая отправка файла в MAX по одноразовой ссылке от сервера.
+
+    Браузер шлёт multipart с полем `data` на адрес MAX. Ответ читать не нужно
+    (и нельзя: у CDN нет CORS-заголовков), поэтому отправляем в режиме no-cors,
+    а факт приёма проверяет сервер: он запрашивает ссылку на видео/сообщение.
+*/
+async function uploadDirect(
+  productId: string,
+  file: File,
+  kind: "photo" | "video",
+  onProgress?: (percent: number) => void,
+): Promise<{ media_id: string }> {
+  const ticket = await api.ownerUploadTicket(kind);
+  onProgress?.(10);
+  const form = new FormData();
+  form.append("data", file, file.name || (kind === "video" ? "video.mp4" : "photo.jpg"));
+  await fetch(ticket.url, { method: "POST", body: form, mode: "no-cors" });
+  onProgress?.(70);
+  const saved = await api.ownerUploadDirect({
+    product_id: productId,
+    token: ticket.token,
+    kind,
+    filename: file.name || (kind === "video" ? "video.mp4" : "photo.jpg"),
+  });
+  onProgress?.(100);
+  return saved;
+}
+
 function post<T>(path: string, body?: unknown): Promise<T> {
   return request<T>(path, {
     method: "POST",
@@ -323,6 +417,39 @@ export const api = {
       { method: "POST", body: form },
     );
   },
+
+  // Загрузка частями: входной прокси Amvera не пропускает тело больше ~10 МБ,
+  // поэтому крупные файлы идут кусками по 2 МБ.
+  ownerUploadStart: () =>
+    request<{ upload_id: string; chunk_bytes: number }>("/api/owner/uploads", {
+      method: "POST",
+      body: "{}",
+    }),
+  ownerUploadChunk: (uploadId: string, chunk: Blob, offset: number) =>
+    request<{ received: number }>(
+      `/api/owner/uploads/${encodeURIComponent(uploadId)}?offset=${offset}`,
+      { method: "PUT", body: chunk, headers: { "Content-Type": "application/octet-stream" } },
+    ),
+  ownerUploadFinish: (
+    uploadId: string,
+    payload: { product_id: string; filename: string; variant_id?: string },
+  ) =>
+    request<{ media_id: string }>(
+      `/api/owner/uploads/${encodeURIComponent(uploadId)}/finish`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  ownerUploadCancel: (uploadId: string) =>
+    del<{ ok: true }>(`/api/owner/uploads/${encodeURIComponent(uploadId)}`),
+
+  // Прямая загрузка в MAX: сервер выдаёт одноразовый адрес приёмника, файл
+  // уходит с телефона сразу в MAX (Amvera его не видит и не режет по 10 МБ).
+  ownerUploadTicket: (kind: "photo" | "video") =>
+    post<{ url: string; token: string; kind: string }>(
+      "/api/owner/uploads/ticket", { kind },
+    ),
+  ownerUploadDirect: (payload: {
+    product_id: string; token: string; kind: string; filename: string; variant_id?: string;
+  }) => post<{ media_id: string }>("/api/owner/uploads/direct", payload),
   ownerDeleteMedia: (id: string) =>
     del<{ ok: true }>(`/api/owner/media/${encodeURIComponent(id)}`),
 

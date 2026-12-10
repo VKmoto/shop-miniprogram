@@ -364,6 +364,20 @@ class MaxAPI:
         }
         return await self._post_message_with_attachment_retry(user_id, body, filename)
 
+    async def create_upload(self, kind: str) -> Optional[dict]:
+        """Получить адрес приёмника для файла: {"url", "token"}.
+
+        Нужно для прямой загрузки из мини-аппа: бот выпрашивает у MAX ссылку
+        (это единственное, что требует токен), а сам файл браузер телефона
+        отправляет на этот адрес напрямую — без прокси Amvera и без лимита 10 МБ.
+        """
+        upload_type = "video" if kind == "video" else "image"
+        meta = await self._request("POST", "/uploads", params={"type": upload_type})
+        if not isinstance(meta, dict) or meta.get("error") or not meta.get("url"):
+            logger.error("MAX не выдал ссылку для загрузки (%s): %s", kind, meta)
+            return None
+        return {"url": str(meta["url"]), "token": str(meta.get("token") or "")}
+
     async def send_video_message(self, user_id: int, filename: str, token: str) -> dict:
         """Публикует видео в личный диалог и возвращает ответ POST /messages.
 

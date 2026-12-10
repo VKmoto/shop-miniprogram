@@ -54,6 +54,30 @@ class RedirectInfo:
     content_type: str = ""
 
 
+async def fetch_remote_bytes(url: str) -> Optional[bytes]:
+    """Скачать файл по прямой ссылке (видео MAX отдаём через свой сервер).
+
+    Через редирект видео в вебвью не проигрывалось: браузер не доходил до
+    CDN-ссылки. Поэтому тянем байты сами — тот же путь, что у Telegram.
+    """
+    import aiohttp
+
+    from shop.kit.tls import build_ssl_context
+
+    try:
+        timeout = aiohttp.ClientTimeout(total=180)
+        connector = aiohttp.TCPConnector(ssl=build_ssl_context())
+        async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
+            async with session.get(url) as resp:
+                if resp.status >= 400:
+                    logger.warning("видео: CDN ответил %s на %s", resp.status, url[:80])
+                    return None
+                return await resp.read()
+    except Exception as exc:  # noqa: BLE001 — сеть/CDN может подвести
+        logger.warning("видео: не удалось скачать ролик (%s)", exc)
+        return None
+
+
 # ------------------------------------------------------------------ план (чистая)
 def plan_source(media: Any, platform: str) -> dict:
     """Куда идти за байтами для этой строки медиа. ЧИСТАЯ функция, без сети.
@@ -255,6 +279,7 @@ class MediaDeps:
     max_client: Any = None              # MaxAPI (или фейк с get_messages/_request)
     fetch_tg: Callable[..., Any] = fetch_tg_bytes
     fetch_max: Callable[..., Any] = fetch_max_url
+    fetch_url: Callable[..., Any] = fetch_remote_bytes
     use_cache: bool = True
 
 
@@ -468,6 +493,13 @@ async def fetch_media_bytes(
                 media_id, mid or "нет", len(token), kind,
             )
             return None
+        if kind == "video":
+            # Видео отдаём своими байтами: браузер в вебвью не доходил до
+            # CDN-ссылки через 302, и плеер оставался пустым.
+            data = await deps.fetch_url(url)
+            if not data:
+                return None
+            return data, "video/mp4"
         return RedirectInfo(url=url)
 
     return None
