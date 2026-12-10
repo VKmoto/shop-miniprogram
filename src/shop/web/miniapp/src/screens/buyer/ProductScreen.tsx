@@ -172,7 +172,14 @@ function Body({
         >
           {current?.url && !failed.includes(current.id) ? (
             current.kind === "video" ? (
-              <video src={current.url} controls style={{ width: "100%", height: "100%" }} />
+              <video
+                src={current.url}
+                controls
+                playsInline
+                preload="metadata"
+                onError={() => setFailed((prev) => (prev.includes(current.id) ? prev : [...prev, current.id]))}
+                style={{ width: "100%", height: "100%" }}
+              />
             ) : (
               <img
                 src={current.url}
@@ -181,6 +188,15 @@ function Body({
                 style={{ width: "100%", height: "100%", objectFit: "cover" }}
               />
             )
+          ) : current?.kind === "video" ? (
+            // Видео не открылось (например, MAX удалил старую загрузку):
+            // честно говорим об этом, а не оставляем мёртвый плеер.
+            <div style={{ textAlign: "center", padding: 16 }}>
+              <Package size={40} weight="duotone" color="var(--text-muted)" />
+              <div className="muted" style={{ fontSize: 13, marginTop: 8 }}>
+                Видео недоступно — его нужно загрузить заново
+              </div>
+            </div>
           ) : (
             <Package size={48} weight="duotone" color="var(--text-muted)" />
           )}
