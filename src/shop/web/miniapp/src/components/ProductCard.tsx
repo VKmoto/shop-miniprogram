@@ -42,7 +42,7 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
   const [drag, setDrag] = useState(0);
   const [dragging, setDragging] = useState(false);
 
-  const shown = slides.filter((s) => !failed.includes(s));
+  const shown = slides.filter((s) => !failed.includes(s.id));
   // если какое-то фото не открылось, список короче — не уезжаем в пустоту
   const current = Math.min(index, Math.max(shown.length - 1, 0));
 
