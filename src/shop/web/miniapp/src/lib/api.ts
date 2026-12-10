@@ -174,6 +174,19 @@ export const api = {
 
   /* ---------------- Owner ---------------- */
 
+  // Фото шапки магазина: чтение — всем, замена — только владелице
+  headerPhoto: () => request<{ url: string | null }>("/api/header-photo"),
+  ownerSetHeaderPhoto: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<{ url: string | null }>("/api/owner/header-photo", {
+      method: "POST",
+      body: form,
+    });
+  },
+  ownerResetHeaderPhoto: () =>
+    del<{ url: string | null }>("/api/owner/header-photo"),
+
   ownerStats: (period?: StatsPeriod) =>
     request<OwnerStats>(
       `/api/owner/stats${period ? `?period=${encodeURIComponent(period)}` : ""}`,

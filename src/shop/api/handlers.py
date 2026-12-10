@@ -941,6 +941,86 @@ def _source_key(source: Optional[str], platform: Optional[str]) -> str:
     return "other"
 
 
+# ---- шапка магазина: фото владелицы можно заменить из админки
+async def _header_photo_url(session) -> Optional[str]:
+    """Ссылка на загруженное фото шапки (None — показываем встроенное)."""
+    from shop.db.models import ProductMedia, Setting
+
+    s = await session.get(Setting, "settings")
+    val = (s.value if s else {}) or {}
+    media_id = val.get("header_media_id")
+    if not media_id:
+        return None
+    media = await session.get(ProductMedia, int(media_id))
+    if media is None or media.is_broken:
+        return None
+    return f"/media/{media.id}"
+
+
+async def header_photo(request: web.Request) -> web.Response:
+    """GET /api/header-photo — какое фото показывать в шапке (для всех ролей)."""
+    await _authenticate(request)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        return web.json_response({"url": await _header_photo_url(session)})
+
+
+async def owner_header_photo_upload(request: web.Request) -> web.Response:
+    """POST /api/owner/header-photo — заменить фото шапки (multipart)."""
+    from shop.db.models import Setting
+    from shop.media.upload import MediaUploadError, save_promo_cover
+
+    a = await _require_owner(request)
+    reader = await request.multipart()
+    part = await reader.next()
+    if part is None:
+        return _err(400, "bad_request", "Ожидается файл фотографии")
+    data = await part.read(decode=False)
+    database = request.app[DB_KEY]
+    try:
+        # Товар не нужен: фото шапки — самостоятельная картинка (product_id=None)
+        info = await save_promo_cover(
+            database, data=data, filename=part.filename or "header.jpg",
+            platforms=[a.platform] if a.platform in ("telegram", "max") else None,
+        )
+    except MediaUploadError as exc:
+        return _err(400, "media", str(exc))
+    async with database.session() as session:
+        s = await session.get(Setting, "settings")
+        val = dict((s.value if s else {}) or {})
+        old_id = val.get("header_media_id")
+        val["header_media_id"] = int(info["id"])
+        if s is None:
+            session.add(Setting(key="settings", value=val))
+        else:
+            s.value = val
+        if old_id:
+            from shop.media.upload import delete_media
+
+            try:
+                await delete_media(database, media_id=int(old_id))
+            except Exception:  # noqa: BLE001 — старое фото могло уже уехать
+                pass
+        await session.flush()
+    return web.json_response({"url": f"/media/{info['id']}"})
+
+
+async def owner_header_photo_reset(request: web.Request) -> web.Response:
+    """DELETE /api/owner/header-photo — вернуть встроенное фото."""
+    from shop.db.models import Setting
+
+    await _require_owner(request)
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        s = await session.get(Setting, "settings")
+        if s is not None:
+            val = dict((s.value if s else {}) or {})
+            val.pop("header_media_id", None)
+            s.value = val
+            await session.flush()
+    return web.json_response({"url": None})
+
+
 async def owner_stats(request: web.Request) -> web.Response:
     await _require_owner(request)
     database = request.app[DB_KEY]
@@ -1680,6 +1760,7 @@ def setup_api_routes(app: web.Application) -> None:
     add = r.add_route
     # buyer
     add("GET", "/api/me", me)
+    add("GET", "/api/header-photo", header_photo)
     # вход из обычного браузера (Telegram Login Widget → cookie-сеанс)
     add("GET", "/api/web/config", web_config)
     add("POST", "/api/web/auth", web_auth)
@@ -1741,6 +1822,9 @@ def setup_api_routes(app: web.Application) -> None:
     add("DELETE", "/api/owner/payment-details/{id}", owner_payment_delete)
     add("GET", "/api/owner/settings", owner_get_settings)
     add("PATCH", "/api/owner/settings", owner_patch_settings)
+    # фото шапки магазина (можно заменить из админки)
+    add("POST", "/api/owner/header-photo", owner_header_photo_upload)
+    add("DELETE", "/api/owner/header-photo", owner_header_photo_reset)
     # media
     add("POST", "/api/owner/products/{id}/media", owner_upload_media)
     add("DELETE", "/api/owner/media/{id}", owner_delete_media)

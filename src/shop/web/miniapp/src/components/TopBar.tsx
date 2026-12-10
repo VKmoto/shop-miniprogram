@@ -2,6 +2,8 @@ import { useEffect, type ReactNode } from "react";
 import { CaretLeft } from "@phosphor-icons/react";
 import { getBackButton, hapticImpact } from "../lib/host";
 import { useRouter } from "../router";
+import { useHeaderPhoto } from "../state/header";
+import headerPhoto from "../assets/header.jpg";
 
 interface TopBarProps {
   title: string;
@@ -11,8 +13,17 @@ interface TopBarProps {
   subtitle?: ReactNode;
 }
 
+/** Шапка экрана: фотография владелицы с товаром + название раздела поверх.
+
+    Фото под тёмной подложкой (градиент снизу), поэтому белый заголовок и
+    иконка «назад» читаются на любом участке снимка — даже на светлом платье
+    и белом шатре.
+*/
 export function TopBar({ title, back, right, subtitle }: TopBarProps) {
   const router = useRouter();
+  // Фото из настроек, если владелица его меняла; иначе встроенное.
+  const { url } = useHeaderPhoto();
+  const photo = url ?? headerPhoto;
 
   useEffect(() => {
     const bb = getBackButton();
@@ -29,37 +40,28 @@ export function TopBar({ title, back, right, subtitle }: TopBarProps) {
   }, [back, router]);
 
   return (
-    <header className="appbar">
+    <header className="appbar appbar--hero">
+      <img className="appbar__photo" src={photo} alt="" aria-hidden />
+      <div className="appbar__scrim" aria-hidden />
       <div className="appbar__inner">
         {back ? (
           <button
             type="button"
-            className="pressable"
+            className="pressable appbar__back"
             aria-label="Назад"
             onClick={() => {
               hapticImpact("light");
               router.back();
             }}
-            style={{
-              width: 44,
-              height: 44,
-              border: 0,
-              background: "transparent",
-              color: "var(--text)",
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              cursor: "pointer",
-            }}
           >
-            <CaretLeft size={24} weight="bold" />
+            <CaretLeft size={22} weight="bold" />
           </button>
         ) : null}
         <div style={{ minWidth: 0, flex: 1 }}>
-          <h1 className="appbar__title">{title}</h1>
-          {subtitle ? <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{subtitle}</div> : null}
+          <h1 className="appbar__title appbar__title--hero">{title}</h1>
+          {subtitle ? <div className="appbar__subtitle">{subtitle}</div> : null}
         </div>
-        {right}
+        {right ? <div className="appbar__right">{right}</div> : null}
       </div>
     </header>
   );

@@ -9,6 +9,7 @@ import { Button } from "../../components/Button";
 import { Field } from "../../components/Field";
 import { ScreenState } from "../../components/ScreenState";
 import { SkeletonText } from "../../components/Skeleton";
+import { HeaderPhotoBlock } from "./HeaderPhotoBlock";
 import type { DeliveryKind, DeliveryOption, OwnerSettings, ReminderUnit } from "../../lib/types";
 
 // Типы вариантов доставки (docs/DELIVERY.md): text — адрес словами; остальные —
@@ -87,6 +88,8 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
 
   return (
     <div className="stack" style={{ gap: 16 }}>
+      <HeaderPhotoBlock />
+
       {/* Промо-рассылка — отделена от настроек, но вход здесь тоже (как договорились). */}
       <button
         type="button"

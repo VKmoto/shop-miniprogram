@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { RouterProvider, useRouter, matchRoute } from "./router";
 import { SessionProvider, useSession } from "./state/session";
 import { CartProvider } from "./state/cart";
+import { HeaderPhotoProvider } from "./state/header";
 import { detectHost } from "./lib/host";
 import { Toaster } from "./components/Toaster";
 import { ChatScreen } from "./screens/ChatScreen";
@@ -109,12 +110,14 @@ export default function App() {
   return (
     <RouterProvider initialPath="/catalog">
       <SessionProvider>
-        <CartProvider>
-          <WebGate>
-            <Routes />
-          </WebGate>
-          <Toaster />
-        </CartProvider>
+        <HeaderPhotoProvider>
+          <CartProvider>
+            <WebGate>
+              <Routes />
+            </WebGate>
+            <Toaster />
+          </CartProvider>
+        </HeaderPhotoProvider>
       </SessionProvider>
     </RouterProvider>
   );
