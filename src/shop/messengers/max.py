@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Optional
@@ -308,13 +309,32 @@ class MaxAdapter:
             token = str(payload["token"])
             mid = ""
             video_token = token
+            # Проверено живыми запросами: /videos работает уже с токеном из
+            # /uploads, а после отправки сообщения файл «закрепляется» за чатом
+            # и не пропадает. Без сообщения MAX со временем удаляет загрузку —
+            # именно поэтому ранее загруженное видео переставало находиться.
+            url = await self.client.get_video_url(video_token)
             owner_chat = self._as_int(owner_chat_id[2:]) if owner_chat_id.startswith("u:") else self._as_int(owner_chat_id)
             if owner_chat:
                 resp = await self.client.send_video_message(owner_chat, filename, token)
                 mid = extract_message_id(resp) or ""
-                video_token = extract_attachment_token(resp) or token
+                video_token = extract_attachment_token(resp) or video_token
+                if not url:
+                    url = await self.client.get_video_url(video_token)
+            if not url:
+                # видео обрабатывается не мгновенно — подождём и спросим ещё раз
+                for delay in (2.0, 4.0, 6.0):
+                    await asyncio.sleep(delay)
+                    url = await self.client.get_video_url(video_token)
+                    if url:
+                        break
+            if not url:
+                raise RuntimeError(
+                    "MAX принял файл, но не отдал ссылку для плеера. "
+                    "Попробуйте загрузить видео ещё раз (MP4, до 50 МБ)."
+                )
             logger.info(
-                "MAX: видео %s загружено (mid=%r, токен видео %s симв.)",
+                "MAX: видео %s готово (mid=%r, токен %s симв.)",
                 filename, mid, len(video_token),
             )
             return MediaRef(kind="video", max_token=video_token,

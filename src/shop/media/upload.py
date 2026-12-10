@@ -15,6 +15,8 @@ TelegramAdapter/MaxAdapter по platform (и закрываем его посл�
 """
 from __future__ import annotations
 
+import asyncio
+
 from typing import Any, Callable, Optional, Sequence
 
 from shop.db import catalog_repo, media_repo
@@ -50,9 +52,9 @@ async def save_max_direct(
         client = adapter.client
         chat_id = owner_chat_id("max")
         uid = adapter._as_int(chat_id[2:]) if chat_id.startswith("u:") else adapter._as_int(chat_id)
-        # Сообщение-носитель нужно всегда: для видео только из него приходит
-        # видео-токен (по нему GET /videos отдаёт ссылки), для фото — mid,
-        # без которого прокси не достанет картинку.
+        # Сообщение-носитель нужно всегда: видео «закрепляется» за чатом (иначе
+        # MAX со временем удаляет загрузку и ссылка пропадает), а для фото без
+        # mid прокси не достанет картинку.
         if uid and kind == "video":
             resp = await client.send_video_message(uid, filename, token)
             mid = extract_message_id(resp) or None
@@ -60,6 +62,21 @@ async def save_max_direct(
         elif uid:
             resp = await client.send_photo_message(uid, filename, token)
             mid = extract_message_id(resp) or None
+        if kind == "video":
+            # Проверяем, что плееру есть что играть: /videos должен вернуть urls.
+            player_token = video_token or token
+            url = await client.get_video_url(player_token)
+            for delay in ((0,) if url else (2.0, 4.0, 6.0)):
+                if delay:
+                    await asyncio.sleep(delay)
+                    url = await client.get_video_url(player_token)
+                if url:
+                    break
+            if not url:
+                raise MediaUploadError(
+                    "MAX не отдал ссылку на видео для плеера. "
+                    "Попробуйте загрузить ролик ещё раз (MP4, до 50 МБ)."
+                )
     finally:
         await adapter.close()
 
