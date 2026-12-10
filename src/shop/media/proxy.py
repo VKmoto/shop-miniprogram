@@ -45,6 +45,8 @@ _heal_attempted: set[int] = set()
 # mid, которые мы восстановили в этом процессе. Даже если запись в БД не дойдёт,
 # следующий показ того же видео в этом контейнере найдёт сообщение-носитель.
 _mid_cache: dict[int, str] = {}
+# Видео-токены, найденные в сообщениях (они отличаются от токена /uploads).
+_video_token_cache: dict[int, str] = {}
 
 
 def clear_cache() -> None:
@@ -437,6 +439,33 @@ async def _heal_max_video_mid(
         return None
 
 
+async def _video_token_from_message(deps: "MediaDeps", mid: str) -> Optional[str]:
+    """Достать видео-токен из вложения сообщения-носителя.
+
+    В сообщении payload.token — это токен видео-вложения (для GET /videos),
+    а токен из POST /uploads туда может не подходить. Найдя его, сохраняем,
+    чтобы следующие показы работали без «лечения».
+    """
+    getter = getattr(deps.max_client, "get_messages", None)
+    if not callable(getter):
+        return None
+    try:
+        messages = await getter([str(mid)])
+    except Exception:
+        return None
+    for msg in messages or []:
+        body = msg.get("body") if isinstance(msg, dict) else None
+        for att in (body or {}).get("attachments") or []:
+            if not isinstance(att, dict) or att.get("type") != "video":
+                continue
+            payload = att.get("payload")
+            if isinstance(payload, dict):
+                token = payload.get("token")
+                if isinstance(token, str) and token:
+                    return token
+    return None
+
+
 async def fetch_media_bytes(
     app_or_deps: Any,
     media_id: int,
@@ -500,7 +529,7 @@ async def fetch_media_bytes(
 
     # 3) MAX: только редирект на свежую ссылку (она протухает — кэш вреден).
     if mode == "max_token":
-        token = plan["token"]
+        token = _video_token_cache.get(media_id) or plan["token"]
         if deps.max_client is None:
             return None
         # Фото ищется через GET /messages по message_id сообщения-носителя
@@ -512,10 +541,10 @@ async def fetch_media_bytes(
         if not mid and kind == "photo":
             mid = await _heal_max_mid(deps, media_id, token)
 
-        async def _try(ids_: list[str]) -> Optional[str]:
+        async def _try(ids_: list[str], tok: str = token) -> Optional[str]:
             try:
                 return await deps.fetch_max(
-                    deps.max_client, token, message_ids=ids_, kind=kind,
+                    deps.max_client, tok, message_ids=ids_, kind=kind,
                 )
             except Exception:
                 return None
@@ -523,20 +552,30 @@ async def fetch_media_bytes(
         url = await _try([str(mid)] if mid else (message_ids or []))
 
         if not url and kind == "video":
-            # Видео: MAX отдаёт url вложения не сразу после отправки сообщения.
-            # Ждём и повторяем — иначе первый показ всегда даёт пустой плеер.
+            # Видео: MAX отдаёт url вложения не сразу после отправки сообщения,
+            # а токен из /uploads для GET /videos часто не подходит. Поэтому:
+            # 1) пробуем /videos ещё раз (токен мог быть заменён на видео-токен),
+            # 2) при необходимости создаём сообщение-носитель,
+            # 3) вытаскиваем payload.token из сообщения — он точно видео-токен —
+            #    сохраняем его и повторяем /videos.
             for delay in (1.0, 2.0, 3.0):
                 await asyncio.sleep(delay)
                 url = await _try([str(mid)] if mid else (message_ids or []))
                 if url:
                     break
                 if not mid:
-                    # сообщения-носителя не было — создаём и пробуем снова
                     mid = await _heal_max_video_mid(deps, media_id, token)
-                    if mid:
-                        url = await _try([str(mid)])
-                        if url:
-                            break
+                    if not mid:
+                        continue
+                    url = await _try([str(mid)])
+                    if url:
+                        break
+                video_token = await _video_token_from_message(deps, mid)
+                if video_token and video_token != token:
+                    token = video_token
+                    url = await _try([], video_token)
+                    if url:
+                        break
         if not url:
             # Без mid ссылку не достать: медиа загружено до появления колонки или
             # сообщение-носитель не создалось. Пишем причину — иначе 404 в
