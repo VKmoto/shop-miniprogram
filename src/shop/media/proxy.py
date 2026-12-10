@@ -110,10 +110,15 @@ def plan_source(media: Any, platform: str) -> dict:
 
     tg_file_id = _get("tg_file_id")
     max_token = _get("max_token")
+    mid = _get("messenger_mid")
 
     if platform == "max":
         if max_token:
             return {"mode": "max_token", "token": str(max_token)}
+        # Бывает, что токена нет, а сообщение-носитель есть (так вышло у видео,
+        # загруженного прямой загрузкой): ссылку всё равно достанем по mid.
+        if mid and not tg_file_id:
+            return {"mode": "max_token", "token": ""}
         if tg_file_id:
             return {"mode": "tg_file", "file_id": str(tg_file_id)}
     else:  # telegram и всё остальное — считаем TG-родным
@@ -121,6 +126,8 @@ def plan_source(media: Any, platform: str) -> dict:
             return {"mode": "tg_file", "file_id": str(tg_file_id)}
         if max_token:
             return {"mode": "max_token", "token": str(max_token)}
+        if mid:
+            return {"mode": "max_token", "token": ""}
 
     return {"mode": "missing"}
 
@@ -275,7 +282,7 @@ async def fetch_max_url(
                 list(message_ids)[:2], _attachment_shape(messages),
             )
 
-    if kind != "video":
+    if kind != "video" or not token:
         return None
 
     request = getattr(client, "_request", None)
