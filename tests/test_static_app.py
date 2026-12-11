@@ -92,11 +92,15 @@ async def test_assets_serves_bundle_file(dist):
         r = await c.get("/assets/index-abc.js")
         assert r.status == 200
         body = await r.read()
-        # ассеты отдаются со сжатием (gzip), поэтому сравниваем распакованное
+        # ассеты отдаются со сжатием, но клиент aiohttp распаковывает сам —
+        # поэтому проверяем и «как есть», и распакованное
         if r.headers.get("Content-Encoding") == "gzip":
             import gzip
 
-            body = gzip.decompress(body)
+            try:
+                body = gzip.decompress(body)
+            except gzip.BadGzipFile:
+                pass  # уже распаковано клиентом
         assert len(body) == js.stat().st_size
         # имя файла содержит хэш сборки → он неизменяем, кэшируем надолго
         cache = r.headers["Cache-Control"]
