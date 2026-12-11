@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type TouchEvent } from
 import { ShoppingBag } from "@phosphor-icons/react";
 import { formatMoney } from "../lib/format";
 import { hapticImpact } from "../lib/host";
+import { api } from "../lib/api";
 import type { CatalogProduct } from "../lib/types";
 
 interface ProductCardProps {
@@ -20,6 +21,9 @@ interface Slide {
   kind: "photo" | "video";
   poster?: string;
 }
+
+// Какие видео уже прогреты — чтобы не дублировать запросы между карточками.
+const prefetchedVideos = new Set<string>();
 
 function slideList(product: CatalogProduct): Slide[] {
   return (product.media ?? [])
@@ -62,6 +66,36 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
+
+  // Предзагрузка видео видимых карточек в простое: к моменту свайпа ролик уже
+  // в кэше браузера и стартует без ожидания (жалоба: «видео стартует медленно»).
+  useEffect(() => {
+    if (!inView) return;
+    const urls = (product.media ?? [])
+      .filter((m) => m.kind === "video")
+      .map((m) => m.thumbnail_url || `/media/${m.id}`);
+    if (urls.length === 0) return;
+    const controller = new AbortController();
+    const run = () => {
+      for (const url of urls) {
+        if (prefetchedVideos.has(url)) continue;
+        prefetchedVideos.add(url);
+        // ответ кладётся в HTTP-кэш (у /media стоит Cache-Control), сам файл
+        // не читаем — нам нужен только прогрев
+        void fetch(url, { signal: controller.signal, cache: "force-cache" })
+          .then((r) => r.arrayBuffer())
+          .catch(() => prefetchedVideos.delete(url));
+      }
+    };
+    const idle = typeof requestIdleCallback === "function"
+      ? requestIdleCallback(run, { timeout: 2500 })
+      : window.setTimeout(run, 800);
+    return () => {
+      controller.abort();
+      if (typeof cancelIdleCallback === "function") cancelIdleCallback(idle as number);
+      else window.clearTimeout(idle as number);
+    };
+  }, [inView, product.media]);
   // если какое-то фото не открылось, список короче — не уезжаем в пустоту
   const current = Math.min(index, Math.max(shown.length - 1, 0));
 
@@ -133,6 +167,8 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
             return;
           }
           hapticImpact("light");
+          // карточка товара начнёт грузиться ещё до перехода — откроется сразу
+          api.prefetchProduct(product.id);
           onOpen(product.id);
         }}
         className="pressable"
@@ -172,11 +208,11 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
                   <video
                     src={s.url}
                     poster={s.poster}
-                    autoPlay={inView}
+                    autoPlay={inView && i === current}
                     muted
                     loop
                     playsInline
-                    preload={inView ? "metadata" : "none"}
+                    preload={inView && i === current ? "metadata" : "none"}
                     disablePictureInPicture
                     controls={false}
                     controlsList="nodownload noplaybackrate noremoteplayback"
@@ -252,7 +288,10 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
       <div style={{ padding: "10px 12px 12px", display: "flex", flexDirection: "column", gap: 8, flex: 1 }}>
         <button
           type="button"
-          onClick={() => onOpen(product.id)}
+          onClick={() => {
+            api.prefetchProduct(product.id);
+            onOpen(product.id);
+          }}
           className="pressable"
           style={{
             border: 0,

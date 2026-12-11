@@ -242,7 +242,15 @@ export const api = {
     );
   },
 
-  product: (id: string) => request<Product>(`/api/product/${encodeURIComponent(id)}`),
+  product: (id: string) =>
+    cached(`product:${id}`, 20_000, () => request<Product>(`/api/product/${encodeURIComponent(id)}`)),
+
+  /** Начать загрузку карточки заранее (по тапу на карточку каталога). */
+  prefetchProduct: (id: string) => {
+    void cached(`product:${id}`, 20_000, () =>
+      request<Product>(`/api/product/${encodeURIComponent(id)}`),
+    ).catch(() => undefined);
+  },
 
   cart: () => request<Cart>("/api/cart"),
   // Корзина: позиция = «товар + фасовка». Добавлять можно пачкой — покупатель

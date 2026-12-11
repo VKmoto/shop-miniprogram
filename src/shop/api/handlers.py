@@ -42,6 +42,7 @@ from shop.kit.web_auth import (
     verify_widget,
 )
 from shop.api import serialize as S
+from shop.api.cache import catalog_cache, invalidate_all, orders_cache
 from shop.api.dispatcher import DISPATCHER_KEY
 from shop.services import chat as chat_svc
 from shop.services import delivery as delivery_svc
@@ -398,6 +399,10 @@ async def catalog(request: web.Request) -> web.Response:
     offset = max(_int(request.query.get("offset"), 0) or 0, 0)
     query = (request.query.get("q") or "").strip() or None
     category_id = _int(request.query.get("category_id"))
+    cache_key = f"{limit}:{offset}:{query or ''}:{category_id or ''}"
+    cached = catalog_cache.get(cache_key)
+    if cached is not None:
+        return web.json_response(cached)
     async with database.session() as session:
         # категории нужны только для первой страницы (чипы сверху)
         cats = [] if offset else await catalog_repo.list_categories(session, only_active=True)
@@ -405,14 +410,16 @@ async def catalog(request: web.Request) -> web.Response:
             session, limit=limit, offset=offset, query=query,
             category_id=category_id, only_active=True,
         )
-        return web.json_response({
+        payload = {
             "categories": S.category_tree(cats) if cats else [],
             "products": [S.catalog_product(p) for p in prods],
             "total": total,
             "has_more": offset + len(prods) < total,
             "offset": offset,
             "limit": limit,
-        })
+        }
+    catalog_cache.set(cache_key, payload)
+    return web.json_response(payload)
 
 
 async def product(request: web.Request) -> web.Response:
@@ -1251,10 +1258,16 @@ async def owner_orders(request: web.Request) -> web.Response:
     await _require_owner(request)
     status = request.query.get("status")
     q = request.query.get("q")
+    cache_key = f"{status or ''}:{q or ''}"
+    cached = orders_cache.get(cache_key)
+    if cached is not None:
+        return web.json_response(cached)
     database = request.app[DB_KEY]
     async with database.session() as session:
         orders = await orders_svc.list_owner(session, status=status, q=q)
-        return web.json_response({"orders": [S.owner_order_summary(o) for o in orders]})
+        payload = {"orders": [S.owner_order_summary(o) for o in orders]}
+    orders_cache.set(cache_key, payload)
+    return web.json_response(payload)
 
 
 async def owner_order_detail(request: web.Request) -> web.Response:

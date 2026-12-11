@@ -33,8 +33,10 @@ MEDIA_DEPS_KEY: AppKey[MediaDeps] = AppKey("media_deps", MediaDeps)
 
 @web.middleware
 async def _timing_middleware(request: web.Request, handler):
-    """Пишем в лог медленные запросы: по нему видно, какой экран тормозит."""
+    """Пишем в лог медленные запросы и сбрасываем кэш после любой записи."""
     import time
+
+    from shop.api.cache import invalidate_all
 
     started = time.monotonic()
     response = await handler(request)
@@ -43,6 +45,9 @@ async def _timing_middleware(request: web.Request, handler):
         logger.warning(
             "медленный запрос %s %s — %.0f мс", request.method, request.path, elapsed_ms,
         )
+    # любое изменение могло затронуть каталог или заказы — кэш сбрасываем
+    if request.method != "GET":
+        invalidate_all()
     return response
 
 
