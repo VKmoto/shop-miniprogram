@@ -3,6 +3,7 @@ import { ShoppingBag } from "@phosphor-icons/react";
 import { formatMoney } from "../lib/format";
 import { hapticImpact } from "../lib/host";
 import { api } from "../lib/api";
+import { markTap } from "../lib/perf";
 import { activateVideo, deactivateVideo, unregisterVideo } from "../lib/videoManager";
 import type { CatalogProduct } from "../lib/types";
 import { t } from "../lib/i18n";
@@ -184,6 +185,7 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
           hapticImpact("light");
           // карточка товара начнёт грузиться ещё до перехода — откроется сразу
           api.prefetchProduct(product.id);
+          markTap(product.id);
           onOpen(product.id);
         }}
         className="pressable"
@@ -295,6 +297,7 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
           type="button"
           onClick={() => {
             api.prefetchProduct(product.id);
+          markTap(product.id);
             onOpen(product.id);
           }}
           className="pressable"

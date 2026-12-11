@@ -66,6 +66,11 @@ MAX_CONCURRENT_STREAMS = 8
 # Если клиент столько секунд не читает поток, считаем, что он ушёл (пауза,
 # свайп, свёрнутое приложение), и обрываем — иначе поток висит минутами.
 STREAM_IDLE_TIMEOUT_S = 8.0
+# Потолок скорости одного видеопотока. Без него мы отдаём 7-8 МБ/с: сервер
+# считает поток завершённым за пару секунд (байты приняты буфером ядра), а
+# телефон ещё десятки секунд разгружает очередь — и любой новый запрос ждёт.
+# 3 МБ/с с запасом хватает для 720p и держит канал отзывчивым.
+STREAM_MAX_BYTES_PER_SEC = 3 * 1024 * 1024
 
 _active_streams = 0
 _stream_bytes_total = 0
@@ -201,11 +206,17 @@ async def stream_remote(request: Any, url: str, media_id: int | None = None) -> 
                 response.headers[name] = value
         await response.prepare(request)
         try:
+            pace_started = time.monotonic()
             async for chunk in upstream.content.iter_chunked(64 * 1024):
                 # Клиент перестал читать (пауза/свайп/уход) — запись встаёт в
                 # TCP-очередь и может висеть минутами. Ждём ограниченно.
                 await asyncio.wait_for(response.write(chunk), timeout=STREAM_IDLE_TIMEOUT_S)
                 sent += len(chunk)
+                # Держим заданную скорость: спим, если убежали вперёд графика.
+                elapsed = time.monotonic() - pace_started
+                due = sent / STREAM_MAX_BYTES_PER_SEC
+                if due > elapsed:
+                    await asyncio.sleep(min(due - elapsed, 0.25))
         except asyncio.TimeoutError:
             logger.info(
                 "видео %s: клиент не читает, поток оборван после %.1f МБ",

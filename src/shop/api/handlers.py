@@ -1551,6 +1551,50 @@ async def owner_delete_product(request: web.Request) -> web.Response:
 
 
 # ---- media: прокси витрины и загрузка владельцем (Этап 3)
+
+# ------------------------------------------------------------------ клиентские замеры
+# Ограничение частоты: замеры нужны для диагностики, а не как канал трафика.
+_perf_recent: dict[int, list[float]] = {}
+
+
+async def perf_report(request: web.Request) -> web.Response:
+    """POST /api/perf — клиент прислал, сколько шёл переход «тап → экран».
+
+    Сервер только пишет в лог: по этим строкам видно, где именно теряется время
+    (загрузка данных, отрисовка, декодирование видео), и не гадать по жалобам.
+    """
+    import time as _time
+
+    a = await _authenticate(request)
+    body = await _json_body(request)
+    event = str(body.get("event") or "unknown")[:40]
+    try:
+        ms = int(body.get("ms") or 0)
+    except (TypeError, ValueError):
+        ms = 0
+    ms = max(0, min(ms, 120_000))
+    extra = {
+        "videos": int(body.get("videos") or 0) if str(body.get("videos", "")).isdigit() else 0,
+        "connection": str(body.get("connection") or "")[:20],
+        "platform": a.platform,
+    }
+
+    now = _time.monotonic()
+    hits = [t for t in _perf_recent.get(a.account.id, []) if now - t < 60.0]
+    if len(hits) >= 60:
+        _perf_recent[a.account.id] = hits
+        return web.json_response({"ok": True})
+    hits.append(now)
+    _perf_recent[a.account.id] = hits
+
+    message = "perf: %s %s мс (видео: %s, сеть: %s, платформа: %s)"
+    if ms >= 1500:
+        logger.warning(message, event, ms, extra["videos"], extra["connection"], a.platform)
+    else:
+        logger.info(message, event, ms, extra["videos"], extra["connection"], a.platform)
+    return web.json_response({"ok": True})
+
+
 async def media(request: web.Request) -> web.StreamResponse:
     """GET /media/{id} — свежие байты (TG) или 302 на ссылку (MAX).
 
@@ -1984,6 +2028,7 @@ def setup_api_routes(app: web.Application) -> None:
     add = r.add_route
     # buyer
     add("GET", "/api/me", me)
+    add("POST", "/api/perf", perf_report)
     add("GET", "/api/header-photo", header_photo)
     # вход из обычного браузера (Telegram Login Widget → cookie-сеанс)
     add("GET", "/api/web/config", web_config)

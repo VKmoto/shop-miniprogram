@@ -229,6 +229,10 @@ export const api = {
   me: () => request<Me>("/api/me"),
 
   // Каталог порциями: первый экран быстро, дальше — по прокрутке.
+  // Клиентский замер (тап → экран). Сервер только пишет в лог.
+  perf: (event: string, ms: number, extra: Record<string, unknown> = {}) =>
+    post<{ ok: boolean }>("/api/perf", { event, ms, ...extra }),
+
   catalog: (params: {
     limit?: number; offset?: number; q?: string; category_id?: string;
   } = {}) => {

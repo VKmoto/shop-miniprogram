@@ -5,6 +5,7 @@ import { useApi } from "../../hooks/useApi";
 import { formatMoney } from "../../lib/format";
 import { useRouter } from "../../router";
 import { useCart } from "../../state/cart";
+import { reportScreenOpen } from "../../lib/perf";
 import {
   activateVideo, deactivateVideo, releaseAllVideos, unregisterVideo,
 } from "../../lib/videoManager";
@@ -90,6 +91,14 @@ export function ProductScreen({ id }: { id: string }) {
   const [byVariant, setByVariant] = useState<Record<string, number>>({});
 
   const { data, loading, error, reload } = useApi(() => api.product(id), [id]);
+
+  // Замер «тап → экран»: отправляем, когда данные уже пришли и компонент
+  // отрисован (время видно в логах сервера).
+  useEffect(() => {
+    if (!data) return;
+    const frame = requestAnimationFrame(() => reportScreenOpen(String(data.id)));
+    return () => cancelAnimationFrame(frame);
+  }, [data]);
 
   const variants = useMemo(
     () => (data?.variants ?? []).filter((v) => v.is_active !== false),
