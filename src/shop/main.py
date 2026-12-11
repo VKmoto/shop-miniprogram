@@ -119,6 +119,11 @@ def create_app(dispatcher: Dispatcher | None = None,
     setup_webhook_routes(app, app[DISPATCHER_KEY])
     setup_api_routes(app)
     setup_promo_routes(app)
+    # Публичный машинный API для внешних агентов (/v1/*) + админские ручки агентов.
+    # Ветка feature/agent-api: в прод текущей владелицы не идёт.
+    from shop.api.agent_handlers import setup_agent_routes
+
+    setup_agent_routes(app)
     setup_miniapp_routes(app)  # /app — React SPA из web/miniapp/dist (коммитится в repo)
     return app
 

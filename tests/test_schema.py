@@ -17,6 +17,8 @@ def test_all_expected_tables_present():
         "web_login_codes",
         # фасовки товара (цена/остаток/фото на каждую)
         "product_variants",
+        # внешние агенты (ветка feature/agent-api): токен и тип ассистента
+        "api_agents",
     }
     assert set(Base.metadata.tables) == expected
 

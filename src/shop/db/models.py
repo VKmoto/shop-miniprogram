@@ -185,6 +185,27 @@ class ProductMedia(Base):
 
 
 # ------------------------------------------------------------------ заказы
+class ApiAgent(Base):
+    """Внешний агент (ассистент покупателя или владельца).
+
+    Токен хранится только хешем; владелец может отозвать его мгновенно.
+    Включение типов агентов и режим подтверждения заказа — в настройках
+    (`settings["agents"]`), а не здесь: это политика магазина, а не свойство
+    конкретного агента.
+    """
+
+    __tablename__ = "api_agents"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), default="")
+    kind: Mapped[str] = mapped_column(String(16), default="buyer", index=True)  # buyer|owner
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    token_hint: Mapped[str] = mapped_column(String(16), default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
 class Order(Base):
     __tablename__ = "orders"
 
@@ -192,6 +213,10 @@ class Order(Base):
     number: Mapped[str] = mapped_column(String(24), unique=True)   # #2026-000123
     person_id: Mapped[Optional[int]] = mapped_column(ForeignKey("people.id"))
     account_id: Mapped[Optional[int]] = mapped_column(ForeignKey("platform_accounts.id"))
+    # NULL = заказ сделал человек; иначе — агент (видно владелице в админке)
+    agent_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("api_agents.id", ondelete="SET NULL"), index=True
+    )
     platform: Mapped[Optional[str]] = mapped_column(String(16))     # telegram|max|manual
     source: Mapped[str] = mapped_column(String(32), default="miniapp")  # + phone|other|promo_код
     status: Mapped[str] = mapped_column(String(16), default="new", index=True)
