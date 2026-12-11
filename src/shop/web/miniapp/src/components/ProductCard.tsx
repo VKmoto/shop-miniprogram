@@ -35,6 +35,62 @@ function slideList(product: CatalogProduct): Slide[] {
     .slice(0, 5);
 }
 
+/** Видео слайда каталога: явно ставим/снимаем источник при смене слайда. */
+function CatalogVideo({
+  url, poster, active, onError,
+}: {
+  url: string;
+  poster?: string;
+  active: boolean;
+  onError: () => void;
+}) {
+  const ref = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (active) {
+      if (el.getAttribute("src") !== url) el.src = url;
+      const played = el.play();
+      if (played && typeof played.catch === "function") played.catch(() => undefined);
+    } else {
+      // Свайпнули на другой слайд: стоп + освобождение потока (иначе он
+      // продолжает качать байты и занимает очередь видеопотоков).
+      el.pause();
+      el.removeAttribute("src");
+      el.load();
+    }
+  }, [active, url]);
+
+  useEffect(() => () => {
+    const el = ref.current;
+    if (!el) return;
+    el.pause();
+    el.removeAttribute("src");
+    el.load();
+  }, []);
+
+  return (
+    <video
+      ref={ref}
+      poster={poster}
+      muted
+      loop
+      playsInline
+      preload="none"
+      disablePictureInPicture
+      controls={false}
+      controlsList="nodownload noplaybackrate noremoteplayback"
+      draggable={false}
+      onError={onError}
+      style={{
+        width: "100%", height: "100%", objectFit: "cover",
+        display: "block", pointerEvents: "none",
+      }}
+    />
+  );
+}
+
 export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: ProductCardProps) {
   const slides = slideList(product);
   const [index, setIndex] = useState(0);
@@ -174,26 +230,15 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
                 }}
               >
                 {s.kind === "video" ? (
-                  // Обложка-видео: автоплей без звука, постер — первый кадр от
-                  // мессенджера. pointerEvents: none убирает нативные элементы
-                  // плеера, поэтому не мигает «панель видео» — только кадр.
-                  <video
-                    src={s.url}
+                  // Видео-обложка: играет только текущий слайд. Предыдущий при
+                  // свайпе останавливаем и ОТПУСКАЕМ (сбрасываем источник) —
+                  // иначе он продолжал качать байты и занимал очередь стримов,
+                  // из-за чего следующее видео не стартовало.
+                  <CatalogVideo
+                    url={s.url}
                     poster={s.poster}
-                    autoPlay={inView && i === current}
-                    muted
-                    loop
-                    playsInline
-                    preload={inView && i === current ? "metadata" : "none"}
-                    disablePictureInPicture
-                    controls={false}
-                    controlsList="nodownload noplaybackrate noremoteplayback"
-                    draggable={false}
+                    active={inView && i === current}
                     onError={() => setFailed((prev) => (prev.includes(s.id) ? prev : [...prev, s.id]))}
-                    style={{
-                      width: "100%", height: "100%", objectFit: "cover",
-                      display: "block", pointerEvents: "none",
-                    }}
                   />
                 ) : (
                   <img

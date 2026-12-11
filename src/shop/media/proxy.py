@@ -165,6 +165,10 @@ async def stream_remote(request: Any, url: str, media_id: int | None = None) -> 
             async for chunk in upstream.content.iter_chunked(64 * 1024):
                 await response.write(chunk)
                 sent += len(chunk)
+        except (ConnectionResetError, RuntimeError):
+            # Плеер закрыл соединение (свайп/уход с экрана) — это норма: просто
+            # прекращаем качать и освобождаем слот для следующего видео.
+            logger.debug("видео %s: клиент закрыл поток после %s байт", media_id, sent)
         finally:
             upstream.release()
             await session.close()
