@@ -22,9 +22,6 @@ interface Slide {
   poster?: string;
 }
 
-// Какие видео уже прогреты — чтобы не дублировать запросы между карточками.
-const prefetchedVideos = new Set<string>();
-
 function slideList(product: CatalogProduct): Slide[] {
   return (product.media ?? [])
     .map((m) => ({
@@ -67,35 +64,9 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
     return () => observer.disconnect();
   }, []);
 
-  // Предзагрузка видео видимых карточек в простое: к моменту свайпа ролик уже
-  // в кэше браузера и стартует без ожидания (жалоба: «видео стартует медленно»).
-  useEffect(() => {
-    if (!inView) return;
-    const urls = (product.media ?? [])
-      .filter((m) => m.kind === "video")
-      .map((m) => m.thumbnail_url || `/media/${m.id}`);
-    if (urls.length === 0) return;
-    const controller = new AbortController();
-    const run = () => {
-      for (const url of urls) {
-        if (prefetchedVideos.has(url)) continue;
-        prefetchedVideos.add(url);
-        // ответ кладётся в HTTP-кэш (у /media стоит Cache-Control), сам файл
-        // не читаем — нам нужен только прогрев
-        void fetch(url, { signal: controller.signal, cache: "force-cache" })
-          .then((r) => r.arrayBuffer())
-          .catch(() => prefetchedVideos.delete(url));
-      }
-    };
-    const idle = typeof requestIdleCallback === "function"
-      ? requestIdleCallback(run, { timeout: 2500 })
-      : window.setTimeout(run, 800);
-    return () => {
-      controller.abort();
-      if (typeof cancelIdleCallback === "function") cancelIdleCallback(idle as number);
-      else window.clearTimeout(idle as number);
-    };
-  }, [inView, product.media]);
+  // Полную предзагрузку видео НЕ делаем: на телефоне это выкачивало все ролики
+  // видимых карточек (до десятков мегабайт) и из-за этого карточка товара
+  // открывалась десятками секунд. Видео грузится потоком в момент показа.
   // если какое-то фото не открылось, список короче — не уезжаем в пустоту
   const current = Math.min(index, Math.max(shown.length - 1, 0));
 
