@@ -23,6 +23,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -318,10 +319,23 @@ class Cart(Base):
 
 class CartItem(Base):
     __tablename__ = "cart_items"
-    # Один товар может лежать в корзине несколькими фасовками, поэтому уникального
-    # ключа «cart + product» больше нет: позицию определяет пара
-    # (product_id, variant_id), а дубли предотвращает репозиторий.
-    __table_args__ = (Index("ix_cart_items_cart_product", "cart_id", "product_id"),)
+    # Один товар может лежать в корзине несколькими фасовками, поэтому ключ
+    # «cart + product» не годится: позицию определяет пара (product_id, variant_id).
+    # Уникальность держит БД, а не код: два одновременных нажатия «в корзину»
+    # иначе создавали дубль или теряли единицу количества. Индексы частичные,
+    # потому что Postgres считает NULL-ы разными (variant_id = NULL у товара
+    # без фасовки). Те же индексы создаёт миграция 0014 для прода.
+    __table_args__ = (
+        Index("ix_cart_items_cart_product", "cart_id", "product_id"),
+        Index(
+            "uq_cart_items_novariant", "cart_id", "product_id", "variant_id",
+            unique=True, postgresql_where=text("variant_id IS NULL"),
+        ),
+        Index(
+            "uq_cart_items_variant", "cart_id", "product_id", "variant_id",
+            unique=True, postgresql_where=text("variant_id IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     cart_id: Mapped[int] = mapped_column(ForeignKey("carts.id", ondelete="CASCADE"), index=True)
