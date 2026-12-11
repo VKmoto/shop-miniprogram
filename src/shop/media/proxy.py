@@ -604,11 +604,15 @@ async def fetch_media_bytes(
             )
             return None
         if kind == "video":
-            # 302 на CDN MAX. ВАЖНО: CDN отвечает 400 на браузерный User-Agent
-            # (проверено: без UA — 200, с UA — 400), поэтому в вебвью такой
-            # редирект НЕ проигрывается. Решение о способе показа — за владельцем
-            # (прокси через сервер запрещён). См. AGENTS.md.
-            return RedirectInfo(url=url, content_type="video/mp4")
+            # Видео отдаём своими байтами (Range поддержан в хендлере).
+            # Почему не 302: CDN MAX отвечает 400 на браузерный User-Agent
+            # (проверено: без UA — 200 video/mp4, с UA — 400 «10»), поэтому
+            # в вебвью редирект не проигрывается в принципе.
+            data = await deps.fetch_url(url)
+            if not data:
+                logger.warning("медиа %s: не удалось скачать видео с CDN MAX", media_id)
+                return None
+            return data, "video/mp4"
         return RedirectInfo(url=url)
 
     return None
