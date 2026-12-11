@@ -523,3 +523,17 @@ async def test_fetch_max_url_nothing_found_returns_none():
             return []
 
     assert await fetch_max_url(EmptyClient(), MAX_TOK, message_ids=["m"]) is None
+
+def test_stream_slots_have_emergency_cap():
+    """Аварийный потолок видеопотоков: сверх лимита — быстрый 503, не очередь."""
+    from shop.media import proxy
+
+    proxy.reset_stream_slots()
+    try:
+        for _ in range(proxy.MAX_CONCURRENT_STREAMS):
+            assert proxy.try_acquire_stream() is True
+        assert proxy.try_acquire_stream() is False
+        proxy.release_stream(1024)
+        assert proxy.try_acquire_stream() is True
+    finally:
+        proxy.reset_stream_slots()

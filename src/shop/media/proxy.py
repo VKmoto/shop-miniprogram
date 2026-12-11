@@ -23,7 +23,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, Union
 
@@ -60,19 +59,50 @@ _url_cache: dict[tuple[int, str, str], tuple[float, str]] = {}
 #  - вызовы MAX API ограничиваем в самом клиенте (max_client.MaxAPI).
 MAX_WARM_PARALLEL = 4
 
+# Аварийный потолок одновременных видеопотоков на процесс. Это НЕ лимит «на
+# пользователя» (медиа-эндпоинт без авторизации и не знает, чей это поток), а
+# защита от перегрузки: при превышении отвечаем быстрым 503, а не очередью.
+MAX_CONCURRENT_STREAMS = 8
+# Если клиент столько секунд не читает поток, считаем, что он ушёл (пауза,
+# свайп, свёрнутое приложение), и обрываем — иначе поток висит минутами.
+STREAM_IDLE_TIMEOUT_S = 8.0
+
+_active_streams = 0
+_stream_bytes_total = 0
+_stream_metrics_logged_at = 0.0
+
+
+def try_acquire_stream() -> bool:
+    """Занять слот видеопотока. False — уже максимум, отвечаем 503."""
+    global _active_streams
+    if _active_streams >= MAX_CONCURRENT_STREAMS:
+        return False
+    _active_streams += 1
+    return True
+
+
+def release_stream(bytes_sent: int = 0) -> None:
+    """Освободить слот и раз в минуту записать метрику в лог."""
+    global _active_streams, _stream_bytes_total, _stream_metrics_logged_at
+    _active_streams = max(0, _active_streams - 1)
+    _stream_bytes_total += max(0, bytes_sent)
+    current = time.monotonic()
+    if current - _stream_metrics_logged_at >= 60.0:
+        _stream_metrics_logged_at = current
+        logger.info(
+            "видео: активно потоков %s, отдано всего %.1f МБ",
+            _active_streams, _stream_bytes_total / 1024 / 1024,
+        )
+
+
+def reset_stream_slots() -> None:
+    """Только для тестов: вернуть счётчики в исходное состояние."""
+    global _active_streams, _stream_bytes_total, _stream_metrics_logged_at
+    _active_streams = 0
+    _stream_bytes_total = 0
+    _stream_metrics_logged_at = 0.0
+
 _warm_lock: Any = None
-
-
-@asynccontextmanager
-async def _video_semaphore() -> Any:
-    """Без ограничения одновременных видеопотоков.
-
-    Пробовали семафор на 3: он полезен против перегрузки канала, но мобильный
-    браузер держит соединение открытым даже на паузе, и «зомби»-потоки занимали
-    все слоты — следующее видео не стартовало вовсе. Поэтому лимит снят, а
-    зомби отсекаются таймаутом записи в stream_remote.
-    """
-    yield
 
 
 def _warm_semaphore() -> Any:
@@ -137,7 +167,13 @@ async def stream_remote(request: Any, url: str, media_id: int | None = None) -> 
     timeout = aiohttp.ClientTimeout(total=None, connect=20, sock_read=120)
     started = time.monotonic()
     sent = 0
-    async with _video_semaphore():
+    if not try_acquire_stream():
+        return web.Response(
+            status=503,
+            headers={"Retry-After": "2"},
+            text="Видео сейчас перегружено, попробуйте ещё раз через пару секунд",
+        )
+    try:
         session = aiohttp.ClientSession(
             timeout=timeout, connector=aiohttp.TCPConnector(ssl=cached_ssl_context()),
         )
@@ -166,10 +202,9 @@ async def stream_remote(request: Any, url: str, media_id: int | None = None) -> 
         await response.prepare(request)
         try:
             async for chunk in upstream.content.iter_chunked(64 * 1024):
-                # Если клиент перестал читать (пауза/свайп/уход), запись встаёт
-                # в TCP-очередь и может висеть минутами, занимая канал. Ждём
-                # ограниченно и обрываем такой поток.
-                await asyncio.wait_for(response.write(chunk), timeout=20)
+                # Клиент перестал читать (пауза/свайп/уход) — запись встаёт в
+                # TCP-очередь и может висеть минутами. Ждём ограниченно.
+                await asyncio.wait_for(response.write(chunk), timeout=STREAM_IDLE_TIMEOUT_S)
                 sent += len(chunk)
         except asyncio.TimeoutError:
             logger.info(
@@ -183,7 +218,6 @@ async def stream_remote(request: Any, url: str, media_id: int | None = None) -> 
             upstream.release()
             await session.close()
         elapsed = time.monotonic() - started
-        # Диагностика скорости видео: видно, сколько шёл ролик и с какой скоростью.
         if sent and (elapsed > 2.0 or sent > 2 * 1024 * 1024):
             speed = (sent / 1024 / 1024) / max(elapsed, 0.001)
             logger.info(
@@ -192,6 +226,8 @@ async def stream_remote(request: Any, url: str, media_id: int | None = None) -> 
                 sent / 1024 / 1024, elapsed, speed,
             )
         return response
+    finally:
+        release_stream(sent)
 
 
 async def fetch_remote_bytes(url: str) -> Optional[bytes]:

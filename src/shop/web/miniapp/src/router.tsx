@@ -2,6 +2,7 @@
    location.hash (e.g. "#/product/42"). Supports a leading segment match and a
    single trailing param via matchRoute. */
 
+import { releaseAllVideos } from "./lib/videoManager";
 import {
   createContext,
   createElement,
@@ -59,6 +60,7 @@ export function RouterProvider({
         // сбрасываем источник, и браузер закрывает поток. Иначе сервер качает
         // файл ещё минутами, и новый экран ждёт в очереди за трафиком.
         try {
+          releaseAllVideos();
           document.querySelectorAll("video").forEach((video) => {
             video.pause();
             video.removeAttribute("src");

@@ -5,6 +5,7 @@ import { useApi } from "../../hooks/useApi";
 import { formatMoney } from "../../lib/format";
 import { useRouter } from "../../router";
 import { useCart } from "../../state/cart";
+import { releaseAllVideos } from "../../lib/videoManager";
 import { TopBar } from "../../components/TopBar";
 import { Button } from "../../components/Button";
 import { Stepper } from "../../components/Stepper";
@@ -162,6 +163,7 @@ function Body({
   // Звук видео: браузер не даёт автозапуск со звуком без действия пользователя.
   const [soundOn, setSoundOn] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => () => releaseAllVideos(), []);
 
   // Пытаемся включить звук сразу. Если браузер запретил — остаёмся без звука
   // и показываем кнопку «Включить звук» (один тап — и играет со звуком).

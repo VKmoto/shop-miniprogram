@@ -45,6 +45,10 @@ jobs:
         working-directory: src/shop/web/miniapp
         run: npm run typecheck
 
+      - name: Тест политики видео (LRU, максимум 2 активных)
+        working-directory: src/shop/web/miniapp
+        run: node --experimental-strip-types --test tools/video_policy.test.mjs
+
       - name: Сборка (vite build → dist/)
         working-directory: src/shop/web/miniapp
         run: npm run build

@@ -3,6 +3,7 @@ import { ShoppingBag } from "@phosphor-icons/react";
 import { formatMoney } from "../lib/format";
 import { hapticImpact } from "../lib/host";
 import { api } from "../lib/api";
+import { activateVideo, deactivateVideo, unregisterVideo } from "../lib/videoManager";
 import type { CatalogProduct } from "../lib/types";
 import { t } from "../lib/i18n";
 
@@ -37,8 +38,9 @@ function slideList(product: CatalogProduct): Slide[] {
 
 /** Видео слайда каталога: явно ставим/снимаем источник при смене слайда. */
 function CatalogVideo({
-  url, poster, active, onError,
+  id, url, poster, active, onError,
 }: {
+  id: string;
   url: string;
   poster?: string;
   active: boolean;
@@ -49,26 +51,11 @@ function CatalogVideo({
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (active) {
-      if (el.getAttribute("src") !== url) el.src = url;
-      const played = el.play();
-      if (played && typeof played.catch === "function") played.catch(() => undefined);
-    } else {
-      // Свайпнули на другой слайд: стоп + освобождение потока (иначе он
-      // продолжает качать байты и занимает очередь видеопотоков).
-      el.pause();
-      el.removeAttribute("src");
-      el.load();
-    }
-  }, [active, url]);
+    if (active) activateVideo(id, el, url);
+    else deactivateVideo(id);
+  }, [active, url, id]);
 
-  useEffect(() => () => {
-    const el = ref.current;
-    if (!el) return;
-    el.pause();
-    el.removeAttribute("src");
-    el.load();
-  }, []);
+  useEffect(() => () => unregisterVideo(id), [id]);
 
   return (
     <video
@@ -235,6 +222,7 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
                   // иначе он продолжал качать байты и занимал очередь стримов,
                   // из-за чего следующее видео не стартовало.
                   <CatalogVideo
+                    id={s.id}
                     url={s.url}
                     poster={s.poster}
                     active={inView && i === current}

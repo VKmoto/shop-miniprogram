@@ -5,6 +5,7 @@ import { CartProvider } from "./state/cart";
 import { HeaderPhotoProvider } from "./state/header";
 import { detectHost } from "./lib/host";
 import { api } from "./lib/api";
+import { releaseAllVideos } from "./lib/videoManager";
 import { Toaster } from "./components/Toaster";
 import { SkeletonList } from "./components/Skeleton";
 import { ChatScreen } from "./screens/ChatScreen";
@@ -185,6 +186,16 @@ function WebGate({ children }: { children: ReactNode }) {
 }
 
 export default function App() {
+  // Ушли в фон (свернули мессенджер/переключили вкладку) — не тратим трафик:
+  // отпускаем все активные видео, к ним вернёмся с сохранённой позиции.
+  useEffect(() => {
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") releaseAllVideos();
+    };
+    document.addEventListener("visibilitychange", onHidden);
+    return () => document.removeEventListener("visibilitychange", onHidden);
+  }, []);
+
   return (
     <RouterProvider initialPath="/catalog">
       <SessionProvider>
