@@ -5,7 +5,6 @@ import { useApi } from "../../hooks/useApi";
 import { formatMoney } from "../../lib/format";
 import { useRouter } from "../../router";
 import { useCart } from "../../state/cart";
-import { registerVideo, releaseVideo, requestPlayFocus } from "../../lib/videoFocus";
 import { TopBar } from "../../components/TopBar";
 import { Button } from "../../components/Button";
 import { Stepper } from "../../components/Stepper";
@@ -163,7 +162,6 @@ function Body({
   // Звук видео: браузер не даёт автозапуск со звуком без действия пользователя.
   const [soundOn, setSoundOn] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  useEffect(() => () => releaseVideo(videoRef.current), []);
 
   // Пытаемся включить звук сразу. Если браузер запретил — остаёмся без звука
   // и показываем кнопку «Включить звук» (один тап — и играет со звуком).
@@ -251,13 +249,7 @@ function Body({
                       // которой владелец/покупатель включает звук одним тапом.
                       <div style={{ position: "relative", width: "100%", height: "100%" }}>
                         <video
-                          ref={(el) => {
-                            videoRef.current = el;
-                            if (el) registerVideo(el);
-                          }}
-                          onPlaying={() => {
-                            if (videoRef.current) requestPlayFocus(videoRef.current);
-                          }}
+                          ref={videoRef}
                           src={m.url}
                           poster={m.poster}
                           autoPlay

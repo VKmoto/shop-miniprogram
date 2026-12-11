@@ -55,6 +55,14 @@ export function RouterProvider({
     () => ({
       path,
       navigate: (to, opts) => {
+        // Перед сменой экрана останавливаем видео: иначе ролики продолжают
+        // качаться и занимают все соединения браузера — новый экран «висит»
+        // десятками секунд (гонка была именно такая).
+        try {
+          document.querySelectorAll("video").forEach((video) => video.pause());
+        } catch {
+          /* вне браузера (тесты) — не критично */
+        }
         const target = to.startsWith("/") ? to : `/${to}`;
         if (opts?.replace) {
           window.location.replace(
