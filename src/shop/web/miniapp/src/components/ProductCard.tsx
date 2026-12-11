@@ -1,5 +1,5 @@
 import { useRef, useState, type CSSProperties, type TouchEvent } from "react";
-import { ShoppingBag, PlayCircle } from "@phosphor-icons/react";
+import { ShoppingBag } from "@phosphor-icons/react";
 import { formatMoney } from "../lib/format";
 import { hapticImpact } from "../lib/host";
 import type { CatalogProduct } from "../lib/types";
@@ -141,31 +141,19 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
                 }}
               >
                 {s.kind === "video" ? (
-                  // Видео-обложка: показываем первый кадр (preload=metadata),
-                  // звук выключен и без автозапуска — в каталоге это картинка
-                  // с значком «плей», а не плеер.
-                  <>
-                    <video
-                      src={`${s.url}#t=0.1`}
-                      muted
-                      playsInline
-                      preload="metadata"
-                      draggable={false}
-                      onError={() => setFailed((prev) => (prev.includes(s.id) ? prev : [...prev, s.id]))}
-                      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                    />
-                    <span
-                      aria-hidden
-                      style={{
-                        position: "absolute", right: 8, top: 8,
-                        width: 28, height: 28, borderRadius: "50%",
-                        background: "rgba(0,0,0,0.5)", color: "#fff",
-                        display: "flex", alignItems: "center", justifyContent: "center",
-                      }}
-                    >
-                      <PlayCircle size={18} weight="fill" />
-                    </span>
-                  </>
+                  // Обложка-видео проигрывается сама: без звука, по кругу.
+                  // Так в каталоге видно движение товара, а не значок «плей».
+                  <video
+                    src={s.url}
+                    autoPlay
+                    muted
+                    loop
+                    playsInline
+                    preload="metadata"
+                    draggable={false}
+                    onError={() => setFailed((prev) => (prev.includes(s.id) ? prev : [...prev, s.id]))}
+                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                  />
                 ) : (
                   <img
                     src={s.url}

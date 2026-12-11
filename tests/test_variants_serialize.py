@@ -99,6 +99,19 @@ def test_catalog_caps_slides():
     assert len(S.catalog_product(p)["media"]) == 5
 
 
+def test_media_keeps_upload_order_video_last():
+    """Новое медиа идёт в конец: видео не должно само прыгать на обложку."""
+    p = _product(media=[
+        SimpleNamespace(id=30, kind="photo", is_broken=False, variant_id=None, sort_order=0),
+        SimpleNamespace(id=31, kind="photo", is_broken=False, variant_id=None, sort_order=1),
+        SimpleNamespace(id=32, kind="video", is_broken=False, variant_id=None, sort_order=2),
+    ])
+    d = S.product_full(p)
+    assert [m["id"] for m in d["media"]] == ["30", "31", "32"]
+    # обложка каталога = первое загруженное медиа
+    assert S.catalog_product(p)["media"][0]["id"] == "30"
+
+
 def test_min_price_ignores_inactive_variants():
     p = _product(variants=[
         _variant(1, "100 г", "350.00"),

@@ -2009,10 +2009,6 @@ def setup_api_routes(app: web.Application) -> None:
     add("DELETE", "/api/owner/uploads/{id}", owner_upload_cancel)
     add("DELETE", "/api/owner/media/{id}", owner_delete_media)
     add("GET", "/media/{id}", media)
-    # ВРЕМЕННО: диагностика медиа (без секретов), удалить после отладки видео
-    from shop.api.debug_media import debug_media
-
-    add("GET", "/media/{id}/debug", debug_media)
 
 
 def api_middleware_errorhandler_factory():

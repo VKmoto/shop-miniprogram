@@ -84,10 +84,12 @@ async def save_max_direct(
         product = await catalog_repo.get_product(session, product_id)
         if product is None:
             raise LookupError(f"товар {product_id} не найден")
+        # Порядок как при загрузке: новое медиа идёт в конец, а не на обложку.
+        position = await media_repo.next_sort_order(session, product_id)
         media = await media_repo.add_media(
             session, product_id, kind,
             max_token=video_token or token, messenger_mid=mid,
-            variant_id=variant_id,
+            variant_id=variant_id, sort_order=position,
         )
         new_id = int(media.id)
     return {"id": new_id, "product_id": product_id, "kind": kind,

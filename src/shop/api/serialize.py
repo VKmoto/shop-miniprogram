@@ -120,9 +120,14 @@ def _all_media(p: Product, *, editor: bool = False) -> list[dict]:
     """
     seen: set[str] = set()
     out: list[dict] = []
-    for m in list(_product_media(p)) + [
-        m for v in getattr(p, "variants", []) for m in getattr(v, "media", [])
-    ]:
+    # Порядок — как загружала владелица: сначала медиа товара по sort_order,
+    # затем медиа фасовок. Видео больше не «прыгает» на обложку само по себе.
+    source = sorted(
+        list(_product_media(p))
+        + [m for v in getattr(p, "variants", []) for m in getattr(v, "media", [])],
+        key=lambda m: (int(getattr(m, "sort_order", 0) or 0), int(m.id)),
+    )
+    for m in source:
         if m.is_broken:
             continue
         mid = str(m.id)
