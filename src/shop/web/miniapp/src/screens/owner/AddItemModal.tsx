@@ -8,6 +8,7 @@ import { Button } from "../../components/Button";
 import { Modal } from "../../components/Modal";
 import { Stepper } from "../../components/Stepper";
 import type { OwnerProduct } from "../../lib/types";
+import { t } from "../../lib/i18n";
 
 /** Окно «Добавить позицию» в существующий заказ.
 
@@ -62,14 +63,14 @@ export function AddItemModal({
       onAdded();
     } catch (e) {
       hapticNotify("error");
-      alert(e instanceof Error ? e.message : "Не удалось добавить");
+      alert(e instanceof Error ? e.message : t("app.add_item_modal.178"));
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <Modal open onClose={onClose} title="Добавить позицию">
+    <Modal open onClose={onClose} title={t("app.add_item_modal.179")}>
       <div className="stack" style={{ gap: 12 }}>
         {product === null ? (
           <>
@@ -85,7 +86,7 @@ export function AddItemModal({
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Поиск товара"
+                placeholder={t("app.add_item_modal.180")}
                 style={{
                   border: 0, outline: "none", background: "transparent",
                   color: "var(--text)", fontSize: 16, width: "100%",
@@ -95,10 +96,10 @@ export function AddItemModal({
 
             <div style={{ maxHeight: "52vh", overflowY: "auto" }} className="stack">
               {data === undefined ? (
-                <div className="muted" style={{ fontSize: 14, padding: 8 }}>Загрузка…</div>
+                <div className="muted" style={{ fontSize: 14, padding: 8 }}>{t("app.profile_screen.157")}</div>
               ) : products.length === 0 ? (
                 <div className="muted" style={{ fontSize: 14, padding: 8 }}>
-                  Ничего не найдено
+                  {t("app.add_item_modal.181")}
                 </div>
               ) : (
                 products.map((p) => (
@@ -134,8 +135,8 @@ export function AddItemModal({
                         {p.title}
                       </div>
                       <div className="muted" style={{ fontSize: 13 }}>
-                        {p.has_variants ? `от ${formatMoney(p.price)}` : formatMoney(p.price)}
-                        {p.stock !== null && p.stock <= 0 ? " · нет в наличии" : ""}
+                        {p.has_variants ? t("app.product_card.39", { "0": formatMoney(p.price) }) : formatMoney(p.price)}
+                        {p.stock !== null && p.stock <= 0 ? t("app.product_screen.152") : ""}
                       </div>
                     </div>
                   </button>
@@ -155,13 +156,13 @@ export function AddItemModal({
                 padding: "2px 0", cursor: "pointer",
               }}
             >
-              ← Другой товар
+              {t("app.add_item_modal.182")}
             </button>
             <div style={{ fontWeight: 700, fontSize: 17 }}>{product.title}</div>
 
             {variants.length > 0 ? (
               <div className="stack" style={{ gap: 6 }}>
-                <div className="muted" style={{ fontSize: 13, fontWeight: 600 }}>Фасовка</div>
+                <div className="muted" style={{ fontSize: 13, fontWeight: 600 }}>{t("app.product_screen.151")}</div>
                 {variants.map((v) => {
                   const active = v.id === variantId;
                   const soldOut = v.stock !== null && v.stock <= 0;
@@ -185,7 +186,7 @@ export function AddItemModal({
                         <div style={{ fontWeight: 600 }}>{v.label}</div>
                         <div className="muted" style={{ fontSize: 13 }}>
                           {formatMoney(v.price)}
-                          {v.stock !== null ? soldOut ? " · нет в наличии" : ` · осталось ${v.stock}` : ""}
+                          {v.stock !== null ? soldOut ? t("app.product_screen.152") : t("app.product_screen.153", { "0": v.stock }) : ""}
                         </div>
                       </div>
                       {active ? <Check size={18} weight="bold" color="var(--primary)" /> : null}
@@ -196,18 +197,18 @@ export function AddItemModal({
             ) : null}
 
             <div className="row row--between" style={{ alignItems: "center" }}>
-              <span style={{ fontWeight: 600 }}>Количество</span>
+              <span style={{ fontWeight: 600 }}>{t("app.stepper.41")}</span>
               <Stepper value={qty} onChange={setQty} min={1} max={999} />
             </div>
 
             {price ? (
               <div className="muted" style={{ fontSize: 13 }}>
-                К заказу +{formatMoney(price)} × {qty}
+                {t("app.add_item_modal.183")}{formatMoney(price)} × {qty}
               </div>
             ) : null}
 
             <Button block disabled={!canAdd || busy} loading={busy} onClick={() => void add()}>
-              Добавить в заказ
+              {t("app.add_item_modal.184")}
             </Button>
           </>
         )}

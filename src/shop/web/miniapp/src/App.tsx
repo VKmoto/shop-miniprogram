@@ -19,6 +19,7 @@ import { OrderDetailScreen } from "./screens/buyer/OrderDetailScreen";
 import { ProfileScreen } from "./screens/buyer/ProfileScreen";
 
 import { OwnerGate } from "./screens/owner/AdminShell";
+import { t } from "./lib/i18n";
 
 // Админские экраны грузим отдельными кусками: покупателю они не нужны вовсе,
 // а владельцу — только когда откроет. Это заметно уменьшает первый бандл.
@@ -124,7 +125,7 @@ function WebGate({ children }: { children: ReactNode }) {
           justifyContent: "center", background: "var(--bg)", color: "var(--text)",
         }}
       >
-        <div className="muted">Загружаем магазин…</div>
+        <div className="muted">{t("app.app.4")}</div>
       </div>
     );
   }

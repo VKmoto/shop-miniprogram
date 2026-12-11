@@ -15,6 +15,7 @@ import {
 import { api } from "../lib/api";
 import { hapticNotify } from "../lib/host";
 import type { Cart } from "../lib/types";
+import { t } from "../lib/i18n";
 
 const EMPTY_CART: Cart = { items: [], items_count: 0, total: "0.00" };
 
@@ -46,7 +47,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     try {
       setCart(await api.cart());
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось загрузить корзину");
+      setError(err instanceof Error ? err.message : t("app.cart.422"));
     } finally {
       setLoading(false);
     }
@@ -65,7 +66,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         setCart(next);
         hapticNotify(notify === "remove" ? "warning" : "success");
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Не получилось");
+        setError(err instanceof Error ? err.message : t("app.cart.423"));
         hapticNotify("error");
       } finally {
         setPending(false);

@@ -90,9 +90,16 @@ def test_illegal_transition_message_localized():
 
 
 def test_all_locales_have_same_key_set():
-    """ru и en не разъезжаются: набор ключей идентичен (иначе перевод неполон)."""
+    """ru и en не разъезжаются: набор ключей идентичен (иначе перевод неполон).
+
+    Исключение — ключи `app.*`: это тексты мини-аппа, он пока одноязычный (ru).
+    Когда появится английский интерфейс, они появятся в en.json и сравнение
+    станет полным.
+    """
     ru = i18n._catalog("ru")
     en = i18n._catalog("en")
     assert ru, "ru-каталог пуст"
     assert en, "en-каталог пуст"
-    assert set(ru) == set(en)
+    assert {k for k in ru if not k.startswith("app.")} == {
+        k for k in en if not k.startswith("app.")
+    }

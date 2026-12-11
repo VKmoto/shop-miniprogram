@@ -2,6 +2,8 @@
    ("450.00"). We format them for humans WITHOUT float arithmetic, so no rounding
    drift can leak into what the buyer sees. Totals always come from the backend. */
 
+import { t } from "./i18n";
+
 const NBSP = "\u00A0";
 
 /** Format a decimal string like "450.00" or "12990.50" for display as "450 ₽".
@@ -70,12 +72,12 @@ export function formatRelative(iso: string | null | undefined): string {
   if (Number.isNaN(date.getTime())) return "—";
   const diff = Date.now() - date.getTime();
   const min = Math.floor(diff / 60000);
-  if (min < 1) return "только что";
-  if (min < 60) return `${min} мин назад`;
+  if (min < 1) return t("app.format.58");
+  if (min < 60) return t("app.format.59", { "0": min });
   const hours = Math.floor(min / 60);
-  if (hours < 24) return `${hours} ч назад`;
+  if (hours < 24) return t("app.format.60", { "0": hours });
   const days = Math.floor(hours / 24);
-  return `${days} дн назад`;
+  return t("app.format.61", { "0": days });
 }
 
 /** Номер заказа для вывода: без ведущего «#» (в БД хранится как «#2026-000001»,

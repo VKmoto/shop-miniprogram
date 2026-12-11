@@ -10,6 +10,7 @@ import { Button } from "../../components/Button";
 import { Field } from "../../components/Field";
 import { SkeletonText } from "../../components/Skeleton";
 import type { CatalogProduct } from "../../lib/types";
+import { t } from "../../lib/i18n";
 
 export function AdminNewOrderScreen() {
   const router = useRouter();
@@ -40,7 +41,7 @@ export function AdminNewOrderScreen() {
       router.navigate(`/admin/order/${encodeURIComponent(res.order_number)}`, { replace: true });
     } catch (e) {
       hapticNotify("error");
-      alert(e instanceof Error ? e.message : "Ошибка");
+      alert(e instanceof Error ? e.message : t("app.errors.55"));
     } finally {
       setSubmitting(false);
     }
@@ -50,13 +51,13 @@ export function AdminNewOrderScreen() {
     catalog?.products.find((p) => p.id === id);
 
   return (
-    <AdminShell title="Новый заказ" back>
+    <AdminShell title={t("app.admin_new_order_screen.229")} back>
       <div className="stack" style={{ gap: 16 }}>
         <div className="card stack" style={{ padding: 14, gap: 12 }}>
-          <Field label="Имя клиента" required value={name} onChange={setName} />
-          <Field label="Телефон" required inputMode="tel" value={phone} onChange={setPhone} />
-          <Field label="Адрес" value={address} onChange={setAddress} />
-          <Field label="Комментарий" value={comment} onChange={setComment} multiline />
+          <Field label={t("app.admin_new_order_screen.230")} required value={name} onChange={setName} />
+          <Field label={t("app.checkout_screen.119")} required inputMode="tel" value={phone} onChange={setPhone} />
+          <Field label={t("app.admin_new_order_screen.231")} value={address} onChange={setAddress} />
+          <Field label={t("app.checkout_screen.120")} value={comment} onChange={setComment} multiline />
           <div className="row" style={{ gap: 8 }}>
             {(["phone", "other"] as const).map((s) => (
               <button key={s} type="button" className="pressable" onClick={() => setSource(s)}
@@ -64,14 +65,14 @@ export function AdminNewOrderScreen() {
                   border: `1px solid ${source === s ? "var(--primary)" : "var(--border)"}`,
                   background: source === s ? "var(--primary)" : "var(--surface)",
                   color: source === s ? "var(--primary-contrast)" : "var(--text)" }}>
-                {s === "phone" ? "Телефон" : "Другое"}
+                {s === "phone" ? t("app.checkout_screen.119") : t("app.checkout_screen.123")}
               </button>
             ))}
           </div>
         </div>
 
         <div className="card stack" style={{ padding: 14, gap: 10 }}>
-          <div className="section-title" style={{ marginBottom: 0 }}>Товары</div>
+          <div className="section-title" style={{ marginBottom: 0 }}>{t("app.admin_new_order_screen.232")}</div>
           {loading ? <SkeletonText lines={2} /> : null}
           {lines.map((ln, i) => {
             const p = productById(ln.product_id);
@@ -79,7 +80,7 @@ export function AdminNewOrderScreen() {
               <div key={i} className="row row--between">
                 <span style={{ flex: 1 }}>{p?.title ?? ln.product_id} × {ln.qty}</span>
                 <span className="muted">{p ? formatMoney(p.price) : ""}</span>
-                <button type="button" aria-label="Убрать" className="pressable"
+                <button type="button" aria-label={t("app.admin_new_order_screen.233")} className="pressable"
                   onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}
                   style={{ width: 44, height: 44, border: 0, background: "transparent", color: "var(--danger)", cursor: "pointer" }}>
                   <Trash size={18} />
@@ -88,7 +89,7 @@ export function AdminNewOrderScreen() {
             );
           })}
           <select
-            aria-label="Добавить товар"
+            aria-label={t("app.admin_new_order_screen.234")}
             value=""
             onChange={(e) => {
               const id = e.target.value;
@@ -101,7 +102,7 @@ export function AdminNewOrderScreen() {
             }}
             style={{ minHeight: 48, borderRadius: "var(--radius-sm)", border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)", padding: "0 12px" }}
           >
-            <option value="">+ Добавить товар…</option>
+            <option value="">{t("app.admin_new_order_screen.235")}</option>
             {catalog?.products.map((p) => (
               <option key={p.id} value={p.id}>{p.title} · {formatMoney(p.price)}</option>
             ))}
@@ -110,7 +111,7 @@ export function AdminNewOrderScreen() {
 
         <Button block size="lg" disabled={!valid || submitting} loading={submitting}
           icon={<Plus size={18} />} onClick={() => void submit()}>
-          Создать заказ
+          {t("app.admin_new_order_screen.236")}
         </Button>
       </div>
     </AdminShell>

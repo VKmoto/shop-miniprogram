@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import type { DeliveryPoint } from "../lib/types";
 import { Button } from "./Button";
 import { Field } from "./Field";
+import { t } from "../lib/i18n";
 
 /**
  * Выбор пункта выдачи службы доставки (Почта/СДЭК/5Post) — решение владелицы:
@@ -40,7 +41,7 @@ export function DeliveryPointPicker({
       setPoints(res.points ?? []);
       setSearchedCity(q);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось получить список");
+      setError(e instanceof Error ? e.message : t("app.delivery_point_picker.20"));
       setSearchedCity(null);
     } finally {
       setLoading(false);
@@ -60,12 +61,12 @@ export function DeliveryPointPicker({
       <div className="row" style={{ gap: 8, alignItems: "flex-end" }}>
         <div style={{ flex: 1 }}>
           <Field
-            label="Населённый пункт"
+            label={t("app.delivery_point_picker.21")}
             required
             value={city}
             onChange={(v) => setCity(v)}
             onKeyDown={onEnter}
-            placeholder="Например: Тверь"
+            placeholder={t("app.delivery_point_picker.22")}
             autoComplete="address-level2"
             error={error ?? undefined}
           />
@@ -79,20 +80,20 @@ export function DeliveryPointPicker({
           icon={<MagnifyingGlass size={18} />}
           style={{ marginBottom: error ? 22 : 0 }}
         >
-          Найти
+          {t("app.delivery_point_picker.23")}
         </Button>
       </div>
 
       {loading ? (
         <div className="muted" style={{ fontSize: 14 }}>
-          Ищем пункты выдачи…
+          {t("app.delivery_point_picker.24")}
         </div>
       ) : null}
 
       {!loading && points.length > 0 ? (
         <div className="stack" style={{ gap: 8 }}>
           <div className="muted" style={{ fontSize: 13 }}>
-            {serviceLabel} · {searchedCity}: найдено {points.length}
+            {serviceLabel} · {searchedCity}{t("app.delivery_point_picker.25")} {points.length}
           </div>
           {points.map((p) => {
             const active = value?.provider === p.provider && value?.id === p.id;
@@ -120,7 +121,7 @@ export function DeliveryPointPicker({
                   </span>
                   {active ? (
                     <span style={{ color: "var(--primary)", fontWeight: 700, fontSize: 13 }}>
-                      Выбрано ✓
+                      {t("app.delivery_point_picker.26")}
                     </span>
                   ) : null}
                 </div>
@@ -129,7 +130,7 @@ export function DeliveryPointPicker({
                 </div>
                 {p.work_time ? (
                   <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                    Часы: {p.work_time}
+                    {t("app.delivery_point_picker.27")} {p.work_time}
                   </div>
                 ) : null}
               </button>
@@ -140,9 +141,7 @@ export function DeliveryPointPicker({
 
       {!loading && searchedCity !== null && points.length === 0 && !error ? (
         <div className="muted row" style={{ gap: 6, fontSize: 14 }}>
-          <MapPin size={16} /> Рядом с «{searchedCity}» пунктов не нашлось —
-          попробуйте название района или ближайший город.
-        </div>
+          <MapPin size={16} /> {t("app.delivery_point_picker.empty_city", { "0": searchedCity })}</div>
       ) : null}
     </div>
   );

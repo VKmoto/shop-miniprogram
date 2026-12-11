@@ -7,6 +7,7 @@ import { showToast } from "../../lib/toast";
 import { Button } from "../../components/Button";
 import { Modal } from "../../components/Modal";
 import type { StockRow } from "../../lib/types";
+import { t } from "../../lib/i18n";
 
 /** Окно «Остатки»: все товары и фасовки с остатками в одном месте.
 
@@ -34,7 +35,7 @@ export function StockModal({ onClose }: { onClose: () => void }) {
         setFilename(res.filename);
       })
       .catch((e: unknown) => {
-        if (alive) setError(e instanceof Error ? e.message : "Не удалось загрузить остатки");
+        if (alive) setError(e instanceof Error ? e.message : t("app.stock_modal.410"));
       });
     return () => {
       alive = false;
@@ -52,10 +53,10 @@ export function StockModal({ onClose }: { onClose: () => void }) {
       a.click();
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 2000);
-      showToast("Файл сохраняется…");
+      showToast(t("app.stock_modal.411"));
     } catch {
       hapticNotify("error");
-      showToast("Браузер не дал сохранить — отправьте файл в бота");
+      showToast(t("app.stock_modal.412"));
     }
   };
 
@@ -65,10 +66,10 @@ export function StockModal({ onClose }: { onClose: () => void }) {
     try {
       await api.ownerStockSend();
       hapticNotify("success");
-      showToast("Файл отправлен в чат с ботом");
+      showToast(t("app.stock_modal.413"));
     } catch (e) {
       hapticNotify("error");
-      showToast(e instanceof Error ? e.message : "Не удалось отправить");
+      showToast(e instanceof Error ? e.message : t("app.stock_modal.414"));
     } finally {
       setBusy(false);
     }
@@ -78,14 +79,14 @@ export function StockModal({ onClose }: { onClose: () => void }) {
   const out = rows?.filter((r) => r.stock !== null && r.stock <= 0).length ?? 0;
 
   return (
-    <Modal open onClose={onClose} title="Остатки">
+    <Modal open onClose={onClose} title={t("app.admin_products_screen.321")}>
       <div className="stack" style={{ gap: 12 }}>
         <div className="muted" style={{ fontSize: 13 }}>
           {rows === null && !error
-            ? "Считаем остатки…"
+            ? t("app.stock_modal.415")
             : error
               ? error
-              : `${total} позиций${out ? `, ${out} закончились` : ""}`}
+              : t("app.stock_modal.416", { "0": total, "1": out ? t("app.stock_modal.417", { "0": out }) : "" })}
         </div>
 
         {rows && rows.length > 0 ? (
@@ -116,7 +117,7 @@ export function StockModal({ onClose }: { onClose: () => void }) {
                     ) : null}
                     <div className="muted" style={{ fontSize: 12 }}>
                       {formatMoney(r.price)}
-                      {!r.is_active ? " · скрыт" : ""}
+                      {!r.is_active ? t("app.admin_products_screen.326") : ""}
                     </div>
                   </div>
                   <span
@@ -126,7 +127,7 @@ export function StockModal({ onClose }: { onClose: () => void }) {
                       whiteSpace: "nowrap",
                     }}
                   >
-                    {r.stock === null ? "под заказ" : empty ? "нет" : `${r.stock} шт`}
+                    {r.stock === null ? t("app.admin_products_screen.324") : empty ? t("app.stock_modal.418") : t("app.stock_modal.419", { "0": r.stock })}
                   </span>
                 </div>
               );
@@ -147,7 +148,7 @@ export function StockModal({ onClose }: { onClose: () => void }) {
           loading={busy}
           onClick={() => void sendToBot()}
         >
-          Отправить файл в бота
+          {t("app.stock_modal.420")}
         </Button>
         <Button
           block
@@ -156,7 +157,7 @@ export function StockModal({ onClose }: { onClose: () => void }) {
           disabled={busy || !rows || rows.length === 0}
           onClick={download}
         >
-          Скачать файл (CSV)
+          {t("app.stock_modal.421")}
         </Button>
       </div>
     </Modal>

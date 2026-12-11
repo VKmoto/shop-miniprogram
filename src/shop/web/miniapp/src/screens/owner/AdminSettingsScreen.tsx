@@ -11,24 +11,25 @@ import { ScreenState } from "../../components/ScreenState";
 import { SkeletonText } from "../../components/Skeleton";
 import { HeaderPhotoBlock } from "./HeaderPhotoBlock";
 import type { DeliveryKind, DeliveryOption, OwnerSettings, ReminderUnit } from "../../lib/types";
+import { t } from "../../lib/i18n";
 
 // Типы вариантов доставки (docs/DELIVERY.md): text — адрес словами; остальные —
 // покупатель выбирает пункт выдачи кнопками (данные берём из открытых API служб).
 const KIND_CHOICES: { value: DeliveryKind; label: string; hint: string }[] = [
-  { value: "text", label: "Обычная (адрес словами)", hint: "Покупатель впишет адрес текстом" },
-  { value: "pickup", label: "Самовывоз", hint: "Адрес не спрашиваем — согласуете в чате" },
-  { value: "pochta", label: "Почта России (отделения)", hint: "Покупатель выберет отделение кнопками" },
-  { value: "cdek", label: "СДЭК (пункты выдачи)", hint: "Покупатель выберет ПВЗ кнопками" },
-  { value: "fivepost", label: "5Post (Пятёрочка)", hint: "Покупатель выберет ПВЗ кнопками" },
+  { value: "text", label: t("app.admin_settings_screen.371"), hint: t("app.admin_settings_screen.372") },
+  { value: "pickup", label: t("app.data.70"), hint: t("app.admin_settings_screen.373") },
+  { value: "pochta", label: t("app.admin_settings_screen.374"), hint: t("app.admin_settings_screen.375") },
+  { value: "cdek", label: t("app.admin_settings_screen.376"), hint: t("app.admin_settings_screen.377") },
+  { value: "fivepost", label: t("app.admin_settings_screen.378"), hint: t("app.admin_settings_screen.377") },
 ];
 
 export function AdminSettingsScreen() {
   const { data, loading, error, reload } = useApi(() => api.ownerSettings(), []);
   return (
-    <AdminShell title="Настройки" back>
+    <AdminShell title={t("app.admin_settings_screen.379")} back>
       <ScreenState loading={loading} error={error} data={data} reload={reload}
         skeleton={<SkeletonText lines={6} />}
-        empty={() => <div className="muted">Нет настроек</div>}
+        empty={() => <div className="muted">{t("app.admin_settings_screen.380")}</div>}
         content={(s) => <Body key="settings" initial={s} onSaved={reload} />} />
     </AdminShell>
   );
@@ -61,7 +62,7 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
       onSaved();
     } catch (e) {
       hapticNotify("error");
-      alert(e instanceof Error ? e.message : "Ошибка");
+      alert(e instanceof Error ? e.message : t("app.errors.55"));
     } finally {
       setBusy(false);
     }
@@ -103,9 +104,9 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
       >
         <Megaphone size={24} weight="duotone" color="var(--brand-leaf)" />
         <span style={{ flex: 1, minWidth: 0 }}>
-          <span style={{ display: "block", fontWeight: 700 }}>Промо-рассылка</span>
+          <span style={{ display: "block", fontWeight: 700 }}>{t("app.admin_dashboard_screen.224")}</span>
           <span style={{ display: "block", fontSize: 13, color: "var(--text-muted)", marginTop: 2 }}>
-            Готовые тексты для покупателей и публикация в MAX-каналы.
+            {t("app.admin_settings_screen.381")}
           </span>
         </span>
       </button>
@@ -115,25 +116,25 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
         <div className="row" style={{ gap: 8 }}>
           <Bell size={18} weight="duotone" color="var(--brand-leaf)" />
           <div className="section-title" style={{ marginBottom: 0 }}>
-            Напоминание о неотвеченном заказе
+            {t("app.admin_settings_screen.382")}
           </div>
         </div>
         <div className="muted" style={{ fontSize: 13, marginTop: -4 }}>
-          Если покупатель написал, а вы не ответили — бот пришлёт напоминание.
+          {t("app.admin_settings_screen.383")}
         </div>
         <div className="row" style={{ gap: 10, alignItems: "flex-end" }}>
           <div style={{ flex: 1 }}>
             <Field
-              label="Через"
+              label={t("app.admin_settings_screen.384")}
               inputMode="numeric"
               value={remValue}
               onChange={setRemValue}
-              error={remOk ? null : "Целое число от 1"}
+              error={remOk ? null : t("app.admin_settings_screen.385")}
             />
           </div>
           <div
             role="radiogroup"
-            aria-label="Единица интервала"
+            aria-label={t("app.admin_settings_screen.386")}
             style={{
               display: "flex",
               border: "1px solid var(--border)",
@@ -144,8 +145,8 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
           >
             {(
               [
-                { key: "hours", label: "часов", Icon: Clock },
-                { key: "days", label: "дней", Icon: CalendarDots },
+                { key: "hours", label: t("app.admin_settings_screen.387"), Icon: Clock },
+                { key: "days", label: t("app.admin_settings_screen.388"), Icon: CalendarDots },
               ] as const
             ).map(({ key, label, Icon }) => {
               const active = remUnit === key;
@@ -179,25 +180,25 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
             })}
           </div>
         </div>
-        <Field label="Хранение заказов (дней)" inputMode="numeric" value={retention} onChange={setRetention} />
+        <Field label={t("app.admin_settings_screen.389")} inputMode="numeric" value={retention} onChange={setRetention} />
       </div>
 
       <div className="card stack" style={{ padding: 14, gap: 10 }}>
         <div className="row row--between" style={{ marginBottom: 4 }}>
-          <div className="section-title" style={{ marginBottom: 0 }}>Доставки</div>
+          <div className="section-title" style={{ marginBottom: 0 }}>{t("app.admin_settings_screen.390")}</div>
           <Button size="sm" variant="secondary" icon={<Plus size={16} />}
             onClick={() => setOptions((o) => [...o, { id: `opt-${Date.now()}`, label: "", approx_price: "", note: "", kind: "text" }])}>
-            Добавить
+            {t("app.admin_categories_screen.194")}
           </Button>
         </div>
-        {options.length === 0 ? <div className="muted" style={{ fontSize: 14 }}>Нет вариантов доставки</div> : null}
+        {options.length === 0 ? <div className="muted" style={{ fontSize: 14 }}>{t("app.admin_settings_screen.391")}</div> : null}
         {options.map((o, i) => (
           <div key={o.id} className="card stack" style={{ padding: 12, gap: 8, background: "var(--surface-2)" }}>
-            <Field label="Название" value={o.label} onChange={(v) => update(i, { label: v })} />
+            <Field label={t("app.admin_categories_screen.203")} value={o.label} onChange={(v) => update(i, { label: v })} />
             {/* Тип = откуда брать точки выдачи (см. KIND_CHOICES и docs/DELIVERY.md) */}
             <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-muted)" }}>
-                Тип доставки
+                {t("app.admin_settings_screen.392")}
               </span>
               <select
                 value={o.kind ?? "text"}
@@ -216,17 +217,17 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
                 {KIND_CHOICES.find((c) => c.value === (o.kind ?? "text"))?.hint}
               </span>
             </label>
-            <Field label="Ориентировочная цена" inputMode="decimal" value={o.approx_price} onChange={(v) => update(i, { approx_price: v })} />
-            <Field label="Примечание" value={o.note ?? ""} onChange={(v) => update(i, { note: v })} />
+            <Field label={t("app.admin_settings_screen.393")} inputMode="decimal" value={o.approx_price} onChange={(v) => update(i, { approx_price: v })} />
+            <Field label={t("app.admin_settings_screen.394")} value={o.note ?? ""} onChange={(v) => update(i, { note: v })} />
             <button type="button" className="pressable" style={{ alignSelf: "flex-start", display: "inline-flex", alignItems: "center", gap: 6, minHeight: 44, padding: "0 10px", border: 0, background: "transparent", color: "var(--danger)", fontWeight: 600, cursor: "pointer" }}
               onClick={() => setOptions((opts) => opts.filter((_, j) => j !== i))}>
-              <Trash size={16} /> Удалить
+              <Trash size={16} /> {t("app.admin_payment_details_screen.282")}
             </button>
           </div>
         ))}
       </div>
 
-      <Button block size="lg" disabled={!valid || busy} loading={busy} onClick={() => void save()}>Сохранить</Button>
+      <Button block size="lg" disabled={!valid || busy} loading={busy} onClick={() => void save()}>{t("app.admin_categories_screen.208")}</Button>
     </div>
   );
 }

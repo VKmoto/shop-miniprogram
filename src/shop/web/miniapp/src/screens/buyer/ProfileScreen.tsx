@@ -7,6 +7,7 @@ import { TopBar } from "../../components/TopBar";
 import { BottomNav } from "../../components/BottomNav";
 import { ListRow } from "../../components/ListRow";
 import { ErrorState } from "../../components/ErrorState";
+import { t } from "../../lib/i18n";
 
 export function ProfileScreen() {
   const router = useRouter();
@@ -15,11 +16,11 @@ export function ProfileScreen() {
 
   return (
     <div className="screen screen--with-nav">
-      <TopBar title="Профиль" />
+      <TopBar title={t("app.bottom_nav.8")} />
       <div className="screen__inner" style={{ paddingTop: 12 }}>
         {loading ? (
           <div className="card" style={{ padding: 20, textAlign: "center" }}>
-            <div className="muted">Загрузка…</div>
+            <div className="muted">{t("app.profile_screen.157")}</div>
           </div>
         ) : error ? (
           <ErrorState title={error.title} message={error.message} fatal={error.fatal} onRetry={reload} />
@@ -49,10 +50,10 @@ export function ProfileScreen() {
               <ListRow
                 onClick={() => router.navigate("/cart")}
                 left={<Bag size={22} weight="duotone" color="var(--primary)" />}
-                title="Корзина"
+                title={t("app.bottom_nav.6")}
                 right={
                   <span className="muted" style={{ fontSize: 14 }}>
-                    {cart.items_count > 0 ? `${cart.items_count} · ${formatMoney(cart.total)}` : "Пусто"}
+                    {cart.items_count > 0 ? `${cart.items_count} · ${formatMoney(cart.total)}` : t("app.profile_screen.158")}
                   </span>
                 }
                 style={{ borderBottom: "1px solid var(--border)", borderRadius: 0 }}
@@ -60,14 +61,14 @@ export function ProfileScreen() {
               <ListRow
                 onClick={() => router.navigate("/orders")}
                 left={<Receipt size={22} weight="duotone" color="var(--primary)" />}
-                title="Мои заказы"
+                title={t("app.orders_screen.139")}
                 style={{ borderBottom: "1px solid var(--border)", borderRadius: 0 }}
               />
               {me.role === "owner" ? (
                 <ListRow
                   onClick={() => router.navigate("/admin")}
                   left={<Gear size={22} weight="duotone" color="var(--brand-leaf)" />}
-                  title="Управление магазином"
+                  title={t("app.profile_screen.159")}
                   style={{ borderRadius: 0 }}
                 />
               ) : null}

@@ -17,6 +17,7 @@ import { Button } from "./Button";
 import { ErrorState } from "./ErrorState";
 import { SkeletonText } from "./Skeleton";
 import type { ChatMessage } from "../lib/types";
+import { t } from "../lib/i18n";
 
 interface ChatThreadProps {
   /** Полный номер заказа (как в БД, может начинаться с «#»). */
@@ -64,7 +65,7 @@ export function ChatThread({ number, me, fill = false }: ChatThreadProps) {
           setError(
             e instanceof ApiRequestError && e.message
               ? e.message
-              : "Не удалось загрузить чат",
+              : t("app.chat_thread.11"),
           );
         }
       } finally {
@@ -220,10 +221,10 @@ export function ChatThread({ number, me, fill = false }: ChatThreadProps) {
       >
         <ChatCenteredDots size={36} weight="duotone" color="var(--primary)" />
         <div style={{ fontSize: 15, fontWeight: 600, color: "var(--text)" }}>
-          Сообщений пока нет
+          {t("app.chat_thread.12")}
         </div>
         <div style={{ fontSize: 13, maxWidth: 260 }}>
-          Напишите первым — владелица получит уведомление и ответит здесь.
+          {t("app.chat_thread.13")}
         </div>
       </div>
     );
@@ -294,7 +295,7 @@ export function ChatThread({ number, me, fill = false }: ChatThreadProps) {
             onClick={() => void sendPayment()}
             style={{ alignSelf: "flex-start" }}
           >
-            Отправить реквизиты
+            {t("app.chat_thread.14")}
           </Button>
         ) : null}
         <div style={{ display: "flex", alignItems: "flex-end", gap: 8 }}>
@@ -302,7 +303,7 @@ export function ChatThread({ number, me, fill = false }: ChatThreadProps) {
             ref={fileRef}
             type="file"
             accept="image/*"
-            aria-label="Прикрепить фото"
+            aria-label={t("app.chat_thread.15")}
             onChange={(e) => {
               const f = e.target.files?.[0];
               if (f) void sendPhoto(f);
@@ -311,7 +312,7 @@ export function ChatThread({ number, me, fill = false }: ChatThreadProps) {
           />
           <button
             type="button"
-            aria-label="Прикрепить фото"
+            aria-label={t("app.chat_thread.15")}
             disabled={busy}
             onClick={() => fileRef.current?.click()}
             className="pressable"
@@ -336,10 +337,10 @@ export function ChatThread({ number, me, fill = false }: ChatThreadProps) {
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={onKey}
-            placeholder="Сообщение…"
+            placeholder={t("app.chat_thread.16")}
             rows={1}
             maxLength={4000}
-            aria-label="Текст сообщения"
+            aria-label={t("app.chat_thread.17")}
             style={{
               flex: 1,
               minHeight: 48,
@@ -356,7 +357,7 @@ export function ChatThread({ number, me, fill = false }: ChatThreadProps) {
           />
           <button
             type="button"
-            aria-label="Отправить"
+            aria-label={t("app.chat_thread.18")}
             disabled={busy || draft.trim().length === 0}
             onClick={() => void send()}
             className="pressable"
@@ -422,7 +423,7 @@ function Bubble({ text, photoUrl, mine, createdAt }: { text: string; photoUrl?: 
         {photoUrl ? (
           <img
             src={photoUrl}
-            alt={text || "Фото"}
+            alt={text || t("app.chat_thread.19")}
             loading="lazy"
             style={{
               display: "block",

@@ -13,6 +13,7 @@ import { ScreenState } from "../../components/ScreenState";
 import { SkeletonList } from "../../components/Skeleton";
 import { EmptyState } from "../../components/EmptyState";
 import type { Category } from "../../lib/types";
+import { t } from "../../lib/i18n";
 
 /** Плоский список дерева с глубиной — для отступов и выбора родителя. */
 function flatten(cats: Category[], depth = 0): { c: Category; depth: number }[] {
@@ -28,10 +29,10 @@ function flatten(cats: Category[], depth = 0): { c: Category; depth: number }[] 
 function countLabel(n: number): string {
   const last2 = n % 100;
   const last1 = n % 10;
-  let word = "товаров";
-  if (last2 >= 11 && last2 <= 14) word = "товаров";
-  else if (last1 === 1) word = "товар";
-  else if (last1 >= 2 && last1 <= 4) word = "товара";
+  let word = t("app.admin_categories_screen.185");
+  if (last2 >= 11 && last2 <= 14) word = t("app.admin_categories_screen.185");
+  else if (last1 === 1) word = t("app.admin_categories_screen.186");
+  else if (last1 >= 2 && last1 <= 4) word = t("app.admin_categories_screen.187");
   return n > 0 ? `${n} ${word}` : "";
 }
 
@@ -46,29 +47,29 @@ export function AdminCategoriesScreen() {
   const askDelete = async (c: Category) => {
     const n = c.product_count ?? 0;
     const warning = n > 0
-      ? `Там ещё остались товары (${n}) — удалятся они, все подразделы и их товары.`
-      : "Подразделы этого раздела тоже удалятся.";
-    if (!confirm(`Удалить раздел «${c.name}»?\n${warning}\nДействие необратимо.`)) return;
+      ? t("app.admin_categories_screen.188", { "0": n })
+      : t("app.admin_categories_screen.189");
+    if (!confirm(t("app.admin_categories_screen.190", { "0": c.name, "1": warning }))) return;
     try {
       const res = await api.ownerDeleteCategory(c.id);
       hapticNotify("success");
       alert(res.deleted_products > 0
-        ? `Раздел удалён. Вместе с ним удалено товаров: ${res.deleted_products}.`
-        : "Раздел удалён.");
+        ? t("app.admin_categories_screen.191", { "0": res.deleted_products })
+        : t("app.admin_categories_screen.192"));
       reload();
     } catch (e) {
       hapticNotify("error");
-      alert(e instanceof Error ? e.message : "Ошибка");
+      alert(e instanceof Error ? e.message : t("app.errors.55"));
     }
   };
 
   return (
-    <AdminShell title="Разделы"
-      right={<Button size="sm" icon={<Plus size={18} />} onClick={() => setEditing({ mode: "create", parentId: null })} style={{ marginRight: 8 }}>Добавить</Button>}>
+    <AdminShell title={t("app.admin_categories_screen.193")}
+      right={<Button size="sm" icon={<Plus size={18} />} onClick={() => setEditing({ mode: "create", parentId: null })} style={{ marginRight: 8 }}>{t("app.admin_categories_screen.194")}</Button>}>
       <ScreenState loading={loading} error={error} data={data} reload={reload}
         skeleton={<SkeletonList count={3} />}
         isEmpty={(list) => list.length === 0}
-        empty={() => <EmptyState title="Разделов нет" description="Создайте первый раздел — например «Мёд»." />}
+        empty={() => <EmptyState title={t("app.admin_categories_screen.195")} description={t("app.admin_categories_screen.196")} />}
         content={(list) => (
           <div className="card" style={{ overflow: "hidden" }}>
             {flatten(list).map(({ c, depth }, idx, arr) => (
@@ -78,17 +79,17 @@ export function AdminCategoriesScreen() {
                 subtitle={countLabel(c.product_count ?? 0) || undefined}
                 right={
                   <div className="row" style={{ gap: 4 }} onClick={(e) => e.stopPropagation()}>
-                    <button type="button" aria-label="Добавить подраздел" className="pressable"
+                    <button type="button" aria-label={t("app.admin_categories_screen.197")} className="pressable"
                       style={{ width: 44, height: 44, border: 0, background: "transparent", color: "var(--text-muted)", cursor: "pointer" }}
                       onClick={() => setEditing({ mode: "create", parentId: c.id })}>
                       <Plus size={20} />
                     </button>
-                    <button type="button" aria-label="Переименовать" className="pressable"
+                    <button type="button" aria-label={t("app.admin_categories_screen.198")} className="pressable"
                       style={{ width: 44, height: 44, border: 0, background: "transparent", color: "var(--text-muted)", cursor: "pointer" }}
                       onClick={() => setEditing({ mode: "edit", cat: c })}>
                       <Pencil size={18} />
                     </button>
-                    <button type="button" aria-label="Удалить раздел" className="pressable"
+                    <button type="button" aria-label={t("app.admin_categories_screen.199")} className="pressable"
                       style={{ width: 44, height: 44, border: 0, background: "transparent", color: "var(--danger)", cursor: "pointer" }}
                       onClick={() => void askDelete(c)}>
                       <Trash size={20} />
@@ -154,7 +155,7 @@ function CatModal({
       onDone();
     } catch (e) {
       hapticNotify("error");
-      alert(e instanceof Error ? e.message : "Ошибка");
+      alert(e instanceof Error ? e.message : t("app.errors.55"));
     } finally {
       setBusy(false);
     }
@@ -166,22 +167,22 @@ function CatModal({
   })();
 
   return (
-    <Modal open onClose={onClose} title={isEdit ? "Раздел" : parentId ? `Подраздел · «${parentName}»` : "Новый раздел"}>
+    <Modal open onClose={onClose} title={isEdit ? t("app.admin_categories_screen.200") : parentId ? t("app.admin_categories_screen.201", { "0": parentName }) : t("app.admin_categories_screen.202")}>
       <div className="stack" style={{ gap: 12 }}>
-        <Field label="Название" required value={name} onChange={setName} />
-        <Field label="Эмодзи (необязательно)" value={emoji} onChange={setEmoji} />
+        <Field label={t("app.admin_categories_screen.203")} required value={name} onChange={setName} />
+        <Field label={t("app.admin_categories_screen.204")} value={emoji} onChange={setEmoji} />
         {!isEdit ? (
           <SelectField
-            label="Родительский раздел"
+            label={t("app.admin_categories_screen.205")}
             value={parentId ?? ""}
             onChange={(v) => setParentId(v === "" ? null : v)}
             options={options}
-            emptyLabel="Верхний уровень"
-            hint="Можно вложить в любой раздел — глубина не ограничена."
+            emptyLabel={t("app.admin_categories_screen.206")}
+            hint={t("app.admin_categories_screen.207")}
           />
         ) : null}
         <Button block disabled={!valid || busy} loading={busy} onClick={() => void submit()}>
-          {isEdit ? "Сохранить" : "Создать"}
+          {isEdit ? t("app.admin_categories_screen.208") : t("app.admin_categories_screen.209")}
         </Button>
       </div>
     </Modal>

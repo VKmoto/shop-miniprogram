@@ -9,6 +9,7 @@ import { EmptyState } from "../../components/EmptyState";
 import { ErrorState } from "../../components/ErrorState";
 import { SkeletonList } from "../../components/Skeleton";
 import { BottomNav } from "../../components/BottomNav";
+import { t } from "../../lib/i18n";
 
 export function CartScreen() {
   const router = useRouter();
@@ -20,7 +21,7 @@ export function CartScreen() {
         "screen screen--with-nav" + (cart.items.length > 0 ? " screen--with-cta" : "")
       }
     >
-      <TopBar title="Корзина" />
+      <TopBar title={t("app.bottom_nav.6")} />
       <div className="screen__inner" style={{ paddingTop: 12 }}>
         {loading ? (
           <SkeletonList count={3} />
@@ -29,11 +30,11 @@ export function CartScreen() {
         ) : cart.items.length === 0 ? (
           <EmptyState
             icon={<Bag size={40} weight="duotone" />}
-            title="Корзина пуста"
-            description="Добавьте товары из каталога."
+            title={t("app.handlers.90")}
+            description={t("app.cart_screen.96")}
             action={
               <Button variant="secondary" onClick={() => router.navigate("/catalog")}>
-                В каталог
+                {t("app.cart_screen.97")}
               </Button>
             }
           />
@@ -52,13 +53,13 @@ export function CartScreen() {
                       {item.variant_label ? ` · ${item.variant_label}` : ""}
                     </div>
                     <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
-                      {formatMoney(item.price)} / шт
+                      {formatMoney(item.price)} {t("app.cart_screen.98")}
                     </div>
                   </div>
                   <button
                     type="button"
                     className="pressable"
-                    aria-label={`Удалить ${item.title}`}
+                    aria-label={t("app.cart_screen.99", { "0": item.title })}
                     disabled={pending}
                     onClick={() => void remove(item.product_id, item.variant_id || undefined)}
                     style={{
@@ -84,7 +85,7 @@ export function CartScreen() {
                       void set(item.product_id, q, item.variant_id || undefined)
                     }
                     disabled={pending}
-                    label={`Количество: ${item.title}`}
+                    label={t("app.cart_screen.100", { "0": item.title })}
                   />
                   <span className="price">{formatMoney(itemTotal(item.price, item.qty))}</span>
                 </div>
@@ -98,13 +99,13 @@ export function CartScreen() {
         <div className="sticky-cta sticky-cta--above-tabbar">
           <div className="sticky-cta__inner stack" style={{ gap: 10 }}>
             <div className="row row--between">
-              <span className="muted">Итого · {cart.items_count} шт</span>
+              <span className="muted">{t("app.cart_screen.101")} {cart.items_count} {t("app.handlers.95")}</span>
               <span className="price" style={{ fontSize: 20 }}>
                 {formatMoney(cart.total)}
               </span>
             </div>
             <Button block size="lg" disabled={pending} onClick={() => router.navigate("/checkout")}>
-              Оформить заказ
+              {t("app.cart_screen.102")}
             </Button>
           </div>
         </div>

@@ -12,6 +12,7 @@ import { EmptyState } from "../../components/EmptyState";
 import { OrderStatusPill } from "../../components/OrderStatusPill";
 import { useRouter } from "../../router";
 import type { OrderTimeline } from "../../lib/types";
+import { t } from "../../lib/i18n";
 
 export function OrderDetailScreen({ number }: { number: string }) {
   const { data, loading, error, reload } = useApi(
@@ -21,7 +22,7 @@ export function OrderDetailScreen({ number }: { number: string }) {
 
   return (
     <div className="screen" style={{ paddingBottom: "calc(var(--safe-bottom) + 16px)" }}>
-      <TopBar title={`Заказ №${orderNo(number)}`} back />
+      <TopBar title={t("app.data.72", { "0": orderNo(number) })} back />
       <div className="screen__inner" style={{ paddingTop: 12 }}>
         <ScreenState
           loading={loading}
@@ -32,8 +33,8 @@ export function OrderDetailScreen({ number }: { number: string }) {
           empty={() => (
             <EmptyState
               icon={<Package size={40} weight="duotone" />}
-              title="Заказ не найден"
-              description="Возможно, он ещё не появился."
+              title={t("app.order_detail_screen.133")}
+              description={t("app.order_detail_screen.134")}
             />
           )}
           content={(order) => <OrderBody order={order} />}
@@ -58,7 +59,7 @@ function OrderBody({ order }: { order: OrderTimeline }) {
             <button
               type="button"
               className="pressable"
-              aria-label="Скопировать трек-номер"
+              aria-label={t("app.order_detail_screen.135")}
               onClick={() => {
                 void navigator.clipboard?.writeText(order.tracking ?? "");
                 setCopied(true);
@@ -85,7 +86,7 @@ function OrderBody({ order }: { order: OrderTimeline }) {
           и перехватывал свайпы, из-за чего ниже не добраться. */}
       <div className="card stack" style={{ padding: 16, gap: 10 }}>
         <div className="section-title" style={{ marginBottom: 0 }}>
-          Чат с продавцом
+          {t("app.order_detail_screen.136")}
         </div>
         <Button
           variant="secondary"
@@ -93,13 +94,13 @@ function OrderBody({ order }: { order: OrderTimeline }) {
           icon={<ChatCircle size={18} weight="duotone" />}
           onClick={() => navigate(`/order/${encodeURIComponent(order.number)}/chat`)}
         >
-          Открыть чат
+          {t("app.order_detail_screen.137")}
         </Button>
       </div>
 
       {/* Timeline */}
       <div className="card" style={{ padding: 16 }}>
-        <div className="section-title">История заказа</div>
+        <div className="section-title">{t("app.order_detail_screen.138")}</div>
         <ol style={{ listStyle: "none", margin: "12px 0 0", padding: 0, position: "relative" }}>
           {order.timeline.map((ev, idx) => {
             const last = idx === order.timeline.length - 1;

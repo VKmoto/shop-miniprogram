@@ -12,15 +12,16 @@ import { useRouter } from "../../router";
 import { useSession } from "../../state/session";
 import { ErrorState } from "../../components/ErrorState";
 import { TopBar } from "../../components/TopBar";
+import { t } from "../../lib/i18n";
 
 // exact есть у всех вкладок: тогда уния объектов однообразна и деструктурируется без ошибок.
 const ADMIN_TABS = [
-  { path: "/admin", label: "Обзор", Icon: ChartBar, exact: true },
-  { path: "/admin/orders", label: "Заказы", Icon: ClipboardText, exact: false },
-  { path: "/admin/products", label: "Товары", Icon: Package, exact: false },
-  { path: "/admin/categories", label: "Разделы", Icon: Tag, exact: false },
-  { path: "/admin/payment-details", label: "Оплата", Icon: CreditCard, exact: false },
-  { path: "/admin/settings", label: "Настройки", Icon: Sliders, exact: false },
+  { path: "/admin", label: t("app.admin_dashboard_screen.214"), Icon: ChartBar, exact: true },
+  { path: "/admin/orders", label: t("app.bottom_nav.7"), Icon: ClipboardText, exact: false },
+  { path: "/admin/products", label: t("app.admin_new_order_screen.232"), Icon: Package, exact: false },
+  { path: "/admin/categories", label: t("app.admin_categories_screen.193"), Icon: Tag, exact: false },
+  { path: "/admin/payment-details", label: t("app.admin_shell.395"), Icon: CreditCard, exact: false },
+  { path: "/admin/settings", label: t("app.admin_settings_screen.379"), Icon: Sliders, exact: false },
 ] as const;
 
 export function OwnerGate({ children }: { children: ReactNode }) {
@@ -28,24 +29,24 @@ export function OwnerGate({ children }: { children: ReactNode }) {
   if (loading)
     return (
       <div className="screen">
-        <TopBar title="Управление" />
+        <TopBar title={t("app.admin_shell.396")} />
         <div className="screen__inner" style={{ paddingTop: 40, textAlign: "center" }}>
-          <div className="muted">Проверяем доступ…</div>
+          <div className="muted">{t("app.admin_shell.397")}</div>
         </div>
       </div>
     );
   if (error)
     return (
       <div className="screen">
-        <TopBar title="Управление" />
+        <TopBar title={t("app.admin_shell.396")} />
         <ErrorState title={error.title} message={error.message} fatal={error.fatal} onRetry={reload} />
       </div>
     );
   if (!me || me.role !== "owner")
     return (
       <div className="screen">
-        <TopBar title="Управление" />
-        <ErrorState title="Нет доступа" message="Этот раздел доступен только владельцу." />
+        <TopBar title={t("app.admin_shell.396")} />
+        <ErrorState title={t("app.api.46")} message={t("app.admin_shell.398")} />
       </div>
     );
   return <>{children}</>;
@@ -69,7 +70,7 @@ export function AdminShell({
       <div className="screen__inner" style={{ paddingTop: 12 }}>
         {children}
       </div>
-      <nav className="tabbar" aria-label="Управление">
+      <nav className="tabbar" aria-label={t("app.admin_shell.396")}>
         {ADMIN_TABS.map(({ path: tabPath, label, Icon, exact }) => {
           const active = exact
             ? path === tabPath
@@ -91,12 +92,12 @@ export function AdminShell({
         <button
           type="button"
           className="tabbar__item"
-          aria-label="Витрина"
+          aria-label={t("app.admin_shell.399")}
           onClick={() => navigate("/catalog")}
           style={{ flex: "0 0 48px" }}
         >
           <House size={22} weight="regular" />
-          <span style={{ fontSize: 10 }}>Витрина</span>
+          <span style={{ fontSize: 10 }}>{t("app.admin_shell.399")}</span>
         </button>
       </nav>
     </div>

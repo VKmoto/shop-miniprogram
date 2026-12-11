@@ -16,6 +16,7 @@ import { SkeletonList } from "../../components/Skeleton";
 import { EmptyState } from "../../components/EmptyState";
 import { StockModal } from "./StockModal";
 import type { Category } from "../../lib/types";
+import { t } from "../../lib/i18n";
 
 /** Плоский список дерева → опции селекта с отступами уровня. */
 function categoryOptions(cats: Category[]): { value: string; label: string }[] {
@@ -37,16 +38,16 @@ export function AdminProductsScreen() {
   const [stockOpen, setStockOpen] = useState(false);
 
   return (
-    <AdminShell title="Товары"
+    <AdminShell title={t("app.admin_new_order_screen.232")}
       right={
         <div className="row" style={{ gap: 6, marginRight: 8 }}>
           {/* Остатки — рядом с «Добавить»: владелица ищет их именно в товарах */}
           <Button size="sm" variant="secondary" icon={<ClipboardText size={16} />}
             onClick={() => setStockOpen(true)}>
-            Остатки
+            {t("app.admin_products_screen.321")}
           </Button>
           <Button size="sm" icon={<Plus size={18} />} onClick={() => setAdding(true)}>
-            Добавить
+            {t("app.admin_categories_screen.194")}
           </Button>
         </div>
       }>
@@ -57,7 +58,7 @@ export function AdminProductsScreen() {
         reload={reload}
         skeleton={<SkeletonList />}
         isEmpty={(list) => list.length === 0}
-        empty={() => <EmptyState title="Товаров нет" description="Добавьте первый товар." />}
+        empty={() => <EmptyState title={t("app.admin_products_screen.322")} description={t("app.admin_products_screen.323")} />}
         content={(list) => (
           <div className="card" style={{ overflow: "hidden" }}>
             {list.map((p, idx) => (
@@ -65,10 +66,10 @@ export function AdminProductsScreen() {
                 <ListRow
                   onClick={() => router.navigate(`/admin/product/${p.id}`)}
                   title={<span style={{ opacity: p.is_active ? 1 : 0.5 }}>{p.title}</span>}
-                  subtitle={`${formatMoney(p.price)} · ${p.stock === null ? "под заказ" : `в наличии ${p.stock}`}${p.is_active ? "" : " · скрыт"}`}
+                  subtitle={t("app.admin_orders_screen.273", { "0": formatMoney(p.price), "1": p.stock === null ? t("app.admin_products_screen.324") : t("app.admin_products_screen.325", { "0": p.stock }), "2": p.is_active ? "" : t("app.admin_products_screen.326") })}
                   right={
                     <div className="row" style={{ gap: 4 }} onClick={(e) => e.stopPropagation()}>
-                      <button type="button" aria-label={p.is_active ? "Скрыть" : "Показать"} className="pressable"
+                      <button type="button" aria-label={p.is_active ? t("app.admin_products_screen.327") : t("app.admin_products_screen.328")} className="pressable"
                         style={{ width: 44, height: 44, border: 0, background: "transparent", color: "var(--text-muted)", cursor: "pointer" }}
                         onClick={async (e) => {
                           e.stopPropagation();
@@ -76,11 +77,11 @@ export function AdminProductsScreen() {
                         }}>
                         {p.is_active ? <EyeSlash size={20} /> : <Eye size={20} />}
                       </button>
-                      <button type="button" aria-label="Удалить" className="pressable"
+                      <button type="button" aria-label={t("app.admin_payment_details_screen.282")} className="pressable"
                         style={{ width: 44, height: 44, border: 0, background: "transparent", color: "var(--danger)", cursor: "pointer" }}
                         onClick={async (e) => {
                           e.stopPropagation();
-                          if (!confirm(`Удалить «${p.title}»?`)) return;
+                          if (!confirm(t("app.admin_products_screen.329", { "0": p.title }))) return;
                           try { await api.ownerDeleteProduct(p.id); hapticNotify("success"); reload(); } catch { hapticNotify("error"); }
                         }}>
                         <Trash size={20} />
@@ -130,29 +131,29 @@ function AddProductModal({ onClose, onCreated }: { onClose: () => void; onCreate
       onCreated();
     } catch (e) {
       hapticNotify("error");
-      alert(e instanceof Error ? e.message : "Ошибка");
+      alert(e instanceof Error ? e.message : t("app.errors.55"));
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <Modal open onClose={onClose} title="Новый товар">
+    <Modal open onClose={onClose} title={t("app.admin_products_screen.330")}>
       <div className="stack" style={{ gap: 12 }}>
-        <Field label="Название" required value={title} onChange={setTitle} />
+        <Field label={t("app.admin_categories_screen.203")} required value={title} onChange={setTitle} />
         <SelectField
-          label="Раздел"
+          label={t("app.admin_categories_screen.200")}
           value={categoryId}
           onChange={setCategoryId}
           options={categories ? categoryOptions(categories) : []}
-          emptyLabel={categories === null ? "Загрузка…" : "Без раздела"}
-          hint="Разделы создают во вкладке «Разделы»."
+          emptyLabel={categories === null ? t("app.profile_screen.157") : t("app.admin_product_edit_screen.295")}
+          hint={t("app.admin_products_screen.331")}
         />
-        <Field label="Описание" value={description} onChange={setDescription} multiline />
-        <Field label="Цена, ₽" required inputMode="decimal" value={price} onChange={setPrice}
-          error={price && !priceOk ? "Формат: 450.00" : undefined} validate={(v) => (/^\d+(\.\d{1,2})?$/.test(v.trim()) ? null : "Формат: 450.00")} hint="Например 450.00" />
-        <Field label="Остаток (пусто = под заказ)" inputMode="numeric" value={stock} onChange={setStock} />
-        <Button block disabled={!valid || busy} loading={busy} onClick={() => void submit()}>Создать</Button>
+        <Field label={t("app.admin_product_edit_screen.296")} value={description} onChange={setDescription} multiline />
+        <Field label={t("app.admin_product_edit_screen.297")} required inputMode="decimal" value={price} onChange={setPrice}
+          error={price && !priceOk ? t("app.admin_product_edit_screen.298") : undefined} validate={(v) => (/^\d+(\.\d{1,2})?$/.test(v.trim()) ? null : t("app.admin_product_edit_screen.298"))} hint={t("app.admin_products_screen.332")} />
+        <Field label={t("app.admin_product_edit_screen.299")} inputMode="numeric" value={stock} onChange={setStock} />
+        <Button block disabled={!valid || busy} loading={busy} onClick={() => void submit()}>{t("app.admin_categories_screen.209")}</Button>
       </div>
     </Modal>
   );

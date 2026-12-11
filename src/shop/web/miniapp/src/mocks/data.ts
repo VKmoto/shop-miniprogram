@@ -2,6 +2,7 @@ import type {
   Cart, Category, ChatMessage, CheckoutDelivery, Delivery, OrderStatus, OrderSummary,
   OwnerOrderFull, OwnerProduct, OwnerSettings, PaymentDetail, Product,
 } from "../lib/types";
+import { t } from "../lib/i18n";
 
 let seq = 1000;
 const nid = () => String(++seq);
@@ -11,17 +12,17 @@ export interface StoredItem { id: string; title_snap: string; price_snap: string
 export const state = {
   role: "owner" as "owner" | "buyer",
   categories: [
-    { id: "c-honey", name: "Мёд", emoji: "🍯", parent_id: null, children: [] },
-    { id: "c-tea", name: "Травы и чай", emoji: "🌿", parent_id: null, children: [] },
-    { id: "c-pastille", name: "Пастила", emoji: "🍎", parent_id: null, children: [] },
-    { id: "c-choco", name: "Шоколад", emoji: "🍫", parent_id: null, children: [] },
+    { id: "c-honey", name: t("app.data.62"), emoji: "🍯", parent_id: null, children: [] },
+    { id: "c-tea", name: t("app.data.63"), emoji: "🌿", parent_id: null, children: [] },
+    { id: "c-pastille", name: t("app.data.64"), emoji: "🍎", parent_id: null, children: [] },
+    { id: "c-choco", name: t("app.data.65"), emoji: "🍫", parent_id: null, children: [] },
   ] as Category[],
   products: [] as OwnerProduct[],
   cart: [] as Cart["items"],
   orders: [] as (OwnerOrderFull & { customer_name: string })[],
   payment: [
-    { id: "p1", label: "Карта", value: "2202 2036 1234 5678", is_active: true },
-    { id: "p2", label: "СБП по телефону", value: "+7 900 000-00-00", is_active: false },
+    { id: "p1", label: t("app.data.66"), value: "2202 2036 1234 5678", is_active: true },
+    { id: "p2", label: t("app.data.67"), value: "+7 900 000-00-00", is_active: false },
   ] as PaymentDetail[],
   settings: {
     n_days_reminder: 3,
@@ -29,8 +30,8 @@ export const state = {
     reminder_unit: "hours",
     retention_days: 30,
     delivery_options: [
-      { id: "d-courier", label: "Курьер", approx_price: "300.00", note: "по городу" },
-      { id: "d-pickup", label: "Самовывоз", approx_price: "0.00", note: "м. Рыбная" },
+      { id: "d-courier", label: t("app.data.68"), approx_price: "300.00", note: t("app.data.69") },
+      { id: "d-pickup", label: t("app.data.70"), approx_price: "0.00", note: t("app.data.71") },
     ],
   } as OwnerSettings,
   /** Чаты заказов по номеру; карточка заказа добавляется лениво при первом открытии. */
@@ -44,9 +45,9 @@ export function ensureChat(number: string): ChatMessage[] | null {
   const o = state.orders.find((x) => x.number === number || `#${x.number}` === number);
   if (!o) return null;
   const card = [
-    `Заказ №${o.number.replace(/^#/, "")}`,
+    t("app.data.72", { "0": o.number.replace(/^#/, "") }),
     ...o.items.map((i) => `${i.title_snap} × ${i.qty} — ${i.price_snap}`),
-    `Итого: ${o.total}`,
+    t("app.data.73", { "0": o.total }),
   ].join("\n");
   state.chats[number] = [
     { id: nid(), author: "buyer", text: card, is_system: true, created_at: o.created_at },
@@ -65,12 +66,12 @@ function mk(
 }
 
 state.products.push(
-  mk("Мёд гречишный", "450.00", "c-honey", "Тёмный гречишный мёд, июль, 500 мл.", 12, "🍯"),
-  mk("Мёд акациевый", "520.00", "c-honey", "Светлый, нежный, не кристаллизуется.", 8, "🍯"),
-  mk("Травяной чай", "310.00", "c-tea", "Сбор: чабрец, душица, зверобой. 100 г.", 20, "🌿"),
-  mk("Пастила яблочная", "260.00", "c-pastille", "Натуральная, без сахара. 200 г.", 15, "🍎"),
-  mk("Шоколад горький", "390.00", "c-choco", "72% какао, ручной работы. 90 г.", 25, "🍫"),
-  mk("Шоколад с мёдом", "410.00", "c-choco", "Молочный шоколад с гречишным мёдом.", 10, "🍫"),
+  mk(t("app.data.74"), "450.00", "c-honey", t("app.data.75"), 12, "🍯"),
+  mk(t("app.data.76"), "520.00", "c-honey", t("app.data.77"), 8, "🍯"),
+  mk(t("app.data.78"), "310.00", "c-tea", t("app.data.79"), 20, "🌿"),
+  mk(t("app.data.80"), "260.00", "c-pastille", t("app.data.81"), 15, "🍎"),
+  mk(t("app.data.82"), "390.00", "c-choco", t("app.data.83"), 25, "🍫"),
+  mk(t("app.data.84"), "410.00", "c-choco", t("app.data.85"), 10, "🍫"),
 );
 
 const catalogProduct = (p: OwnerProduct) => ({
@@ -135,7 +136,7 @@ export function createOrder(opts: {
   }));
   const total = centsToStr(items.reduce((s, it) => s + priceToCents(it.price_snap) * BigInt(it.qty), 0n));
   const order: OwnerOrderFull & { customer_name: string } = {
-    number, status: "new", status_label: "Новый", total,
+    number, status: "new", status_label: t("app.order_status_pill.32"), total,
     created_at: iso(0), last_activity_at: iso(0),
     items, history: [{ from_status: null, to_status: "new", actor: opts.source, note: "", created_at: iso(0) }],
     delivery: { name: opts.delivery.name, phone: opts.delivery.phone, address: opts.delivery.address, comment: opts.delivery.comment, option_id: opts.delivery.option_id, tracking: opts.delivery.tracking },
@@ -154,7 +155,7 @@ export function summaryOf(o: OwnerOrderFull): OrderSummary {
 }
 
 export const STATUS_LABELS: Record<OrderStatus, string> = {
-  new: "Новый", approved: "Принят", assembling: "Собирается", shipped: "Отправлен", completed: "Завершён", cancelled: "Отменён",
+  new: t("app.order_status_pill.32"), approved: t("app.order_status_pill.33"), assembling: t("app.order_status_pill.34"), shipped: t("app.order_status_pill.35"), completed: t("app.order_status_pill.36"), cancelled: t("app.order_status_pill.37"),
 };
 
 export const emptyDelivery = (): Delivery => ({ name: "", phone: "", address: "", comment: "" });

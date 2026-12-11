@@ -13,6 +13,7 @@ import { ScreenState } from "../../components/ScreenState";
 import { SkeletonText } from "../../components/Skeleton";
 import { categoryOptions } from "../../lib/categories";
 import type { OwnerProduct } from "../../lib/types";
+import { t } from "../../lib/i18n";
 
 /** Крутящийся индикатор загрузки (используется на плитках фото). */
 export const spinnerStyle: CSSProperties = {
@@ -32,14 +33,14 @@ export function AdminProductEditScreen({ id }: { id: string }) {
   );
 
   return (
-    <AdminShell title="Товар" back>
+    <AdminShell title={t("app.product_screen.143")} back>
       <ScreenState
         loading={loading}
         error={error}
         data={data}
         reload={reload}
         skeleton={<SkeletonText lines={6} />}
-        empty={() => <div className="muted">Товар не найден</div>}
+        empty={() => <div className="muted">{t("app.handlers.89")}</div>}
         content={(product) => {
           // key by id so editing a different product remounts local state
           return <EditBody key={product.id} id={product.id} initial={product} onSaved={reload} />;
@@ -96,11 +97,11 @@ function EditBody({
       hapticNotify("success");
       // Сохранение закончено — возвращаемся в список товаров и подтверждаем
       // действие сообщением: иначе непонятно, применилось ли изменение.
-      showToast("Товар сохранён");
+      showToast(t("app.admin_product_edit_screen.287"));
       router.navigate("/admin/products");
     } catch (e) {
       hapticNotify("error");
-      alert(e instanceof Error ? e.message : "Ошибка");
+      alert(e instanceof Error ? e.message : t("app.errors.55"));
     } finally {
       setBusy(false);
     }
@@ -109,7 +110,7 @@ function EditBody({
   const upload = async (files: File[]) => {
     if (files.length === 0) return;
     setBusy(true);
-    setQueue(files.length > 1 ? `1 из ${files.length}` : "");
+    setQueue(files.length > 1 ? t("app.admin_product_edit_screen.288", { "0": files.length }) : "");
     const errors: string[] = [];
     const progressByIndex = new Map<number, number>();
     let done = 0;
@@ -129,7 +130,7 @@ function EditBody({
       const limitMb = video ? MEDIA_LIMITS_MB.video : MEDIA_LIMITS_MB.photo;
       if (file.size > limitMb * 1024 * 1024) {
         errors.push(
-          `${file.name}: ${(file.size / 1024 / 1024).toFixed(1)} МБ — максимум ${limitMb} МБ`,
+          t("app.admin_product_edit_screen.289", { "0": file.name, "1": (file.size / 1024 / 1024).toFixed(1), "2": limitMb }),
         );
         progressByIndex.set(index, 100);
         refreshProgress();
@@ -145,11 +146,11 @@ function EditBody({
         done += 1;
         progressByIndex.set(index, 100);
       } catch (e) {
-        errors.push(`${file.name}: ${e instanceof Error ? e.message : "ошибка"}`);
+        errors.push(t("app.admin_product_edit_screen.290", { "0": file.name, "1": e instanceof Error ? e.message : t("app.admin_product_edit_screen.291") }));
         progressByIndex.set(index, 100);
       }
       refreshProgress();
-      setQueue(files.length > 1 ? `${Math.min(done + 1, files.length)} из ${files.length}` : "");
+      setQueue(files.length > 1 ? t("app.admin_product_edit_screen.292", { "0": Math.min(done + 1, files.length), "1": files.length }) : "");
     };
 
     const nextIndex = { value: 0 };
@@ -173,7 +174,7 @@ function EditBody({
       alert(errors.join("\n"));
     } else {
       hapticNotify("success");
-      showToast(files.length > 1 ? `Добавлено файлов: ${done}` : "Файл добавлен");
+      showToast(files.length > 1 ? t("app.admin_product_edit_screen.293", { "0": done }) : t("app.admin_product_edit_screen.294"));
     }
     if (done > 0) onSaved();
   };
@@ -181,28 +182,28 @@ function EditBody({
   return (
     <div className="stack" style={{ gap: 16 }}>
       <div className="card stack" style={{ padding: 14, gap: 12 }}>
-        <Field label="Название" required value={title} onChange={setTitle} />
+        <Field label={t("app.admin_categories_screen.203")} required value={title} onChange={setTitle} />
         <SelectField
-          label="Раздел"
+          label={t("app.admin_categories_screen.200")}
           value={categoryId}
           onChange={setCategoryId}
           options={categories ? categoryOptions(categories) : []}
-          emptyLabel={categories === undefined ? "Загрузка…" : "Без раздела"}
+          emptyLabel={categories === undefined ? t("app.profile_screen.157") : t("app.admin_product_edit_screen.295")}
         />
-        <Field label="Описание" value={description} onChange={setDescription} multiline />
+        <Field label={t("app.admin_product_edit_screen.296")} value={description} onChange={setDescription} multiline />
         {variants.length === 0 ? (
           <>
-            <Field label="Цена, ₽" required inputMode="decimal" value={price} onChange={setPrice}
-              error={price && !priceOk ? "Формат: 450.00" : undefined}
-              validate={(v) => (/^\d+(\.\d{1,2})?$/.test(v.trim()) ? null : "Формат: 450.00")} />
-            <Field label="Остаток (пусто = под заказ)" inputMode="numeric" value={stock} onChange={setStock} />
+            <Field label={t("app.admin_product_edit_screen.297")} required inputMode="decimal" value={price} onChange={setPrice}
+              error={price && !priceOk ? t("app.admin_product_edit_screen.298") : undefined}
+              validate={(v) => (/^\d+(\.\d{1,2})?$/.test(v.trim()) ? null : t("app.admin_product_edit_screen.298"))} />
+            <Field label={t("app.admin_product_edit_screen.299")} inputMode="numeric" value={stock} onChange={setStock} />
           </>
         ) : (
           <div className="muted" style={{ fontSize: 13 }}>
-            Цена и остаток задаются у каждой фасовки ниже — общие поля не нужны.
+            {t("app.admin_product_edit_screen.300")}
           </div>
         )}
-        <Button block disabled={!valid || busy} loading={busy} onClick={() => void save()}>Сохранить</Button>
+        <Button block disabled={!valid || busy} loading={busy} onClick={() => void save()}>{t("app.admin_categories_screen.208")}</Button>
       </div>
 
       {/* Фасовки: «100 г», «1 кг», «250 мл» — каждая со своей ценой и остатком */}
@@ -214,12 +215,9 @@ function EditBody({
       />
 
       <div className="card stack" style={{ padding: 14, gap: 10 }}>
-        <div className="section-title" style={{ marginBottom: 0 }}>Медиа</div>
-        <div className="muted" style={{ fontSize: 12 }}>
-          Фото — до 10 МБ, видео — до 50 МБ (MP4). Видео грузится дольше: плитка
-          «Фото» покажет кружок, пока ролик загружается.
-        </div>
-        {initial.media.length === 0 ? <div className="muted" style={{ fontSize: 14 }}>Нет фото</div> : null}
+        <div className="section-title" style={{ marginBottom: 0 }}>{t("app.admin_product_edit_screen.301")}</div>
+        <div className="muted" style={{ fontSize: 12 }}>{t("app.admin_product_edit_screen.limits_hint")}        </div>
+        {initial.media.length === 0 ? <div className="muted" style={{ fontSize: 14 }}>{t("app.admin_product_edit_screen.302")}</div> : null}
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           {initial.media.map((m) => {
             const variantLabel = (m as { variant_label?: string }).variant_label;
@@ -246,7 +244,7 @@ function EditBody({
                 ) : (
                   <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 2 }}>
                     <PlayCircle size={24} color="var(--text-muted)" />
-                    <span style={{ fontSize: 10, color: "var(--text-muted)" }}>видео</span>
+                    <span style={{ fontSize: 10, color: "var(--text-muted)" }}>{t("app.admin_product_edit_screen.303")}</span>
                   </div>
                 )}
                 {variantLabel ? (
@@ -264,7 +262,7 @@ function EditBody({
                     <Camera size={24} />
                   </div>
                 ) : null}
-                <button type="button" aria-label="Удалить медиа" className="pressable"
+                <button type="button" aria-label={t("app.admin_product_edit_screen.304")} className="pressable"
                   onClick={async () => { try { await api.ownerDeleteMedia(m.id); onSaved(); } catch { hapticNotify("error"); } }}
                   style={{ position: "absolute", top: 2, right: 2, width: 28, height: 28, border: 0, borderRadius: 6, background: "rgba(0,0,0,0.55)", color: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
                   <Trash size={16} />
@@ -272,12 +270,12 @@ function EditBody({
               </div>
             );
           })}
-          <button type="button" aria-label="Загрузить фото" className="pressable" disabled={busy}
+          <button type="button" aria-label={t("app.admin_product_edit_screen.305")} className="pressable" disabled={busy}
             onClick={() => fileRef.current?.click()}
             style={{ position: "relative", width: 84, height: 84, borderRadius: "var(--radius-sm)", border: "1px dashed var(--border)", background: "var(--surface)", color: "var(--text-muted)", cursor: busy ? "default" : "pointer", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 4 }}>
             {busy ? (
               <>
-                <span style={spinnerStyle} aria-label="Загружаем файл" />
+                <span style={spinnerStyle} aria-label={t("app.admin_product_edit_screen.306")} />
                 {progress !== null ? (
                   <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{progress}%</span>
                 ) : null}
@@ -288,7 +286,7 @@ function EditBody({
             ) : (
               <>
                 <Upload size={22} />
-                <span style={{ fontSize: 11 }}>Фото</span>
+                <span style={{ fontSize: 11 }}>{t("app.chat_thread.19")}</span>
               </>
             )}
           </button>
@@ -300,7 +298,7 @@ function EditBody({
           }} />
         {broken.length > 0 ? (
           <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
-            Одно из фото не открывается. Удалите его (корзина) и загрузите заново.
+            {t("app.admin_product_edit_screen.307")}
           </div>
         ) : null}
       </div>
@@ -342,14 +340,14 @@ function VariantsBlock({
         stock: stock.trim() === "" ? null : Number(stock.trim()),
       });
       hapticNotify("success");
-      showToast("Фасовка добавлена");
+      showToast(t("app.admin_product_edit_screen.308"));
       setLabel("");
       setPrice("");
       setStock("");
       onReload();
     } catch (e) {
       hapticNotify("error");
-      alert(e instanceof Error ? e.message : "Ошибка");
+      alert(e instanceof Error ? e.message : t("app.errors.55"));
     } finally {
       setBusy(false);
     }
@@ -362,7 +360,7 @@ function VariantsBlock({
       onChange(variants.filter((v) => v.id !== variantId));
     } catch (e) {
       hapticNotify("error");
-      alert(e instanceof Error ? e.message : "Ошибка удаления");
+      alert(e instanceof Error ? e.message : t("app.admin_product_edit_screen.309"));
     }
   };
 
@@ -372,7 +370,7 @@ function VariantsBlock({
       hapticNotify("success");
     } catch (e) {
       hapticNotify("error");
-      alert(e instanceof Error ? e.message : "Ошибка сохранения");
+      alert(e instanceof Error ? e.message : t("app.admin_product_edit_screen.310"));
     }
   };
 
@@ -381,11 +379,11 @@ function VariantsBlock({
     try {
       await api.ownerVariantPhoto(variantId, file);
       hapticNotify("success");
-      showToast("Фото фасовки добавлено");
+      showToast(t("app.admin_product_edit_screen.311"));
       onReload();
     } catch (e) {
       hapticNotify("error");
-      alert(e instanceof Error ? e.message : "Ошибка загрузки");
+      alert(e instanceof Error ? e.message : t("app.admin_product_edit_screen.312"));
     } finally {
       setPhotoBusy(null);
       if (photoRef.current) photoRef.current.value = "";
@@ -402,12 +400,8 @@ function VariantsBlock({
 
   return (
     <div className="card stack" style={{ padding: 14, gap: 10 }}>
-      <div className="section-title" style={{ marginBottom: 0 }}>Фасовки</div>
-      <div className="muted" style={{ fontSize: 13 }}>
-        Название фасовки — свободный текст: «100 г», «1 кг», «250 мл», «1 л»,
-        «плитка», «10 шт». У каждой своя цена, остаток и фото. Покупатель наберёт
-        нужное количество по каждой.
-      </div>
+      <div className="section-title" style={{ marginBottom: 0 }}>{t("app.admin_product_edit_screen.313")}</div>
+      <div className="muted" style={{ fontSize: 13 }}>{t("app.admin_product_edit_screen.variants_hint")}      </div>
 
       {variants.map((v) => {
         const photo = (v.media ?? [])[0];
@@ -419,10 +413,10 @@ function VariantsBlock({
                 tabIndex={0}
                 onClick={() => { setPhotoFor(v.id); photoRef.current?.click(); }}
                 onKeyDown={(e) => { if (e.key === "Enter") { setPhotoFor(v.id); photoRef.current?.click(); } }}
-                title="Фото фасовки"
+                title={t("app.admin_product_edit_screen.314")}
                 style={{ width: 52, height: 52, flex: "0 0 auto", borderRadius: "var(--radius-sm)", overflow: "hidden", background: "var(--surface)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
                 {photoBusy === v.id ? (
-                  <span style={spinnerStyle} aria-label="Загружаем фото" />
+                  <span style={spinnerStyle} aria-label={t("app.admin_product_edit_screen.315")} />
                 ) : photo && "url" in photo && photo.url ? (
                   <img src={photo.url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                 ) : (
@@ -430,7 +424,7 @@ function VariantsBlock({
                 )}
               </div>
               <div style={{ flex: 1 }}>
-                <Field label="Название" value={v.label}
+                <Field label={t("app.admin_categories_screen.203")} value={v.label}
                   onChange={(next) => {
                     onChange(variants.map((x) => (x.id === v.id ? { ...x, label: next } : x)));
                   }}
@@ -439,14 +433,14 @@ function VariantsBlock({
             </div>
             <div className="row" style={{ gap: 8 }}>
               <div style={{ flex: 1 }}>
-                <Field label="Цена, ₽" inputMode="decimal" value={v.price}
+                <Field label={t("app.admin_product_edit_screen.297")} inputMode="decimal" value={v.price}
                   onChange={(next) => {
                     onChange(variants.map((x) => (x.id === v.id ? { ...x, price: next } : x)));
                   }}
                   onBlur={() => void patch(v.id, { price: v.price })} />
               </div>
               <div style={{ flex: 1 }}>
-                <Field label="Остаток" inputMode="numeric"
+                <Field label={t("app.admin_product_edit_screen.316")} inputMode="numeric"
                   value={v.stock === null ? "" : String(v.stock)}
                   onChange={(next) => {
                     const parsed = next.trim() === "" ? null : Number(next.trim());
@@ -454,7 +448,7 @@ function VariantsBlock({
                   }}
                   onBlur={() => void patch(v.id, { stock: v.stock })} />
               </div>
-              <button type="button" aria-label="Удалить фасовку" className="pressable"
+              <button type="button" aria-label={t("app.admin_product_edit_screen.317")} className="pressable"
                 onClick={() => void remove(v.id)}
                 style={{ ...addButtonStyle, borderStyle: "solid", color: "var(--danger)", width: 44, height: 44, alignSelf: "center" }}>
                 <Trash size={18} />
@@ -466,16 +460,16 @@ function VariantsBlock({
 
       <div className="row" style={{ gap: 8, alignItems: "flex-end" }}>
         <div style={{ flex: 1 }}>
-          <Field label="Новая фасовка" value={label} onChange={setLabel} placeholder="100 г, 1 кг, 250 мл, 1 л" />
+          <Field label={t("app.admin_product_edit_screen.318")} value={label} onChange={setLabel} placeholder={t("app.admin_product_edit_screen.319")} />
         </div>
         <div style={{ width: 110 }}>
-          <Field label="Цена, ₽" inputMode="decimal" value={price} onChange={setPrice}
+          <Field label={t("app.admin_product_edit_screen.297")} inputMode="decimal" value={price} onChange={setPrice}
             error={price && !priceOk ? "450.00" : undefined} />
         </div>
         <div style={{ width: 84 }}>
-          <Field label="Остаток" inputMode="numeric" value={stock} onChange={setStock} />
+          <Field label={t("app.admin_product_edit_screen.316")} inputMode="numeric" value={stock} onChange={setStock} />
         </div>
-        <button type="button" aria-label="Добавить фасовку" className="pressable"
+        <button type="button" aria-label={t("app.admin_product_edit_screen.320")} className="pressable"
           disabled={!canAdd || busy} onClick={() => void add()}
           style={{ ...addButtonStyle, opacity: canAdd ? 1 : 0.5, marginBottom: price && !priceOk ? 22 : 0 }}>
           <Plus size={18} />

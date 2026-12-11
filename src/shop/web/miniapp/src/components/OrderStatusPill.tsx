@@ -1,4 +1,5 @@
 import type { OrderStatus } from "../lib/types";
+import { t } from "../lib/i18n";
 
 const STATUS_TOKENS: Record<OrderStatus, { bg: string; fg: string }> = {
   new: { bg: "var(--status-new-bg)", fg: "var(--status-new-fg)" },
@@ -10,12 +11,12 @@ const STATUS_TOKENS: Record<OrderStatus, { bg: string; fg: string }> = {
 };
 
 export const STATUS_LABELS: Record<OrderStatus, string> = {
-  new: "Новый",
-  approved: "Принят",
-  assembling: "Собирается",
-  shipped: "Отправлен",
-  completed: "Завершён",
-  cancelled: "Отменён",
+  new: t("app.order_status_pill.32"),
+  approved: t("app.order_status_pill.33"),
+  assembling: t("app.order_status_pill.34"),
+  shipped: t("app.order_status_pill.35"),
+  completed: t("app.order_status_pill.36"),
+  cancelled: t("app.order_status_pill.37"),
 };
 
 interface Props {

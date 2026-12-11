@@ -1,5 +1,6 @@
 import { WarningCircle, ArrowsClockwise } from "@phosphor-icons/react";
 import { Button } from "./Button";
+import { t } from "../lib/i18n";
 
 interface ErrorStateProps {
   title?: string;
@@ -24,7 +25,7 @@ export function ErrorState({ title, message, fatal, onRetry }: ErrorStateProps) 
     >
       <WarningCircle size={40} weight="duotone" color="var(--danger)" />
       <div style={{ fontSize: 16, fontWeight: 700, color: "var(--text)" }}>
-        {title ?? "Что-то пошло не так"}
+        {title ?? t("app.error_state.29")}
       </div>
       <div style={{ fontSize: 14, maxWidth: 300 }}>{message}</div>
       {!fatal && onRetry ? (
@@ -34,7 +35,7 @@ export function ErrorState({ title, message, fatal, onRetry }: ErrorStateProps) 
             icon={<ArrowsClockwise size={18} weight="bold" />}
             onClick={onRetry}
           >
-            Повторить
+            {t("app.error_state.30")}
           </Button>
         </div>
       ) : null}

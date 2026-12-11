@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { X } from "@phosphor-icons/react";
+import { t } from "../lib/i18n";
 
 interface ModalProps {
   open: boolean;
@@ -57,7 +58,7 @@ export function Modal({ open, onClose, title, children }: ModalProps) {
             type="button"
             onClick={onClose}
             className="pressable"
-            aria-label="Закрыть"
+            aria-label={t("app.modal.31")}
             style={{
               width: 40,
               height: 40,

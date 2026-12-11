@@ -12,6 +12,7 @@ import { Button } from "../../components/Button";
 import { OrderStatusPill } from "../../components/OrderStatusPill";
 import { STATUS_LABELS } from "../../components/OrderStatusPill";
 import type { OrderStatus, StatsPeriod } from "../../lib/types";
+import { t } from "../../lib/i18n";
 
 const STATUS_ORDER: OrderStatus[] = [
   "new",
@@ -34,10 +35,10 @@ const moneyStyle: CSSProperties = {
 };
 
 const PERIODS: { key: StatsPeriod; label: string }[] = [
-  { key: "day", label: "За день" },
-  { key: "week", label: "За неделю" },
-  { key: "month", label: "За месяц" },
-  { key: "year", label: "За год" },
+  { key: "day", label: t("app.admin_dashboard_screen.210") },
+  { key: "week", label: t("app.admin_dashboard_screen.211") },
+  { key: "month", label: t("app.admin_dashboard_screen.212") },
+  { key: "year", label: t("app.admin_dashboard_screen.213") },
 ];
 
 export function AdminDashboardScreen() {
@@ -51,7 +52,7 @@ export function AdminDashboardScreen() {
 
   return (
     <AdminShell
-      title="Обзор"
+      title={t("app.admin_dashboard_screen.214")}
       right={
         <Button
           size="sm"
@@ -59,7 +60,7 @@ export function AdminDashboardScreen() {
           onClick={() => router.navigate("/admin/orders/new")}
           style={{ marginRight: 8 }}
         >
-          Заказ
+          {t("app.admin_dashboard_screen.215")}
         </Button>
       }
     >
@@ -69,7 +70,7 @@ export function AdminDashboardScreen() {
         data={data}
         reload={reload}
         skeleton={<SkeletonText lines={6} />}
-        empty={() => <div className="muted">Нет данных</div>}
+        empty={() => <div className="muted">{t("app.admin_dashboard_screen.216")}</div>}
         content={(s) => (
           <div className="stack" style={{ gap: 16 }}>
             {/* Сетка 1fr/1fr: карточки ровно одной ширины независимо от длины
@@ -77,7 +78,7 @@ export function AdminDashboardScreen() {
                 и верхний ряд был шире нижнего. */}
             <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 12 }}>
               <div className="card" style={{ padding: 16, minWidth: 0 }}>
-                <div className="muted" style={{ fontSize: 13 }}>Выручка (всего)</div>
+                <div className="muted" style={{ fontSize: 13 }}>{t("app.admin_dashboard_screen.217")}</div>
                 <div className="price" style={moneyStyle}>
                   {formatMoney(s.revenue_total)}
                 </div>
@@ -94,17 +95,17 @@ export function AdminDashboardScreen() {
 
             <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 12 }}>
               <div className="card" style={{ padding: 16, minWidth: 0 }}>
-                <div className="muted" style={{ fontSize: 13 }}>Клиентов</div>
+                <div className="muted" style={{ fontSize: 13 }}>{t("app.admin_dashboard_screen.218")}</div>
                 <div style={{ fontSize: 22, fontWeight: 800 }}>{s.total_customers}</div>
               </div>
               <div className="card" style={{ padding: 16, minWidth: 0 }}>
-                <div className="muted" style={{ fontSize: 13 }}>Повторных</div>
+                <div className="muted" style={{ fontSize: 13 }}>{t("app.admin_dashboard_screen.219")}</div>
                 <div style={{ fontSize: 22, fontWeight: 800 }}>{s.repeat_customers}</div>
               </div>
             </div>
 
             <div className="card" style={{ padding: 16 }}>
-              <div className="section-title">Заказы по статусам</div>
+              <div className="section-title">{t("app.admin_dashboard_screen.220")}</div>
               <div
                 style={{
                   display: "grid",
@@ -123,9 +124,9 @@ export function AdminDashboardScreen() {
             </div>
 
             <div className="card" style={{ padding: 16 }}>
-              <div className="section-title">Топ товаров</div>
+              <div className="section-title">{t("app.admin_dashboard_screen.221")}</div>
               {s.top_products.length === 0 ? (
-                <div className="muted" style={{ fontSize: 14, marginTop: 8 }}>Пока пусто</div>
+                <div className="muted" style={{ fontSize: 14, marginTop: 8 }}>{t("app.admin_dashboard_screen.222")}</div>
               ) : (
                 <ul style={{ margin: "8px 0 0", padding: 0, listStyle: "none" }}>
                   {s.top_products.map((p, i) => (
@@ -142,7 +143,7 @@ export function AdminDashboardScreen() {
             </div>
 
             <div className="card" style={{ padding: 16 }}>
-              <div className="section-title">Источники заказов</div>
+              <div className="section-title">{t("app.admin_dashboard_screen.223")}</div>
               <div className="row" style={{ flexWrap: "wrap", gap: 8, marginTop: 10 }}>
                 {Object.entries(s.by_source).map(([k, v]) => (
                   <span
@@ -183,9 +184,9 @@ export function AdminDashboardScreen() {
                 <Megaphone size={26} weight="duotone" />
               </span>
               <span style={{ flex: 1, minWidth: 0 }}>
-                <span style={{ display: "block", fontWeight: 700 }}>Промо-рассылка</span>
+                <span style={{ display: "block", fontWeight: 700 }}>{t("app.admin_dashboard_screen.224")}</span>
                 <span style={{ display: "block", fontSize: 13, color: "var(--text-muted)", marginTop: 2 }}>
-                  Готовые тексты для покупателей. Заказы придут с пометкой источника — видно в «Источниках» выше.
+                  {t("app.admin_dashboard_screen.225")}
                 </span>
               </span>
             </button>
@@ -198,10 +199,10 @@ export function AdminDashboardScreen() {
 
 function sourceLabel(k: string): string {
   const map: Record<string, string> = {
-    miniapp_telegram: "Мини-апп Telegram",
-    miniapp_max: "Мини-апп MAX",
-    phone: "Телефон",
-    other: "Другое",
+    miniapp_telegram: t("app.admin_dashboard_screen.226"),
+    miniapp_max: t("app.admin_dashboard_screen.227"),
+    phone: t("app.checkout_screen.119"),
+    other: t("app.checkout_screen.123"),
   };
   return map[k] ?? k;
 }
@@ -288,7 +289,7 @@ function RevenuePeriodCard({
         step(1);
       }}
       role="button"
-      aria-label={`Период: ${PERIODS[index].label}. Свайп — следующий`}
+      aria-label={t("app.admin_dashboard_screen.228", { "0": PERIODS[index].label })}
       style={{
         padding: 0,
         overflow: "hidden",

@@ -4,6 +4,7 @@ import { getBackButton, hapticImpact } from "../lib/host";
 import { useRouter } from "../router";
 import { useHeaderPhoto } from "../state/header";
 import headerPhoto from "../assets/header.webp";
+import { t } from "../lib/i18n";
 
 interface TopBarProps {
   title: string;
@@ -48,7 +49,7 @@ export function TopBar({ title, back, right, subtitle }: TopBarProps) {
           <button
             type="button"
             className="pressable appbar__back"
-            aria-label="Назад"
+            aria-label={t("app.top_bar.44")}
             onClick={() => {
               hapticImpact("light");
               router.back();

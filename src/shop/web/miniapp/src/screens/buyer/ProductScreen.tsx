@@ -12,6 +12,7 @@ import { ScreenState } from "../../components/ScreenState";
 import { Skeleton } from "../../components/Skeleton";
 import { EmptyState } from "../../components/EmptyState";
 import type { Product } from "../../lib/types";
+import { t } from "../../lib/i18n";
 
 /** Карточка товара. Товар может продаваться в нескольких ФАСОВКАХ («100 г»,
     «1 кг», «250 мл»): у каждой своя цена и остаток, и покупатель набирает
@@ -66,7 +67,7 @@ export function ProductScreen({ id }: { id: string }) {
 
   return (
     <div className="screen" style={{ paddingBottom: "calc(var(--safe-bottom) + 88px)" }}>
-      <TopBar title={data?.title ?? "Товар"} back />
+      <TopBar title={data?.title ?? t("app.product_screen.143")} back />
       <ScreenState
         loading={loading}
         error={error}
@@ -82,8 +83,8 @@ export function ProductScreen({ id }: { id: string }) {
         empty={() => (
           <EmptyState
             icon={<Package size={36} weight="duotone" />}
-            title="Товар недоступен"
-            description="Возможно, его сняли с продажи."
+            title={t("app.product_screen.144")}
+            description={t("app.product_screen.145")}
           />
         )}
         content={(product) => (
@@ -277,7 +278,7 @@ function Body({
                 type="button"
                 onClick={() => setActive(i)}
                 className="pressable"
-                aria-label={`Кадр ${i + 1}`}
+                aria-label={t("app.product_screen.146", { "0": i + 1 })}
                 style={{
                   width: 56,
                   height: 56,
@@ -307,7 +308,7 @@ function Body({
                       fontSize: 9, display: "flex", alignItems: "center", justifyContent: "center",
                     }}
                   >
-                    в–¶
+                    {t("app.product_screen.147")}
                   </span>
                 ) : null}
               </button>
@@ -324,10 +325,10 @@ function Body({
                 <div className="price" style={{ fontSize: 24 }}>{formatMoney(product.price)}</div>
                 {product.stock !== null ? (
                   <div className="muted" style={{ fontSize: 14 }}>
-                    {outOfStock ? "Нет в наличии" : `В наличии: ${product.stock} шт`}
+                    {outOfStock ? t("app.product_screen.148") : t("app.product_screen.149", { "0": product.stock })}
                   </div>
                 ) : (
-                  <div className="muted" style={{ fontSize: 14 }}>Под заказ</div>
+                  <div className="muted" style={{ fontSize: 14 }}>{t("app.product_screen.150")}</div>
                 )}
                 {product.description ? (
                   <p style={{ color: "var(--text)", fontSize: 15, lineHeight: 1.55, margin: 0 }}>
@@ -335,7 +336,7 @@ function Body({
                   </p>
                 ) : null}
                 <div className="row row--between" style={{ paddingTop: 8 }}>
-                  <span style={{ fontWeight: 600 }}>Количество</span>
+                  <span style={{ fontWeight: 600 }}>{t("app.stepper.41")}</span>
                   <Stepper value={qty} onChange={setQty} min={1} max={product.stock ?? 999} />
                 </div>
               </>
@@ -348,7 +349,7 @@ function Body({
                 ) : null}
                 <div className="card stack" style={{ padding: 12, gap: 10 }}>
                   <div className="section-title" style={{ marginBottom: 0, fontSize: 15 }}>
-                    Фасовка
+                    {t("app.product_screen.151")}
                   </div>
                   {variants.map((v) => {
                     const soldOut = v.stock !== null && v.stock <= 0;
@@ -362,7 +363,7 @@ function Body({
                           <div className="muted" style={{ fontSize: 13 }}>
                             {formatMoney(v.price)}
                             {v.stock !== null
-                              ? soldOut ? " · нет в наличии" : ` · осталось ${v.stock}`
+                              ? soldOut ? t("app.product_screen.152") : t("app.product_screen.153", { "0": v.stock })
                               : ""}
                           </div>
                         </div>
@@ -395,11 +396,11 @@ function Body({
           >
             {hasVariants
               ? pickedCount === 0
-                ? "Выберите фасовку"
-                : `В корзину · ${pickedCount} шт · ${formatMoney(String(pickedTotal))}`
+                ? t("app.product_screen.154")
+                : t("app.product_screen.155", { "0": pickedCount, "1": formatMoney(String(pickedTotal)) })
               : outOfStock
-                ? "Нет в наличии"
-                : `В корзину · ${formatMoney(product.price)}`}
+                ? t("app.product_screen.148")
+                : t("app.product_screen.156", { "0": formatMoney(product.price) })}
           </Button>
         </div>
       </div>

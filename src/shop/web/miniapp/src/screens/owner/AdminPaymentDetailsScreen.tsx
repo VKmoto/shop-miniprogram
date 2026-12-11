@@ -12,6 +12,7 @@ import { ScreenState } from "../../components/ScreenState";
 import { SkeletonList } from "../../components/Skeleton";
 import { EmptyState } from "../../components/EmptyState";
 import type { PaymentDetail } from "../../lib/types";
+import { t } from "../../lib/i18n";
 
 /** Справочник реквизитов: показываем ВСЕ (а не только актуальный) и выбираем ровно
  *  один «актуальный» — он уходит покупателю кнопкой «Отправить реквизиты» в чате. */
@@ -41,16 +42,16 @@ export function AdminPaymentDetailsScreen() {
   };
 
   return (
-    <AdminShell title="Реквизиты оплаты"
-      right={<Button size="sm" icon={<Plus size={18} />} onClick={() => setAdding(true)} style={{ marginRight: 8 }}>Добавить</Button>}>
+    <AdminShell title={t("app.admin_payment_details_screen.275")}
+      right={<Button size="sm" icon={<Plus size={18} />} onClick={() => setAdding(true)} style={{ marginRight: 8 }}>{t("app.admin_categories_screen.194")}</Button>}>
       <ScreenState loading={loading} error={error} data={data} reload={reload}
         skeleton={<SkeletonList count={2} />}
         isEmpty={(list) => list.length === 0}
-        empty={() => <EmptyState title="Реквизитов нет" description="Добавьте карту или кошелёк — потом выберите актуальный." />}
+        empty={() => <EmptyState title={t("app.admin_payment_details_screen.276")} description={t("app.admin_payment_details_screen.277")} />}
         content={(list) => (
           <div className="stack" style={{ gap: 12 }}>
             <div className="muted" style={{ fontSize: 13 }}>
-              Актуальный реквизит отправляется покупателю в чате. Он может быть только один.
+              {t("app.admin_payment_details_screen.278")}
             </div>
             <div className="card" style={{ overflow: "hidden" }}>
               {list.map((d, idx) => (
@@ -59,7 +60,7 @@ export function AdminPaymentDetailsScreen() {
                     style={{ borderRadius: 0 }}
                     left={
                       d.is_active ? (
-                        <CheckCircle size={22} weight="fill" color="var(--success)" aria-label="Актуальный" />
+                        <CheckCircle size={22} weight="fill" color="var(--success)" aria-label={t("app.admin_payment_details_screen.279")} />
                       ) : (
                         <Circle size={22} weight="regular" color="var(--border)" aria-hidden />
                       )
@@ -68,16 +69,16 @@ export function AdminPaymentDetailsScreen() {
                       <div className="row" style={{ gap: 4 }}>
                         {d.is_active ? (
                           <span style={{ color: "var(--success)", fontWeight: 700, fontSize: 13, paddingRight: 6 }}>
-                            Актуальный
+                            {t("app.admin_payment_details_screen.279")}
                           </span>
                         ) : (
-                          <button type="button" aria-label={`Сделать ${d.label || d.value} актуальным`} className="pressable"
+                          <button type="button" aria-label={t("app.admin_payment_details_screen.280", { "0": d.label || d.value })} className="pressable"
                             onClick={() => void activate(d)}
                             style={{ minWidth: 44, minHeight: 44, padding: "0 10px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--primary)", cursor: "pointer", fontWeight: 600 }}>
-                            Сделать актуальным
+                            {t("app.admin_payment_details_screen.281")}
                           </button>
                         )}
-                        <button type="button" aria-label="Удалить" className="pressable"
+                        <button type="button" aria-label={t("app.admin_payment_details_screen.282")} className="pressable"
                           onClick={() => void remove(d)}
                           style={{ width: 44, height: 44, border: 0, background: "transparent", color: "var(--danger)", cursor: "pointer" }}>
                           <Trash size={20} />
@@ -103,15 +104,15 @@ function Add({ onClose, onCreated }: { onClose: () => void; onCreated: () => voi
     if (label.trim().length < 2 || value.trim().length < 2 || busy) return;
     setBusy(true);
     try { await api.ownerCreatePaymentDetail({ label: label.trim(), value: value.trim() }); hapticNotify("success"); onCreated(); }
-    catch (e) { hapticNotify("error"); alert(e instanceof Error ? e.message : "Ошибка"); }
+    catch (e) { hapticNotify("error"); alert(e instanceof Error ? e.message : t("app.errors.55")); }
     finally { setBusy(false); }
   };
   return (
-    <Modal open onClose={onClose} title="Новый реквизит">
+    <Modal open onClose={onClose} title={t("app.admin_payment_details_screen.283")}>
       <div className="stack" style={{ gap: 12 }}>
-        <Field label="Подпись" required value={label} onChange={setLabel} placeholder="Карта / Сбер" />
-        <Field label="Значение" required value={value} onChange={setValue} placeholder="2202 …" />
-        <Button block disabled={busy} loading={busy} onClick={() => void submit()}>Добавить</Button>
+        <Field label={t("app.admin_payment_details_screen.284")} required value={label} onChange={setLabel} placeholder={t("app.admin_payment_details_screen.285")} />
+        <Field label={t("app.admin_payment_details_screen.286")} required value={value} onChange={setValue} placeholder="2202 …" />
+        <Button block disabled={busy} loading={busy} onClick={() => void submit()}>{t("app.admin_categories_screen.194")}</Button>
       </div>
     </Modal>
   );

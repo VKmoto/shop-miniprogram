@@ -1,4 +1,5 @@
 import { ApiRequestError } from "./api";
+import { t } from "./i18n";
 
 export interface FriendlyError {
   title: string;
@@ -11,17 +12,17 @@ export function describeError(err: unknown): FriendlyError {
   if (err instanceof ApiRequestError) {
     if (err.status === 401) {
       return {
-        title: "Нужно открыть из мессенджера",
+        title: t("app.api.45"),
         message:
-          "Приложение работает внутри Telegram или MAX. Откройте его через кнопку бота.",
+          t("app.errors.54"),
         fatal: true,
       };
     }
-    return { title: "Ошибка", message: err.message, fatal: false };
+    return { title: t("app.errors.55"), message: err.message, fatal: false };
   }
   return {
-    title: "Нет связи",
-    message: "Похоже, пропал интернет. Проверьте соединение и попробуйте снова.",
+    title: t("app.errors.56"),
+    message: t("app.errors.57"),
     fatal: false,
   };
 }

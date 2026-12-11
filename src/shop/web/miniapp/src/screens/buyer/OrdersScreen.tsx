@@ -11,6 +11,7 @@ import { ScreenState } from "../../components/ScreenState";
 import { EmptyState } from "../../components/EmptyState";
 import { Button } from "../../components/Button";
 import type { OrderSummary } from "../../lib/types";
+import { t } from "../../lib/i18n";
 
 export function OrdersScreen() {
   const router = useRouter();
@@ -18,7 +19,7 @@ export function OrdersScreen() {
 
   return (
     <div className="screen screen--with-nav">
-      <TopBar title="Мои заказы" />
+      <TopBar title={t("app.orders_screen.139")} />
       <div className="screen__inner" style={{ paddingTop: 12 }}>
         <ScreenState
           loading={loading}
@@ -29,10 +30,10 @@ export function OrdersScreen() {
           empty={() => (
             <EmptyState
               icon={<Receipt size={40} weight="duotone" />}
-              title="Заказов пока нет"
-              description="Оформите первый заказ в каталоге."
+              title={t("app.orders_screen.140")}
+              description={t("app.orders_screen.141")}
               action={
-                <Button onClick={() => router.navigate("/catalog")}>В каталог</Button>
+                <Button onClick={() => router.navigate("/catalog")}>{t("app.cart_screen.97")}</Button>
               }
             />
           )}
@@ -67,8 +68,8 @@ function OrderRow({
   return (
     <ListRow
       onClick={onOpen}
-      title={`Заказ №${orderNo(order.number)}`}
-      subtitle={`${order.items.length} поз. · ${formatRelative(order.last_activity_at)}`}
+      title={t("app.data.72", { "0": orderNo(order.number) })}
+      subtitle={t("app.orders_screen.142", { "0": order.items.length, "1": formatRelative(order.last_activity_at) })}
       style={{
         borderBottom: last ? "none" : "1px solid var(--border)",
         borderRadius: 0,

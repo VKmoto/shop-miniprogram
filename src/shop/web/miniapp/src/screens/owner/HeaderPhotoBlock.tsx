@@ -5,6 +5,7 @@ import { hapticNotify } from "../../lib/host";
 import { showToast } from "../../lib/toast";
 import { useHeaderPhoto } from "../../state/header";
 import { Button } from "../../components/Button";
+import { t } from "../../lib/i18n";
 
 /** Блок «Фото шапки»: владелица сама меняет фотографию, которая стоит
     в верхней части каждой страницы магазина.
@@ -23,10 +24,10 @@ export function HeaderPhotoBlock() {
       await api.ownerSetHeaderPhoto(file);
       await refresh();
       hapticNotify("success");
-      showToast("Фото шапки обновлено");
+      showToast(t("app.header_photo_block.400"));
     } catch (e) {
       hapticNotify("error");
-      showToast(e instanceof Error ? e.message : "Не удалось загрузить фото");
+      showToast(e instanceof Error ? e.message : t("app.header_photo_block.401"));
     } finally {
       setBusy(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -39,10 +40,10 @@ export function HeaderPhotoBlock() {
       await api.ownerResetHeaderPhoto();
       await refresh();
       hapticNotify("success");
-      showToast("Вернули стандартное фото");
+      showToast(t("app.header_photo_block.402"));
     } catch (e) {
       hapticNotify("error");
-      showToast(e instanceof Error ? e.message : "Не удалось вернуть фото");
+      showToast(e instanceof Error ? e.message : t("app.header_photo_block.403"));
     } finally {
       setBusy(false);
     }
@@ -52,10 +53,10 @@ export function HeaderPhotoBlock() {
     <div className="card stack" style={{ padding: 14, gap: 10 }}>
       <div className="row" style={{ gap: 8, alignItems: "center" }}>
         <Camera size={18} weight="duotone" color="var(--brand-leaf)" />
-        <div className="section-title" style={{ marginBottom: 0 }}>Фото шапки</div>
+        <div className="section-title" style={{ marginBottom: 0 }}>{t("app.header_photo_block.404")}</div>
       </div>
       <div className="muted" style={{ fontSize: 13, marginTop: -4 }}>
-        Это фотография в верхней части каждой страницы магазина.
+        {t("app.header_photo_block.405")}
       </div>
 
       <div
@@ -70,7 +71,7 @@ export function HeaderPhotoBlock() {
         {url ? (
           <img
             src={url}
-            alt="Фото шапки"
+            alt={t("app.header_photo_block.404")}
             style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "center 38%" }}
           />
         ) : (
@@ -82,7 +83,7 @@ export function HeaderPhotoBlock() {
               fontSize: 13, textAlign: "center", padding: 12,
             }}
           >
-            Стоит стандартное фото магазина
+            {t("app.header_photo_block.406")}
           </div>
         )}
         <div
@@ -99,12 +100,12 @@ export function HeaderPhotoBlock() {
             textShadow: "0 1px 6px rgba(0,0,0,.6)",
           }}
         >
-          Каталог
+          {t("app.bottom_nav.5")}
         </span>
       </div>
 
       {busy ? (
-        <div className="muted" style={{ fontSize: 13 }}>Загружаем фото…</div>
+        <div className="muted" style={{ fontSize: 13 }}>{t("app.header_photo_block.407")}</div>
       ) : null}
 
       <div className="row" style={{ gap: 8 }}>
@@ -115,7 +116,7 @@ export function HeaderPhotoBlock() {
           icon={<Camera size={18} weight="bold" />}
           onClick={() => fileRef.current?.click()}
         >
-          Заменить фото
+          {t("app.header_photo_block.408")}
         </Button>
         {url ? (
           <Button
@@ -124,7 +125,7 @@ export function HeaderPhotoBlock() {
             icon={<ArrowCounterClockwise size={18} weight="bold" />}
             onClick={() => void reset()}
           >
-            Стандартное
+            {t("app.header_photo_block.409")}
           </Button>
         ) : null}
       </div>

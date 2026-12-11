@@ -3,6 +3,7 @@ import { ClipboardText, ShieldCheck } from "@phosphor-icons/react";
 import { api } from "../lib/api";
 import { Button } from "../components/Button";
 import { Field } from "../components/Field";
+import { t } from "../lib/i18n";
 
 /** Вход в браузерную версию магазина.
 
@@ -46,7 +47,7 @@ export function LoginScreen({ onLogged }: { onLogged: () => void }) {
         .webAuth(user)
         .then(() => onLogged())
         .catch((e: unknown) => {
-          setError(e instanceof Error ? e.message : "Не удалось войти");
+          setError(e instanceof Error ? e.message : t("app.login_screen.161"));
           setBusy(false);
         });
     };
@@ -75,7 +76,7 @@ export function LoginScreen({ onLogged }: { onLogged: () => void }) {
       await api.webAuthCode(code.trim());
       onLogged();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Код не подошёл");
+      setError(e instanceof Error ? e.message : t("app.login_screen.162"));
       setBusy(false);
     }
   }, [busy, code, codeOk, onLogged]);
@@ -87,12 +88,12 @@ export function LoginScreen({ onLogged }: { onLogged: () => void }) {
       const text = await navigator.clipboard.readText();
       const digits = (text.match(/\d{6}/) ?? [""])[0];
       if (!digits) {
-        setNotice("В буфере нет кода — нажмите «Скопировать код» в боте.");
+        setNotice(t("app.login_screen.163"));
         return;
       }
       setCode(digits);
     } catch {
-      setNotice("Браузер не дал доступ к буферу — введите шесть цифр вручную.");
+      setNotice(t("app.login_screen.164"));
     }
   }, []);
 
@@ -125,22 +126,22 @@ export function LoginScreen({ onLogged }: { onLogged: () => void }) {
           >
             <ShieldCheck size={34} weight="duotone" />
           </div>
-          <h1 style={{ fontSize: 24, fontWeight: 800, margin: "0 0 8px" }}>Магазин RawFerma</h1>
+          <h1 style={{ fontSize: 24, fontWeight: 800, margin: "0 0 8px" }}>{t("app.login_screen.165")}</h1>
           <p className="muted" style={{ margin: 0, fontSize: 15, lineHeight: 1.45 }}>
-            Войдите по коду из бота — без пароля и почты.
+            {t("app.login_screen.166")}
           </p>
         </div>
 
         <div className="card stack" style={{ padding: 16, gap: 12 }}>
           <Field
-            label="Код из бота"
+            label={t("app.login_screen.167")}
             required
             value={code}
             onChange={(v) => setCode(v.replace(/\D/g, "").slice(0, 6))}
             inputMode="numeric"
-            placeholder="Шесть цифр, например 123456"
-            hint="Код присылает бот MAX по кнопке «Войти с компьютера»"
-            error={code.length > 0 && !codeOk ? "Нужно ровно 6 цифр" : undefined}
+            placeholder={t("app.login_screen.168")}
+            hint={t("app.login_screen.169")}
+            error={code.length > 0 && !codeOk ? t("app.login_screen.170") : undefined}
           />
           <div className="row" style={{ gap: 8 }}>
             <div style={{ flex: 1 }}>
@@ -150,7 +151,7 @@ export function LoginScreen({ onLogged }: { onLogged: () => void }) {
                 icon={<ClipboardText size={18} weight="duotone" />}
                 onClick={() => void pasteFromClipboard()}
               >
-                Вставить
+                {t("app.login_screen.171")}
               </Button>
             </div>
             <div style={{ flex: 1 }}>
@@ -160,7 +161,7 @@ export function LoginScreen({ onLogged }: { onLogged: () => void }) {
                 loading={busy}
                 onClick={() => void submit()}
               >
-                Войти
+                {t("app.login_screen.172")}
               </Button>
             </div>
           </div>
@@ -177,15 +178,15 @@ export function LoginScreen({ onLogged }: { onLogged: () => void }) {
         </div>
 
         <div className="muted" style={{ fontSize: 13, lineHeight: 1.5, marginTop: 14 }}>
-          1. Откройте бота в MAX и нажмите «Войти с компьютера».<br />
-          2. В полученном сообщении нажмите «Скопировать код».<br />
-          3. Вернитесь сюда, нажмите «Вставить» и «Войти».
+          {t("app.login_screen.173")}<br />
+          {t("app.login_screen.174")}<br />
+          {t("app.login_screen.175")}
         </div>
 
         {cfg?.ready ? (
           <div style={{ marginTop: 22 }}>
             <div className="muted" style={{ fontSize: 13, textAlign: "center", marginBottom: 8 }}>
-              Или войдите через Telegram
+              {t("app.login_screen.176")}
             </div>
             <div
               ref={holder}
@@ -193,7 +194,7 @@ export function LoginScreen({ onLogged }: { onLogged: () => void }) {
             />
             {!widgetOk ? (
               <div className="muted" style={{ fontSize: 12, textAlign: "center", marginTop: 6 }}>
-                Кнопка Telegram не загрузилась (telegram.org недоступен) — используйте код из бота.
+                {t("app.login_screen.177")}
               </div>
             ) : null}
           </div>

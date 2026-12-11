@@ -12,15 +12,16 @@ import { ScreenState } from "../../components/ScreenState";
 import { SkeletonList } from "../../components/Skeleton";
 import { EmptyState } from "../../components/EmptyState";
 import type { OrderStatus } from "../../lib/types";
+import { t } from "../../lib/i18n";
 
 const FILTERS: { value: OrderStatus | "all"; label: string }[] = [
-  { value: "all", label: "Все" },
-  { value: "new", label: "Новые" },
-  { value: "approved", label: "Принятые" },
-  { value: "assembling", label: "Сборка" },
-  { value: "shipped", label: "Отправл." },
-  { value: "completed", label: "Готовы" },
-  { value: "cancelled", label: "Отмен." },
+  { value: "all", label: t("app.catalog_screen.107") },
+  { value: "new", label: t("app.admin_orders_screen.262") },
+  { value: "approved", label: t("app.admin_orders_screen.263") },
+  { value: "assembling", label: t("app.admin_orders_screen.264") },
+  { value: "shipped", label: t("app.admin_orders_screen.265") },
+  { value: "completed", label: t("app.admin_orders_screen.266") },
+  { value: "cancelled", label: t("app.admin_orders_screen.267") },
 ];
 
 export function AdminOrdersScreen() {
@@ -37,7 +38,7 @@ export function AdminOrdersScreen() {
   const chips = useMemo(() => FILTERS, []);
 
   return (
-    <AdminShell title="Заказы">
+    <AdminShell title={t("app.bottom_nav.7")}>
       <div className="stack" style={{ gap: 12 }}>
         <div style={{ position: "relative" }}>
           <span style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)" }}>
@@ -47,8 +48,8 @@ export function AdminOrdersScreen() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             inputMode="search"
-            placeholder="Поиск: имя, телефон, № заказа"
-            aria-label="Поиск заказов"
+            placeholder={t("app.admin_orders_screen.268")}
+            aria-label={t("app.admin_orders_screen.269")}
             style={{ width: "100%", minHeight: 48, padding: "12px 12px 12px 42px", fontSize: 16, borderRadius: "var(--radius)", border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)" }}
           />
         </div>
@@ -70,15 +71,15 @@ export function AdminOrdersScreen() {
           reload={reload}
           skeleton={<SkeletonList count={4} />}
           isEmpty={(d) => d.orders.length === 0}
-          empty={() => <EmptyState title="Заказов нет" description="Измените фильтр или поиск." />}
+          empty={() => <EmptyState title={t("app.admin_orders_screen.270")} description={t("app.admin_orders_screen.271")} />}
           content={(d) => (
             <div className="card" style={{ overflow: "hidden" }}>
               {d.orders.map((o, idx) => (
                 <ListRow
                   key={o.number}
                   onClick={() => router.navigate(`/admin/order/${encodeURIComponent(o.number)}`)}
-                  title={`${o.customer_name || "Клиент"} · №${orderNo(o.number)}`}
-                  subtitle={`${formatMoney(o.total)} · ${formatRelative(o.last_activity_at)}${o.checklist_total ? ` · чек-лист ${o.checklist_done}/${o.checklist_total}` : ""}`}
+                  title={t("app.admin_orders_screen.272", { "0": o.customer_name || t("app.admin_order_detail_screen.241"), "1": orderNo(o.number) })}
+                  subtitle={t("app.admin_orders_screen.273", { "0": formatMoney(o.total), "1": formatRelative(o.last_activity_at), "2": o.checklist_total ? t("app.admin_orders_screen.274", { "0": o.checklist_done, "1": o.checklist_total }) : "" })}
                   right={<OrderStatusPill status={o.status} label={o.status_label} />}
                   style={{ borderBottom: idx === d.orders.length - 1 ? "none" : "1px solid var(--border)", borderRadius: 0 }}
                 />

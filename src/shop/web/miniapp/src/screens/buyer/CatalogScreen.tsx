@@ -12,6 +12,7 @@ import { EmptyState } from "../../components/EmptyState";
 import { SkeletonList } from "../../components/Skeleton";
 import { hapticNotify } from "../../lib/host";
 import type { CatalogProduct, Category } from "../../lib/types";
+import { t } from "../../lib/i18n";
 
 const PAGE_SIZE = 12;
 
@@ -70,7 +71,7 @@ export function CatalogScreen() {
       setHasMore(Boolean(res.has_more));
     } catch (e) {
       if (mySeq === seqRef.current) {
-        setError(e instanceof Error ? e.message : "Не удалось загрузить каталог");
+        setError(e instanceof Error ? e.message : t("app.catalog_screen.103"));
       }
     } finally {
       if (mySeq === seqRef.current) setLoading(false);
@@ -123,7 +124,7 @@ export function CatalogScreen() {
 
   return (
     <div className="screen screen--with-nav">
-      <TopBar title="Каталог" />
+      <TopBar title={t("app.bottom_nav.5")} />
       <div className="screen__inner stack" style={{ gap: 16, paddingTop: 12 }}>
         <div style={{ position: "relative" }}>
           <span
@@ -142,8 +143,8 @@ export function CatalogScreen() {
             inputMode="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Поиск: мёд, чай, пастила…"
-            aria-label="Поиск по каталогу"
+            placeholder={t("app.catalog_screen.104")}
+            aria-label={t("app.catalog_screen.105")}
             style={{
               width: "100%",
               minHeight: 48,
@@ -159,7 +160,7 @@ export function CatalogScreen() {
             <button
               type="button"
               onClick={() => setQuery("")}
-              aria-label="Очистить"
+              aria-label={t("app.catalog_screen.106")}
               className="pressable"
               style={{
                 position: "absolute",
@@ -185,7 +186,7 @@ export function CatalogScreen() {
             style={{ gap: 8, overflowX: "auto", paddingBottom: 4, WebkitOverflowScrolling: "touch" }}
           >
             <Chip active={activeCategory === null} onClick={() => setActiveCategory(null)}>
-              Все
+              {t("app.catalog_screen.107")}
             </Chip>
             {allCategories.map((c) => (
               <Chip
@@ -202,7 +203,7 @@ export function CatalogScreen() {
 
         <ScreenState
           loading={loading}
-          error={error ? { title: "Ошибка", message: error } : null}
+          error={error ? { title: t("app.errors.55"), message: error } : null}
           data={products}
           reload={() => setNonce((n) => n + 1)}
           skeleton={<SkeletonList count={6} />}
@@ -210,8 +211,8 @@ export function CatalogScreen() {
           empty={() => (
             <EmptyState
               icon={<MagnifyingGlass size={36} weight="duotone" />}
-              title="Ничего не нашлось"
-              description="Попробуйте другие слова или сбросьте фильтр."
+              title={t("app.catalog_screen.108")}
+              description={t("app.catalog_screen.109")}
             />
           )}
           content={() => (
@@ -235,7 +236,7 @@ export function CatalogScreen() {
               <div ref={sentinelRef} style={{ height: 1 }} />
               {loadingMore ? (
                 <div className="muted" style={{ textAlign: "center", padding: "12px 0", fontSize: 13 }}>
-                  Загружаем ещё…
+                  {t("app.catalog_screen.110")}
                 </div>
               ) : null}
             </>

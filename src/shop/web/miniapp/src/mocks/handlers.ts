@@ -4,17 +4,18 @@ import {
   recalcCart, removeFromCart, setCart, state, STATUS_LABELS, summaryOf,
 } from "./data";
 import type { OrderStatus } from "../lib/types";
+import { t } from "../lib/i18n";
 
 // Тело ответа ограничено JSON-типами msw: моки отдают только plain-данные.
 type JsonBody = NonNullable<Parameters<typeof HttpResponse.json>[0]>;
 const json = (v: JsonBody, status = 200) => HttpResponse.json(v, { status });
-const notFound = (code = "not_found", message = "Не найдено") => json({ error: { code, message } }, 404);
+const notFound = (code = "not_found", message = t("app.handlers.86")) => json({ error: { code, message } }, 404);
 
 // Buyer "me" toggles role via ?role=buyer for demos; default owner to exercise admin.
 const me = () => {
   const role = new URL(window.location.href).searchParams.get("role") === "buyer" ? "buyer" : "owner";
   state.role = role;
-  return { role, display_name: role === "owner" ? "Владелец" : "Мария", contact_shared: true };
+  return { role, display_name: role === "owner" ? t("app.handlers.87") : t("app.handlers.88"), contact_shared: true };
 };
 
 const timelineFor = (o: (typeof state.orders)[number]) => ({
@@ -30,7 +31,7 @@ export const handlers = [
   http.get("/api/catalog", () => json({ categories: state.categories, products: catalogProducts() })),
   http.get("/api/product/:id", ({ params }) => {
     const p = fullProduct(String(params.id));
-    return p ? json(p) : notFound("product_not_found", "Товар не найден");
+    return p ? json(p) : notFound("product_not_found", t("app.handlers.89"));
   }),
 
   http.get("/api/cart", () => json(recalcCart())),
@@ -54,7 +55,7 @@ export const handlers = [
       const o = state.orders.find((x) => x.number === cached)!;
       return json({ order_number: o.number, total: o.total, total_items: o.items.reduce((s, i) => s + i.qty, 0) });
     }
-    if (!state.cart.length) return json({ error: { code: "empty_cart", message: "Корзина пуста" } }, 400);
+    if (!state.cart.length) return json({ error: { code: "empty_cart", message: t("app.handlers.90") } }, 400);
     const order = createOrder({
       delivery: b.delivery, source: "miniapp", platform: "web",
       customerName: b.delivery.name, customerPhone: b.delivery.phone,
@@ -84,7 +85,7 @@ export const handlers = [
     if (!msgs) return notFound();
     const b = (await request.json()) as { text: string };
     const text = (b.text ?? "").trim();
-    if (!text) return json({ error: { code: "empty_message", message: "Пустое сообщение" } }, 400);
+    if (!text) return json({ error: { code: "empty_message", message: t("app.handlers.91") } }, 400);
     const author: "buyer" | "owner" = state.role === "owner" ? "owner" : "buyer";
     const m = { id: "m-" + Math.random().toString(36).slice(2, 8), author, text, is_system: false, created_at: new Date().toISOString() };
     msgs.push(m);
@@ -100,7 +101,7 @@ export const handlers = [
       encodeURIComponent(
         "<svg xmlns='http://www.w3.org/2000/svg' width='260' height='180'>" +
           "<rect width='100%' height='100%' fill='#EADFCB'/>" +
-          "<text x='50%' y='50%' fill='#8A7A5C' font-size='14' text-anchor='middle'>Фото</text>" +
+          t("app.handlers.92") +
           "</svg>",
       );
     const m = { id: "m-" + Math.random().toString(36).slice(2, 8), author, text: "", is_system: false, created_at: new Date().toISOString(), photo_url: photo };
@@ -111,9 +112,9 @@ export const handlers = [
     const msgs = ensureChat(String(params.number));
     if (!msgs) return notFound();
     const active = state.payment.find((x) => x.is_active);
-    if (!active) return json({ error: { code: "no_payment_details", message: "Нет актуальных реквизитов — добавьте в настройках" } }, 400);
+    if (!active) return json({ error: { code: "no_payment_details", message: t("app.handlers.93") } }, 400);
     const body = active.label ? `${active.label}\n${active.value}` : active.value;
-    const m = { id: "m-" + Math.random().toString(36).slice(2, 8), author: "owner" as const, text: `Реквизиты для оплаты:\n${body}`, is_system: false, created_at: new Date().toISOString() };
+    const m = { id: "m-" + Math.random().toString(36).slice(2, 8), author: "owner" as const, text: t("app.handlers.94", { "0": body }), is_system: false, created_at: new Date().toISOString() };
     msgs.push(m);
     return json(m);
   }),
@@ -128,7 +129,7 @@ export const handlers = [
     }
     return json({
       orders_by_status: by, revenue_total: centsToStr(cents), revenue_period: centsToStr(cents),
-      top_products: [{ title: "Мёд гречишный", qty: 24, unit: "шт" }, { title: "Шоколад горький", qty: 18, unit: "шт" }],
+      top_products: [{ title: t("app.data.74"), qty: 24, unit: t("app.handlers.95") }, { title: t("app.data.82"), qty: 18, unit: t("app.handlers.95") }],
       repeat_customers: 4, total_customers: 12,
       by_source: { telegram: 5, max: 3, miniapp: 2, phone: 1, other: 1 },
     });

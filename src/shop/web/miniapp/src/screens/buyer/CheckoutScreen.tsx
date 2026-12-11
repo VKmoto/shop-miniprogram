@@ -10,6 +10,7 @@ import { Button } from "../../components/Button";
 import { Field } from "../../components/Field";
 import type { DeliveryOption, DeliveryPoint } from "../../lib/types";
 import { DeliveryPointPicker } from "../../components/DeliveryPointPicker";
+import { t } from "../../lib/i18n";
 
 /** Варианты, у которых покупатель выбирает пункт выдачи кнопками. */
 const POINT_KINDS = new Set(["pochta", "cdek", "fivepost"]);
@@ -25,9 +26,9 @@ interface FormState {
 const initialForm: FormState = { name: "", phone: "", address: "", comment: "" };
 
 const validators: Record<keyof FormState, (v: string) => string | null> = {
-  name: (v) => (v.trim().length < 2 ? "Укажите имя (минимум 2 символа)" : null),
-  phone: (v) => (v.replace(/\D/g, "").length < 10 ? "Укажите телефон полностью" : null),
-  address: (v) => (v.trim().length < 5 ? "Укажите адрес доставки" : null),
+  name: (v) => (v.trim().length < 2 ? t("app.checkout_screen.111") : null),
+  phone: (v) => (v.replace(/\D/g, "").length < 10 ? t("app.checkout_screen.112") : null),
+  address: (v) => (v.trim().length < 5 ? t("app.checkout_screen.113") : null),
   comment: () => null,
 };
 
@@ -122,7 +123,7 @@ export function CheckoutScreen() {
             pointMode && selectedPoint
               ? selectedPoint.address
               : pickupMode
-                ? "Самовывоз"
+                ? t("app.data.70")
                 : form.address.trim(),
           comment: form.comment.trim(),
           option_id: optionId,
@@ -135,7 +136,7 @@ export function CheckoutScreen() {
       router.navigate(`/order/${encodeURIComponent(res.order_number)}`, { replace: true });
     } catch (err) {
       hapticNotify("error");
-      setSubmitError(err instanceof Error ? err.message : "Не удалось отправить заказ");
+      setSubmitError(err instanceof Error ? err.message : t("app.checkout_screen.114"));
       // A 4xx (e.g. out of stock) means the attempt was rejected — but we keep the
       // SAME attempt_id: the backend keys idempotency per attempt, so re-submitting
       // the identical payload is safe; a corrected payload is a new logical order and
@@ -153,12 +154,12 @@ export function CheckoutScreen() {
   if (cart.items.length === 0 && !submitting) {
     return (
       <div className="screen">
-        <TopBar title="Оформление" back />
+        <TopBar title={t("app.checkout_screen.115")} back />
         <div className="screen__inner" style={{ paddingTop: 40, textAlign: "center" }}>
-          <p className="muted">Корзина пуста. Сначала добавьте товары.</p>
+          <p className="muted">{t("app.checkout_screen.116")}</p>
           <div style={{ marginTop: 16 }}>
             <Button variant="secondary" onClick={() => router.navigate("/catalog")}>
-              В каталог
+              {t("app.cart_screen.97")}
             </Button>
           </div>
         </div>
@@ -168,7 +169,7 @@ export function CheckoutScreen() {
 
   return (
     <div className="screen" style={{ paddingBottom: "calc(var(--safe-bottom) + 96px)" }}>
-      <TopBar title="Оформление" back />
+      <TopBar title={t("app.checkout_screen.115")} back />
       <form
         className="screen__inner stack"
         style={{ gap: 16, paddingTop: 12 }}
@@ -177,17 +178,17 @@ export function CheckoutScreen() {
       >
         <div className="card stack" style={{ padding: 14, gap: 12 }}>
           <Field
-            label="Имя"
+            label={t("app.checkout_screen.117")}
             required
             value={form.name}
             onChange={set("name")}
             autoComplete="name"
             error={fieldError("name")}
             validate={validators.name}
-            placeholder="Как к вам обращаться"
+            placeholder={t("app.checkout_screen.118")}
           />
           <Field
-            label="Телефон"
+            label={t("app.checkout_screen.119")}
             required
             value={form.phone}
             onChange={set("phone")}
@@ -198,8 +199,8 @@ export function CheckoutScreen() {
             placeholder="+7 900 000-00-00"
           />
           <Field
-            label="Комментарий"
-            hint="Например: подъезд, домофон, удобное время"
+            label={t("app.checkout_screen.120")}
+            hint={t("app.checkout_screen.121")}
             value={form.comment}
             onChange={set("comment")}
             multiline
@@ -208,7 +209,7 @@ export function CheckoutScreen() {
 
         <div className="card stack" style={{ padding: 14, gap: 8 }}>
           <div className="section-title" style={{ marginBottom: 4 }}>
-            Способ доставки
+            {t("app.checkout_screen.122")}
           </div>
           {options.map((opt) => {
             const activeOpt = optionId === opt.id;
@@ -266,9 +267,9 @@ export function CheckoutScreen() {
               cursor: "pointer",
             }}
           >
-            <div style={{ fontWeight: 600 }}>Другое</div>
+            <div style={{ fontWeight: 600 }}>{t("app.checkout_screen.123")}</div>
             <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
-              Ни один вариант не подходит — опишу адрес словами
+              {t("app.checkout_screen.124")}
             </div>
           </button>
 
@@ -277,7 +278,7 @@ export function CheckoutScreen() {
           {needsAddress ? (
             <div style={{ borderTop: "1px solid var(--border)", marginTop: 4, paddingTop: 12 }}>
               <Field
-                label={isOther ? "Куда доставить (своими словами)" : "Адрес доставки"}
+                label={isOther ? t("app.checkout_screen.125") : t("app.checkout_screen.126")}
                 required
                 multiline={isOther}
                 value={form.address}
@@ -287,10 +288,10 @@ export function CheckoutScreen() {
                 validate={validators.address}
                 placeholder={
                   isOther
-                    ? "Например: забрать у метро N либо привезти на работу в кабинет …"
-                    : "Город, улица, дом, квартира"
+                    ? t("app.checkout_screen.127")
+                    : t("app.checkout_screen.128")
                 }
-                hint={isOther ? "Продавец увидит это в карточке заказа и уточнит в чате" : undefined}
+                hint={isOther ? t("app.checkout_screen.129") : undefined}
               />
             </div>
           ) : null}
@@ -300,7 +301,7 @@ export function CheckoutScreen() {
               className="muted"
               style={{ borderTop: "1px solid var(--border)", marginTop: 4, paddingTop: 12, fontSize: 13 }}
             >
-              Адрес и удобное время самовывоза согласуете с продавцом в чате заказа.
+              {t("app.checkout_screen.130")}
             </div>
           ) : null}
 
@@ -336,7 +337,7 @@ export function CheckoutScreen() {
         <div className="sticky-cta">
           <div className="sticky-cta__inner stack" style={{ gap: 8 }}>
             <div className="row row--between">
-              <span className="muted">К оплате · {cart.items_count} шт</span>
+              <span className="muted">{t("app.checkout_screen.131")} {cart.items_count} {t("app.handlers.95")}</span>
               <span className="price" style={{ fontSize: 20 }}>
                 {formatMoney(cart.total)}
               </span>
@@ -349,7 +350,7 @@ export function CheckoutScreen() {
               loading={submitting}
               icon={<CheckCircle size={20} weight="bold" />}
             >
-              Отправить заказ
+              {t("app.checkout_screen.132")}
             </Button>
           </div>
         </div>

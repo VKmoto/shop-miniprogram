@@ -4,6 +4,7 @@ import { formatMoney } from "../lib/format";
 import { hapticImpact } from "../lib/host";
 import { api } from "../lib/api";
 import type { CatalogProduct } from "../lib/types";
+import { t } from "../lib/i18n";
 
 interface ProductCardProps {
   product: CatalogProduct;
@@ -143,7 +144,7 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
           onOpen(product.id);
         }}
         className="pressable"
-        aria-label={`Открыть ${product.title}`}
+        aria-label={t("app.product_card.38", { "0": product.title })}
         style={{
           border: 0,
           background: "var(--surface-2)",
@@ -285,7 +286,7 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
         </button>
         <div className="row row--between" style={{ marginTop: "auto" }}>
           <span className="price" style={{ fontSize: 15 }}>
-            {product.has_variants ? `от ${formatMoney(product.price)}` : formatMoney(product.price)}
+            {product.has_variants ? t("app.product_card.39", { "0": formatMoney(product.price) }) : formatMoney(product.price)}
           </span>
           <button
             type="button"
@@ -295,7 +296,7 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
               hapticImpact("light");
               onAdd(product.id);
             }}
-            aria-label={`В корзину: ${product.title}`}
+            aria-label={t("app.product_card.40", { "0": product.title })}
             style={{
               width: 44,
               height: 44,

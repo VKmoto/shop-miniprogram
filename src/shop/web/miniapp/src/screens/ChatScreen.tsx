@@ -1,6 +1,7 @@
 import { orderNo } from "../lib/format";
 import { ChatThread } from "../components/ChatThread";
 import { TopBar } from "../components/TopBar";
+import { t } from "../lib/i18n";
 
 /** Отдельный экран чата заказа — для обеих сторон.
 
@@ -11,7 +12,7 @@ import { TopBar } from "../components/TopBar";
 export function ChatScreen({ number, me }: { number: string; me: "buyer" | "owner" }) {
   return (
     <div className="screen screen--chat">
-      <TopBar title={`Чат по заказу №${orderNo(number)}`} back />
+      <TopBar title={t("app.chat_screen.160", { "0": orderNo(number) })} back />
       <div
         className="screen__inner"
         style={{

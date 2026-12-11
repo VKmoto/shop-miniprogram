@@ -16,6 +16,7 @@ import { Stepper } from "../../components/Stepper";
 import { AddItemModal } from "./AddItemModal";
 import { useRouter } from "../../router";
 import type { OrderStatus, OwnerOrderFull } from "../../lib/types";
+import { t } from "../../lib/i18n";
 
 /** Маленькая кнопка «−/+» в строке состава заказа. */
 const stepBtnStyle: CSSProperties = {
@@ -45,12 +46,12 @@ const TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
 };
 
 const NEXT_LABEL: Record<OrderStatus, string> = {
-  new: "Принять",
-  approved: "Собрать",
-  assembling: "Отправить",
-  shipped: "Завершить",
-  completed: "Завершён",
-  cancelled: "Отменён",
+  new: t("app.admin_order_detail_screen.237"),
+  approved: t("app.admin_order_detail_screen.238"),
+  assembling: t("app.chat_thread.18"),
+  shipped: t("app.admin_order_detail_screen.239"),
+  completed: t("app.order_status_pill.36"),
+  cancelled: t("app.order_status_pill.37"),
 };
 
 export function AdminOrderDetailScreen({ number }: { number: string }) {
@@ -60,14 +61,14 @@ export function AdminOrderDetailScreen({ number }: { number: string }) {
   );
 
   return (
-    <AdminShell title={`Заказ №${orderNo(number)}`} back>
+    <AdminShell title={t("app.data.72", { "0": orderNo(number) })} back>
       <ScreenState
         loading={loading}
         error={error}
         data={data}
         reload={reload}
         skeleton={<SkeletonText lines={8} />}
-        empty={() => <div className="muted">Заказ не найден</div>}
+        empty={() => <div className="muted">{t("app.order_detail_screen.133")}</div>}
         content={(order) => <Body order={order} onReload={reload} />}
       />
     </AdminShell>
@@ -183,12 +184,12 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
           <span className="price" style={{ fontSize: 20 }}>{formatMoney(order.total)}</span>
         </div>
         <div className="muted" style={{ fontSize: 13, marginTop: 8 }}>
-          Создан {formatDateTime(order.created_at)}
+          {t("app.admin_order_detail_screen.240")} {formatDateTime(order.created_at)}
         </div>
       </div>
 
       <div className="card stack" style={{ padding: 16, gap: 10 }}>
-        <div className="section-title" style={{ marginBottom: 0 }}>Клиент</div>
+        <div className="section-title" style={{ marginBottom: 0 }}>{t("app.admin_order_detail_screen.241")}</div>
         <div><b>{order.customer_name}</b></div>
         {order.customer_phone ? (
           <a href={`tel:${order.customer_phone}`} className="row" style={{ color: "var(--primary)", fontWeight: 600, textDecoration: "none", gap: 6 }}>
@@ -198,7 +199,7 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
       </div>
 
       <div className="card stack" style={{ padding: 16, gap: 8 }}>
-        <div className="section-title" style={{ marginBottom: 0 }}>Доставка</div>
+        <div className="section-title" style={{ marginBottom: 0 }}>{t("app.admin_order_detail_screen.242")}</div>
         {order.delivery.point ? (
           <>
             {/* ПВЗ выбран покупателем кнопками — показываем службу, название и адрес точки */}
@@ -210,7 +211,7 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
             <div>{order.delivery.point.address}</div>
             {order.delivery.point.work_time ? (
               <div className="muted" style={{ fontSize: 13 }}>
-                Часы: {order.delivery.point.work_time}
+                {t("app.delivery_point_picker.27")} {order.delivery.point.work_time}
               </div>
             ) : null}
           </>
@@ -222,7 +223,7 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
 
       <div className="card stack" style={{ padding: 16, gap: 10 }}>
         <div className="row row--between" style={{ alignItems: "center" }}>
-          <div className="section-title" style={{ marginBottom: 0 }}>Состав</div>
+          <div className="section-title" style={{ marginBottom: 0 }}>{t("app.admin_order_detail_screen.243")}</div>
           {editable ? (
             <button type="button" className="pressable" onClick={() => setAddOpen(true)}
               style={{
@@ -230,7 +231,7 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
                 border: 0, background: "transparent", color: "var(--primary)",
                 fontWeight: 700, fontSize: 13, cursor: "pointer", padding: "6px 2px",
               }}>
-              <Plus size={16} weight="bold" /> Добавить
+              <Plus size={16} weight="bold" /> {t("app.admin_categories_screen.194")}
             </button>
           ) : null}
         </div>
@@ -253,17 +254,17 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
             </div>
             {editable ? (
               <div className="row" style={{ gap: 2, flexShrink: 0 }}>
-                <button type="button" aria-label="Меньше" className="pressable"
+                <button type="button" aria-label={t("app.admin_order_detail_screen.244")} className="pressable"
                   disabled={busy} onClick={() => void changeQty(it.id, it.qty - 1)}
                   style={stepBtnStyle}>
                   −
                 </button>
-                <button type="button" aria-label="Больше" className="pressable"
+                <button type="button" aria-label={t("app.admin_order_detail_screen.245")} className="pressable"
                   disabled={busy} onClick={() => void changeQty(it.id, it.qty + 1)}
                   style={stepBtnStyle}>
                   +
                 </button>
-                <button type="button" aria-label="Убрать позицию" className="pressable"
+                <button type="button" aria-label={t("app.admin_order_detail_screen.246")} className="pressable"
                   disabled={busy} onClick={() => void removeItem(it.id)}
                   style={{ ...stepBtnStyle, color: "var(--danger)" }}>
                   <Trash size={16} weight="bold" />
@@ -278,7 +279,7 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
           icon={<CheckSquare size={18} weight="duotone" />}
           onClick={() => setChecklistOpen(true)}
         >
-          Чек-лист сборки · {doneCount} из {itemsCount}
+          {t("app.admin_order_detail_screen.247")} {doneCount} {t("app.admin_order_detail_screen.248")} {itemsCount}
         </Button>
       </div>
 
@@ -293,13 +294,10 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
       <Modal
         open={checklistOpen}
         onClose={() => setChecklistOpen(false)}
-        title="Чек-лист сборки"
+        title={t("app.admin_order_detail_screen.249")}
       >
         <div className="stack" style={{ gap: 12 }}>
-          <div className="muted" style={{ fontSize: 13 }}>
-            Отметьте собранные позиции. Отметки сохраняются сразу, поэтому окно
-            можно закрыть и вернуться к сборке позже.
-          </div>
+          <div className="muted" style={{ fontSize: 13 }}>{t("app.admin_order_detail_screen.checklist_hint")}          </div>
           {items.map((it) => (
             <label
               key={it.id}
@@ -327,10 +325,10 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
                 block
                 onClick={() => {
                   setChecklistOpen(false);
-                  showToast("Отложено — вернётесь к сборке позже");
+                  showToast(t("app.admin_order_detail_screen.250"));
                 }}
               >
-                Отложить
+                {t("app.admin_order_detail_screen.251")}
               </Button>
             </div>
             <div style={{ flex: 1 }}>
@@ -341,12 +339,12 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
                   hapticNotify("success");
                   showToast(
                     doneCount === itemsCount && itemsCount > 0
-                      ? "Сборка завершена"
-                      : "Чек-лист сохранён",
+                      ? t("app.admin_order_detail_screen.252")
+                      : t("app.admin_order_detail_screen.253"),
                   );
                 }}
               >
-                Готово
+                {t("app.admin_order_detail_screen.254")}
               </Button>
             </div>
           </div>
@@ -357,7 +355,7 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
           и перехватывал свайпы, из-за чего ниже не добраться. */}
       <div className="card stack" style={{ padding: 16, gap: 10 }}>
         <div className="section-title" style={{ marginBottom: 0 }}>
-          Чат с покупателем
+          {t("app.admin_order_detail_screen.255")}
         </div>
         <Button
           variant="secondary"
@@ -365,21 +363,21 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
           icon={<ChatCircleDots size={18} weight="duotone" />}
           onClick={() => navigate(`/admin/order/${encodeURIComponent(order.number)}/chat`)}
         >
-          Открыть чат
+          {t("app.order_detail_screen.137")}
         </Button>
       </div>
 
       <div className="card stack" style={{ padding: 16, gap: 10 }}>
-        <div className="section-title" style={{ marginBottom: 0 }}>Трек-номер</div>
-        <Field label="Трек / номер отправления" value={tracking} onChange={setTracking} placeholder="например 1234567890" />
+        <div className="section-title" style={{ marginBottom: 0 }}>{t("app.admin_order_detail_screen.256")}</div>
+        <Field label={t("app.admin_order_detail_screen.257")} value={tracking} onChange={setTracking} placeholder={t("app.admin_order_detail_screen.258")} />
         <Button variant="secondary" icon={<Truck size={18} />} disabled={busy} onClick={() => void saveTracking()}>
-          Сохранить трек
+          {t("app.admin_order_detail_screen.259")}
         </Button>
       </div>
 
       {TRANSITIONS[order.status].length > 0 ? (
         <div className="card stack" style={{ padding: 16, gap: 10 }}>
-          <div className="section-title" style={{ marginBottom: 0 }}>Действия</div>
+          <div className="section-title" style={{ marginBottom: 0 }}>{t("app.admin_order_detail_screen.260")}</div>
           {TRANSITIONS[order.status].map((to) => (
             <Button
               key={to}
@@ -396,7 +394,7 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
       ) : null}
 
       <div className="card stack" style={{ padding: 16, gap: 8 }}>
-        <div className="section-title" style={{ marginBottom: 0 }}>История</div>
+        <div className="section-title" style={{ marginBottom: 0 }}>{t("app.admin_order_detail_screen.261")}</div>
         {order.history.map((h, i) => (
           <div key={i} style={{ fontSize: 14 }}>
             <b>{h.from_status ?? "—"} → {h.to_status}</b>{" "}

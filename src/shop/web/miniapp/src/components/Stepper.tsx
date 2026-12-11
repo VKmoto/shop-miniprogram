@@ -1,6 +1,7 @@
 import { Minus, Plus } from "@phosphor-icons/react";
 import type { CSSProperties } from "react";
 import { hapticImpact } from "../lib/host";
+import { t } from "../lib/i18n";
 
 interface StepperProps {
   value: number;
@@ -50,14 +51,14 @@ export function Stepper({
       className="row"
       style={{ gap: 4 }}
       role="group"
-      aria-label={label ?? "Количество"}
+      aria-label={label ?? t("app.stepper.41")}
     >
       <button
         type="button"
         className="pressable"
         onClick={dec}
         disabled={disabled || value <= min}
-        aria-label="Уменьшить"
+        aria-label={t("app.stepper.42")}
         style={btnStyle(!disabled && value > min)}
       >
         <Minus size={18} weight="bold" />
@@ -79,7 +80,7 @@ export function Stepper({
         className="pressable"
         onClick={inc}
         disabled={disabled || value >= max}
-        aria-label="Увеличить"
+        aria-label={t("app.stepper.43")}
         style={btnStyle(!disabled && value < max)}
       >
         <Plus size={18} weight="bold" />

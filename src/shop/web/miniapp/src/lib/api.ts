@@ -4,6 +4,7 @@
    transient network blip). */
 
 import { getInitData } from "./host";
+import { t } from "./i18n";
 import type {
   Cart,
   Catalog,
@@ -72,16 +73,16 @@ async function request<T>(
     const status = response.status;    // Понятные причины вместо «Не получилось»: сервер не всегда отвечает JSON
     // (например, 413 от aiohttp приходит простым текстом).
     const byStatus: Record<number, string> = {
-      401: "Нужно открыть из мессенджера",
-      403: "Нет доступа",
-      413: "Файл слишком большой: видео — до 50 МБ, фото — до 10 МБ",
-      503: "Магазин перезагружается, попробуйте через минуту",
-      504: "Сервер не ответил вовремя, попробуйте ещё раз",
+      401: t("app.api.45"),
+      403: t("app.api.46"),
+      413: t("app.api.47"),
+      503: t("app.api.48"),
+      504: t("app.api.49"),
     };
     const message =
       errObj?.message ??
       byStatus[status] ??
-      "Не получилось. Попробуйте ещё раз";
+      t("app.api.50");
     throw new ApiRequestError(message, errObj?.code ?? "error", status);
   }
 
@@ -107,8 +108,8 @@ export async function uploadProductMedia(
   const limitMb = MEDIA_LIMITS_MB[kind];
   if (file.size > limitMb * 1024 * 1024) {
     throw new ApiRequestError(
-      `${kind === "video" ? "Видео" : "Фото"} весит ${(file.size / 1024 / 1024).toFixed(1)} МБ, ` +
-      `а можно до ${limitMb} МБ. Сожмите файл или снимите короче.`,
+      t("app.api.51", { "0": kind === "video" ? t("app.api.52") : t("app.chat_thread.19"), "1": (file.size / 1024 / 1024).toFixed(1) }) +
+      t("app.api.53", { "0": limitMb }),
       "media_too_big",
       413,
     );
