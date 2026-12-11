@@ -200,7 +200,7 @@ class Order(Base):
     comment: Mapped[str] = mapped_column(Text, default="")
     total: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
     checkout_token: Mapped[Optional[str]] = mapped_column(String(64), unique=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     last_activity_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True

@@ -263,15 +263,22 @@ def order_summary(o: Order) -> dict:
 
 def owner_order_summary(o: Order) -> dict:
     d = order_summary(o)
-    checklist = [i.checklist[0] for i in getattr(o, "items", []) if getattr(i, "checklist", None)]
+    # В списке чек-лист приходит числами из агрегата (без загрузки позиций
+    # с галочками), поэтому сначала берём их, а фолбэк — по загруженным items.
+    total = getattr(o, "checklist_total", None)
+    done = getattr(o, "checklist_done", None)
+    if total is None:
+        checklist = [i.checklist[0] for i in getattr(o, "items", []) if getattr(i, "checklist", None)]
+        total = len(checklist)
+        done = sum(1 for c in checklist if c.done)
     d.update({
         "customer_name": _s(o.customer_name),
         "customer_phone": _s(o.customer_phone),
         "platform": _s(o.platform),
         "source": _s(o.source),
         "delivery": o.delivery or {},
-        "checklist_done": sum(1 for c in checklist if c.done),
-        "checklist_total": len(checklist),
+        "checklist_done": int(done or 0),
+        "checklist_total": int(total or 0),
     })
     return d
 

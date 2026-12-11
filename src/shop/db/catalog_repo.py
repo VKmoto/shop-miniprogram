@@ -9,8 +9,16 @@ from typing import Optional, Sequence
 
 from sqlalchemy import delete as sa_delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-from shop.db.models import CartItem, Category, Product, ProductMedia, PromoMessage
+from shop.db.models import (
+    CartItem,
+    Category,
+    Product,
+    ProductMedia,
+    ProductVariant,
+    PromoMessage,
+)
 
 
 async def list_categories(session: AsyncSession, *, only_active: bool = True) -> list[Category]:
@@ -29,12 +37,24 @@ async def list_products(
     *,
     category_id: Optional[int] = None,
     only_active: bool = True,
+    with_relations: bool = False,
 ) -> Sequence[Product]:
+    """Список товаров.
+
+    with_relations=True — сразу подтягивает медиа и фасовки с их медиа тремя
+    запросами (selectinload). Без этого витрина делала по 2 запроса на товар
+    (N+1) и «Заказы/Товары» открывались заметно дольше.
+    """
     stmt = select(Product).order_by(Product.position, Product.id)
     if only_active:
         stmt = stmt.where(Product.is_active.is_(True))
     if category_id is not None:
         stmt = stmt.where(Product.category_id == category_id)
+    if with_relations:
+        stmt = stmt.options(
+            selectinload(Product.media),
+            selectinload(Product.variants).selectinload(ProductVariant.media),
+        )
     return list((await session.scalars(stmt)).all())
 
 

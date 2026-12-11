@@ -109,7 +109,7 @@ function EditBody({
   const upload = async (files: File[]) => {
     if (files.length === 0) return;
     setBusy(true);
-    setQueue(files.length > 1 ? `0/${files.length}` : "");
+    setQueue(files.length > 1 ? `1 из ${files.length}` : "");
     const errors: string[] = [];
     const progressByIndex = new Map<number, number>();
     let done = 0;
@@ -149,7 +149,7 @@ function EditBody({
         progressByIndex.set(index, 100);
       }
       refreshProgress();
-      setQueue(files.length > 1 ? `${done}/${files.length}` : "");
+      setQueue(files.length > 1 ? `${Math.min(done + 1, files.length)} из ${files.length}` : "");
     };
 
     const nextIndex = { value: 0 };

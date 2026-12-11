@@ -69,8 +69,7 @@ async function request<T>(
 
   if (!response.ok) {
     const errObj = (data as { error?: { code?: string; message?: string } })?.error;
-    const status = response.status;
-    // Понятные причины вместо «Не получилось»: сервер не всегда отвечает JSON
+    const status = response.status;    // Понятные причины вместо «Не получилось»: сервер не всегда отвечает JSON
     // (например, 413 от aiohttp приходит простым текстом).
     const byStatus: Record<number, string> = {
       401: "Нужно открыть из мессенджера",
@@ -86,6 +85,9 @@ async function request<T>(
     throw new ApiRequestError(message, errObj?.code ?? "error", status);
   }
 
+  // Любая запись (POST/PATCH/DELETE) могла изменить списки — сбрасываем кэш,
+  // чтобы следующий экран показал свежие данные, а не старые из кэша.
+  if ((options.method ?? "GET").toUpperCase() !== "GET") clearApiCache();
   return data as T;
 }
 
@@ -197,10 +199,35 @@ function del<T>(path: string): Promise<T> {
 
 /* ---------------- Buyer ---------------- */
 
+// ---- Лёгкий кэш для «горячих» списков -------------------------------------
+// Экран при повторном открытии рисуется мгновенно из кэша, а свежие данные
+// подтягиваются фоном. TTL небольшой: данные не успевают устареть заметно.
+const _cache = new Map<string, { at: number; data: unknown }>();
+
+function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T> {
+  const hit = _cache.get(key);
+  const now = Date.now();
+  if (hit && now - hit.at < ttlMs) {
+    void fn()
+      .then((fresh) => _cache.set(key, { at: Date.now(), data: fresh }))
+      .catch(() => undefined);
+    return Promise.resolve(hit.data as T);
+  }
+  return fn().then((fresh) => {
+    _cache.set(key, { at: Date.now(), data: fresh });
+    return fresh;
+  });
+}
+
+/** Сбросить кэш списков (после изменений: добавили товар/заказ и т.п.). */
+export function clearApiCache(): void {
+  _cache.clear();
+}
+
 export const api = {
   me: () => request<Me>("/api/me"),
 
-  catalog: () => request<Catalog>("/api/catalog"),
+  catalog: () => cached("catalog", 15_000, () => request<Catalog>("/api/catalog")),
 
   product: (id: string) => request<Product>(`/api/product/${encodeURIComponent(id)}`),
 
@@ -293,8 +320,8 @@ export const api = {
     if (status) params.set("status", status);
     if (q) params.set("q", q);
     const qs = params.toString();
-    return request<OwnerOrdersResponse>(
-      `/api/owner/orders${qs ? `?${qs}` : ""}`,
+    return cached(`ownerOrders:${qs}`, 5_000, () =>
+      request<OwnerOrdersResponse>(`/api/owner/orders${qs ? `?${qs}` : ""}`),
     );
   },
 
@@ -344,7 +371,7 @@ export const api = {
     delivery: Delivery;
   }) => post<{ order_number: string }>("/api/owner/orders/manual", payload),
 
-  ownerProducts: () => request<OwnerProduct[]>("/api/owner/products"),
+  ownerProducts: () => cached("ownerProducts", 10_000, () => request<OwnerProduct[]>("/api/owner/products")),
   // Остатки: строки для окна + готовый CSV (тот же, что уйдёт боту)
   ownerStock: () =>
     request<{ rows: StockRow[]; csv: string; filename: string }>("/api/owner/stock"),

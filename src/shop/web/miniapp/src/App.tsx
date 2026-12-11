@@ -4,6 +4,7 @@ import { SessionProvider, useSession } from "./state/session";
 import { CartProvider } from "./state/cart";
 import { HeaderPhotoProvider } from "./state/header";
 import { detectHost } from "./lib/host";
+import { api } from "./lib/api";
 import { Toaster } from "./components/Toaster";
 import { ChatScreen } from "./screens/ChatScreen";
 import { LoginScreen } from "./screens/LoginScreen";
@@ -32,6 +33,14 @@ function Routes() {
   const { path, navigate } = useRouter();
   const { me } = useSession();
   const redirected = useRef(false);
+
+  // Прогреваем самые частые экраны сразу после входа: каталог и (для владелицы)
+  // заказы. Тогда первое открытие вкладки не ждёт сеть.
+  useEffect(() => {
+    if (!me) return;
+    void api.catalog().catch(() => undefined);
+    if (me.role === "owner") void api.ownerOrders().catch(() => undefined);
+  }, [me]);
 
   // Deep-link из кнопки бота «💬 Открыть чат»: start_param = "chat-<номер>"
   // открывает СРАЗУ чат заказа (а не карточку) — кнопка обещает чат, и человек

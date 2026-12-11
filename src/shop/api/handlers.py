@@ -391,9 +391,10 @@ async def catalog(request: web.Request) -> web.Response:
     database = request.app[DB_KEY]
     async with database.session() as session:
         cats = await catalog_repo.list_categories(session, only_active=True)
-        prods = await catalog_repo.list_products(session, only_active=True)
-        for p in prods:
-            await _load_product_media(session, p)
+        # связи подтягиваем заранее (3 запроса вместо 2×N)
+        prods = await catalog_repo.list_products(
+            session, only_active=True, with_relations=True,
+        )
         return web.json_response({
             "categories": S.category_tree(cats),
             "products": [S.catalog_product(p) for p in prods],
@@ -1402,9 +1403,9 @@ async def owner_products(request: web.Request) -> web.Response:
     await _require_owner(request)
     database = request.app[DB_KEY]
     async with database.session() as session:
-        prods = await catalog_repo.list_products(session, only_active=False)
-        for p in prods:
-            await _load_product_media(session, p)
+        prods = await catalog_repo.list_products(
+            session, only_active=False, with_relations=True,
+        )
         return web.json_response([S.owner_product(p) for p in prods])
 
 

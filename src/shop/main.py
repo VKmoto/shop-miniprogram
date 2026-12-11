@@ -31,6 +31,21 @@ logger = config.logger
 MEDIA_DEPS_KEY: AppKey[MediaDeps] = AppKey("media_deps", MediaDeps)
 
 
+@web.middleware
+async def _timing_middleware(request: web.Request, handler):
+    """Пишем в лог медленные запросы: по нему видно, какой экран тормозит."""
+    import time
+
+    started = time.monotonic()
+    response = await handler(request)
+    elapsed_ms = (time.monotonic() - started) * 1000
+    if elapsed_ms > 800:
+        logger.warning(
+            "медленный запрос %s %s — %.0f мс", request.method, request.path, elapsed_ms,
+        )
+    return response
+
+
 async def handle_health(request: web.Request) -> web.Response:
     return web.Response(text="ok")
 
@@ -45,7 +60,7 @@ def create_app(dispatcher: Dispatcher | None = None,
     # client_max_size — потолок multipart-тела загрузки (видео до 50 МБ); без него
     # aiohttp обрезает тело на 1 МиБ, и крупные файлы падали бы раньше валидатора.
     app = web.Application(
-        middlewares=[api_middleware_errorhandler_factory()],
+        middlewares=[_timing_middleware, api_middleware_errorhandler_factory()],
         client_max_size=MAX_REQUEST_BODY_BYTES,
     )
     app.router.add_get("/", handle_health)

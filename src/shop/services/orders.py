@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -108,10 +108,14 @@ async def list_owner(
     status: Optional[str] = None,
     q: Optional[str] = None,
 ) -> list[Order]:
-    stmt = select(Order).options(
-        selectinload(Order.items).selectinload(OrderItem.checklist),
-        selectinload(Order.history),
-    )
+    """Заказы для списка владелицы.
+
+    Важно для скорости: историю статусов и чек-листы НЕ грузим — на экране
+    списка они не нужны. Чек-лист считаем одним агрегатным запросом и кладём
+    числа в атрибуты заказа. Раньше на каждый заказ тянулись все его позиции с
+    чек-листом и вся история, из-за этого «Заказы» открывались медленно.
+    """
+    stmt = select(Order).options(selectinload(Order.items))
     if status:
         stmt = stmt.where(Order.status == status)
     if q:
@@ -121,7 +125,27 @@ async def list_owner(
             | (Order.customer_name.ilike(like))
             | (Order.customer_phone.ilike(like))
         )
-    return list((await session.scalars(stmt.order_by(Order.created_at.desc()))).all())
+    orders = list((await session.scalars(stmt.order_by(Order.created_at.desc()))).all())
+    if not orders:
+        return orders
+
+    ids = [o.id for o in orders]
+    counts = (await session.execute(
+        select(
+            OrderItem.order_id,
+            func.count(OrderItemChecklist.id),
+            func.coalesce(func.sum(case((OrderItemChecklist.done.is_(True), 1), else_=0)), 0),
+        )
+        .join(OrderItemChecklist, OrderItemChecklist.order_item_id == OrderItem.id)
+        .where(OrderItem.order_id.in_(ids))
+        .group_by(OrderItem.order_id)
+    )).all()
+    by_order = {row[0]: (int(row[1] or 0), int(row[2] or 0)) for row in counts}
+    for order in orders:
+        total, done = by_order.get(order.id, (0, 0))
+        order.checklist_total = total           # type: ignore[attr-defined]
+        order.checklist_done = done             # type: ignore[attr-defined]
+    return orders
 
 
 async def _reserve_attempt(session: AsyncSession, attempt_id: str) -> Optional[str]:
