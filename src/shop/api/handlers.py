@@ -387,17 +387,31 @@ async def _load_product_media(session, product) -> None:
 
 
 async def catalog(request: web.Request) -> web.Response:
+    """GET /api/catalog?limit=24&offset=0&q=мёд&category_id=3
+
+    Отдаём порциями: первый экран быстро, дальше — по прокрутке. Поиск и раздел
+    фильтруются на сервере (иначе искали бы только среди загруженных карточек).
+    """
     await _authenticate(request)
     database = request.app[DB_KEY]
+    limit = min(max(_int(request.query.get("limit"), 24) or 24, 1), 60)
+    offset = max(_int(request.query.get("offset"), 0) or 0, 0)
+    query = (request.query.get("q") or "").strip() or None
+    category_id = _int(request.query.get("category_id"))
     async with database.session() as session:
-        cats = await catalog_repo.list_categories(session, only_active=True)
-        # связи подтягиваем заранее (3 запроса вместо 2×N)
-        prods = await catalog_repo.list_products(
-            session, only_active=True, with_relations=True,
+        # категории нужны только для первой страницы (чипы сверху)
+        cats = [] if offset else await catalog_repo.list_categories(session, only_active=True)
+        prods, total = await catalog_repo.list_products_page(
+            session, limit=limit, offset=offset, query=query,
+            category_id=category_id, only_active=True,
         )
         return web.json_response({
-            "categories": S.category_tree(cats),
+            "categories": S.category_tree(cats) if cats else [],
             "products": [S.catalog_product(p) for p in prods],
+            "total": total,
+            "has_more": offset + len(prods) < total,
+            "offset": offset,
+            "limit": limit,
         })
 
 

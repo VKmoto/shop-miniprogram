@@ -1,8 +1,6 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { MagnifyingGlass, X } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
-import { useApi } from "../../hooks/useApi";
 import { useDebounce } from "../../hooks/useDebounce";
 import { useRouter } from "../../router";
 import { useCart } from "../../state/cart";
@@ -13,7 +11,9 @@ import { ScreenState } from "../../components/ScreenState";
 import { EmptyState } from "../../components/EmptyState";
 import { SkeletonList } from "../../components/Skeleton";
 import { hapticNotify } from "../../lib/host";
-import type { Category } from "../../lib/types";
+import type { CatalogProduct, Category } from "../../lib/types";
+
+const PAGE_SIZE = 12;
 
 function flattenCategories(cats: Category[]): Category[] {
   const out: Category[] = [];
@@ -27,6 +27,10 @@ function flattenCategories(cats: Category[]): Category[] {
   return out;
 }
 
+/** Каталог грузится порциями, как в маркетплейсах:
+    сначала первый экран (12 карточек), следующие — когда прокрутка подходит
+    к концу. Поиск и раздел считаются на сервере, поэтому находят товар,
+    который ещё не загружен. */
 export function CatalogScreen() {
   const router = useRouter();
   const { cart, add, pending } = useCart();
@@ -34,33 +38,88 @@ export function CatalogScreen() {
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
   const debouncedQuery = useDebounce(query, 300);
 
-  const { data, loading, error, reload } = useApi(() => api.catalog(), []);
+  const [products, setProducts] = useState<CatalogProduct[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [nonce, setNonce] = useState(0);
 
-  const allCategories = useMemo(
-    () => (data ? flattenCategories(data.categories) : []),
-    [data],
-  );
+  // offset и защита от гонок: при смене фильтра старые ответы игнорируем
+  const offsetRef = useRef(0);
+  const seqRef = useRef(0);
+  const busyRef = useRef(false);
 
-  const products = useMemo(() => {
-    if (!data) return [];
-    const q = debouncedQuery.trim().toLowerCase();
-    return data.products.filter((p) => {
-      if (activeCategory && p.category_id !== activeCategory) return false;
-      if (q && !p.title.toLowerCase().includes(q)) return false;
-      return true;
-    });
-  }, [data, debouncedQuery, activeCategory]);
+  const loadFirst = useCallback(async () => {
+    const mySeq = ++seqRef.current;
+    busyRef.current = false;
+    offsetRef.current = 0;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await api.catalog({
+        limit: PAGE_SIZE, offset: 0,
+        q: debouncedQuery.trim() || undefined,
+        category_id: activeCategory ?? undefined,
+      });
+      if (mySeq !== seqRef.current) return;
+      setProducts(res.products);
+      if (res.categories.length) setCategories(res.categories);
+      offsetRef.current = res.products.length;
+      setHasMore(Boolean(res.has_more));
+    } catch (e) {
+      if (mySeq === seqRef.current) {
+        setError(e instanceof Error ? e.message : "Не удалось загрузить каталог");
+      }
+    } finally {
+      if (mySeq === seqRef.current) setLoading(false);
+    }
+  }, [debouncedQuery, activeCategory]);
 
-  const gridRef = useRef<HTMLDivElement>(null);
-  const count = products.length;
-  // Virtualize only for larger lists (>50 items per spec).
-  const virtualize = count > 50;
-  const virtualizer = useVirtualizer({
-    count: virtualize ? count : 0,
-    getScrollElement: () => gridRef.current,
-    estimateSize: () => 240,
-    overscan: 6,
-  });
+  useEffect(() => {
+    void loadFirst();
+  }, [loadFirst, nonce]);
+
+  const loadMore = useCallback(async () => {
+    if (busyRef.current || !hasMore || loading || loadingMore) return;
+    busyRef.current = true;
+    const mySeq = seqRef.current;
+    setLoadingMore(true);
+    try {
+      const res = await api.catalog({
+        limit: PAGE_SIZE, offset: offsetRef.current,
+        q: debouncedQuery.trim() || undefined,
+        category_id: activeCategory ?? undefined,
+      });
+      if (mySeq !== seqRef.current) return;
+      setProducts((prev) => [...prev, ...res.products]);
+      offsetRef.current += res.products.length;
+      setHasMore(Boolean(res.has_more));
+    } catch {
+      /* тихо: повторим при следующей прокрутке */
+    } finally {
+      busyRef.current = false;
+      setLoadingMore(false);
+    }
+  }, [hasMore, loading, loadingMore, debouncedQuery, activeCategory]);
+
+  // «Догрузить, когда до конца списка осталось ~два экрана»
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = sentinelRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) void loadMore();
+      },
+      { rootMargin: "600px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [loadMore]);
+
+  const allCategories = flattenCategories(categories);
 
   return (
     <div className="screen screen--with-nav">
@@ -141,76 +200,47 @@ export function CatalogScreen() {
           </div>
         ) : null}
 
-        <div ref={gridRef} style={{ overflowY: "auto", maxHeight: "calc(100dvh - 220px)" }}>
-          <ScreenState
-            loading={loading}
-            error={error}
-            data={products}
-            reload={reload}
-            skeleton={<SkeletonList count={6} />}
-            isEmpty={() => products.length === 0}
-            empty={() => (
-              <EmptyState
-                icon={<MagnifyingGlass size={36} weight="duotone" />}
-                title="Ничего не нашлось"
-                description="Попробуйте другие слова или сбросьте фильтр."
-              />
-            )}
-            content={() =>
-              virtualize ? (
-                <div
-                  style={{
-                    position: "relative",
-                    height: virtualizer.getTotalSize(),
-                  }}
-                >
-                  {virtualizer.getVirtualItems().map((vi) => {
-                    const product = products[vi.index];
-                    return (
-                      <div
-                        key={product.id}
-                        data-index={vi.index}
-                        ref={virtualizer.measureElement}
-                        style={{
-                          position: "absolute",
-                          top: 0,
-                          left: 0,
-                          width: "100%",
-                          transform: `translateY(${vi.start}px)`,
-                          paddingBottom: 12,
-                        }}
-                      >
-                        <ProductCard
-                          product={product}
-                          inCart={cart.items.find((i) => i.product_id === product.id)?.qty ?? 0}
-                          disabled={pending}
-                          onAdd={(id) => void add(id)}
-                          onOpen={(id) => router.navigate(`/product/${id}`)}
-                        />
-                      </div>
-                    );
-                  })}
+        <ScreenState
+          loading={loading}
+          error={error ? { title: "Ошибка", message: error } : null}
+          data={products}
+          reload={() => setNonce((n) => n + 1)}
+          skeleton={<SkeletonList count={6} />}
+          isEmpty={() => products.length === 0}
+          empty={() => (
+            <EmptyState
+              icon={<MagnifyingGlass size={36} weight="duotone" />}
+              title="Ничего не нашлось"
+              description="Попробуйте другие слова или сбросьте фильтр."
+            />
+          )}
+          content={() => (
+            <>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                {products.map((product) => (
+                  <ProductCard
+                    key={product.id}
+                    product={product}
+                    inCart={cart.items.find((i) => i.product_id === product.id)?.qty ?? 0}
+                    disabled={pending}
+                    onAdd={(id) => {
+                      void add(id);
+                      hapticNotify("success");
+                    }}
+                    onOpen={(id) => router.navigate(`/product/${id}`)}
+                  />
+                ))}
+              </div>
+              {/* маячок: когда он попадает в зону видимости, грузим следующую порцию */}
+              <div ref={sentinelRef} style={{ height: 1 }} />
+              {loadingMore ? (
+                <div className="muted" style={{ textAlign: "center", padding: "12px 0", fontSize: 13 }}>
+                  Загружаем ещё…
                 </div>
-              ) : (
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-                  {products.map((product) => (
-                    <ProductCard
-                      key={product.id}
-                      product={product}
-                      inCart={cart.items.find((i) => i.product_id === product.id)?.qty ?? 0}
-                      disabled={pending}
-                      onAdd={(id) => {
-                        void add(id);
-                        hapticNotify("success");
-                      }}
-                      onOpen={(id) => router.navigate(`/product/${id}`)}
-                    />
-                  ))}
-                </div>
-              )
-            }
-          />
-        </div>
+              ) : null}
+            </>
+          )}
+        />
       </div>
       <BottomNav />
     </div>

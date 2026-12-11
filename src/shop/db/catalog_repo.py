@@ -32,6 +32,47 @@ async def get_category(session: AsyncSession, category_id: int) -> Optional[Cate
     return await session.get(Category, category_id)
 
 
+async def list_products_page(
+    session: AsyncSession,
+    *,
+    limit: int = 24,
+    offset: int = 0,
+    query: Optional[str] = None,
+    category_id: Optional[int] = None,
+    only_active: bool = True,
+) -> tuple[list[Product], int]:
+    """Одна страница каталога + общее количество (для «есть ли ещё»).
+
+    Каталог грузим порциями: первый экран приходит быстро, остальное — по мере
+    прокрутки. Поиск и фильтр по разделу считаются на сервере, иначе поиск
+    работал бы только по уже загруженным карточкам.
+    """
+    conditions = []
+    if only_active:
+        conditions.append(Product.is_active.is_(True))
+    if category_id is not None:
+        conditions.append(Product.category_id == category_id)
+    if query:
+        conditions.append(Product.title.ilike(f"%{query.strip()}%"))
+
+    count_stmt = select(func.count(Product.id))
+    page_stmt = (
+        select(Product)
+        .options(
+            selectinload(Product.media),
+            selectinload(Product.variants).selectinload(ProductVariant.media),
+        )
+        .order_by(Product.position, Product.id)
+    )
+    for cond in conditions:
+        count_stmt = count_stmt.where(cond)
+        page_stmt = page_stmt.where(cond)
+
+    total = int((await session.scalar(count_stmt)) or 0)
+    rows = (await session.scalars(page_stmt.limit(limit).offset(offset))).all()
+    return list(rows), total
+
+
 async def list_products(
     session: AsyncSession,
     *,

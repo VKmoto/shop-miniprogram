@@ -227,7 +227,20 @@ export function clearApiCache(): void {
 export const api = {
   me: () => request<Me>("/api/me"),
 
-  catalog: () => cached("catalog", 15_000, () => request<Catalog>("/api/catalog")),
+  // Каталог порциями: первый экран быстро, дальше — по прокрутке.
+  catalog: (params: {
+    limit?: number; offset?: number; q?: string; category_id?: string;
+  } = {}) => {
+    const sp = new URLSearchParams();
+    if (params.limit) sp.set("limit", String(params.limit));
+    if (params.offset) sp.set("offset", String(params.offset));
+    if (params.q) sp.set("q", params.q);
+    if (params.category_id) sp.set("category_id", params.category_id);
+    const qs = sp.toString();
+    return cached(`catalog:${qs}`, 15_000, () =>
+      request<Catalog>(`/api/catalog${qs ? `?${qs}` : ""}`),
+    );
+  },
 
   product: (id: string) => request<Product>(`/api/product/${encodeURIComponent(id)}`),
 

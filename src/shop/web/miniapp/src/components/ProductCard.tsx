@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type TouchEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type TouchEvent } from "react";
 import { ShoppingBag } from "@phosphor-icons/react";
 import { formatMoney } from "../lib/format";
 import { hapticImpact } from "../lib/host";
@@ -45,6 +45,23 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
   const [dragging, setDragging] = useState(false);
 
   const shown = slides.filter((s) => !failed.includes(s.id));
+  // Видео-обложка грузится только когда карточка видна: иначе лента каталога
+  // тянула бы все ролики сразу (трафик и подвисания при прокрутке).
+  const cardRef = useRef<HTMLElement | null>(null);
+  const [inView, setInView] = useState(false);
+  useEffect(() => {
+    const node = cardRef.current;
+    if (!node || typeof IntersectionObserver === "undefined") {
+      setInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => setInView(entries.some((e) => e.isIntersecting)),
+      { rootMargin: "200px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   // если какое-то фото не открылось, список короче — не уезжаем в пустоту
   const current = Math.min(index, Math.max(shown.length - 1, 0));
 
@@ -98,8 +115,14 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
 
   return (
     <article
+      ref={cardRef}
       className="card"
-      style={{ padding: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}
+      style={{
+        padding: 0, overflow: "hidden", display: "flex", flexDirection: "column",
+        // браузер может пропускать отрисовку карточек вне экрана — дешевле скролл
+        contentVisibility: "auto",
+        containIntrinsicSize: "320px",
+      }}
     >
       <button
         type="button"
@@ -149,11 +172,11 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
                   <video
                     src={s.url}
                     poster={s.poster}
-                    autoPlay
+                    autoPlay={inView}
                     muted
                     loop
                     playsInline
-                    preload="metadata"
+                    preload={inView ? "metadata" : "none"}
                     disablePictureInPicture
                     controls={false}
                     controlsList="nodownload noplaybackrate noremoteplayback"

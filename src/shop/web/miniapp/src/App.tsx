@@ -38,7 +38,7 @@ function Routes() {
   // заказы. Тогда первое открытие вкладки не ждёт сеть.
   useEffect(() => {
     if (!me) return;
-    void api.catalog().catch(() => undefined);
+    void api.catalog({ limit: 12 }).catch(() => undefined);
     if (me.role === "owner") void api.ownerOrders().catch(() => undefined);
   }, [me]);
 

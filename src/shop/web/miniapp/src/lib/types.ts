@@ -48,6 +48,11 @@ export interface CatalogProduct {
 export interface Catalog {
   categories: Category[];
   products: CatalogProduct[];
+  /** Всего товаров по текущему фильтру (для порционной подгрузки) */
+  total?: number;
+  has_more?: boolean;
+  offset?: number;
+  limit?: number;
 }
 
 /** Фасовка товара: «100 г», «1 кг», «250 мл» — своя цена и остаток. */
