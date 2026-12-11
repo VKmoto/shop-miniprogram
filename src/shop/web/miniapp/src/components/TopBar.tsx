@@ -1,9 +1,9 @@
-import { useEffect, type ReactNode } from "react";
+﻿import { useEffect, type ReactNode } from "react";
 import { CaretLeft } from "@phosphor-icons/react";
 import { getBackButton, hapticImpact } from "../lib/host";
 import { useRouter } from "../router";
 import { useHeaderPhoto } from "../state/header";
-import headerPhoto from "../assets/header.jpg";
+import headerPhoto from "../assets/header.webp";
 
 interface TopBarProps {
   title: string;
@@ -13,15 +13,15 @@ interface TopBarProps {
   subtitle?: ReactNode;
 }
 
-/** Шапка экрана: фотография владелицы с товаром + название раздела поверх.
+/** РЁР°РїРєР° СЌРєСЂР°РЅР°: С„РѕС‚РѕРіСЂР°С„РёСЏ РІР»Р°РґРµР»РёС†С‹ СЃ С‚РѕРІР°СЂРѕРј + РЅР°Р·РІР°РЅРёРµ СЂР°Р·РґРµР»Р° РїРѕРІРµСЂС….
 
-    Фото под тёмной подложкой (градиент снизу), поэтому белый заголовок и
-    иконка «назад» читаются на любом участке снимка — даже на светлом платье
-    и белом шатре.
+    Р¤РѕС‚Рѕ РїРѕРґ С‚С‘РјРЅРѕР№ РїРѕРґР»РѕР¶РєРѕР№ (РіСЂР°РґРёРµРЅС‚ СЃРЅРёР·Сѓ), РїРѕСЌС‚РѕРјСѓ Р±РµР»С‹Р№ Р·Р°РіРѕР»РѕРІРѕРє Рё
+    РёРєРѕРЅРєР° В«РЅР°Р·Р°РґВ» С‡РёС‚Р°СЋС‚СЃСЏ РЅР° Р»СЋР±РѕРј СѓС‡Р°СЃС‚РєРµ СЃРЅРёРјРєР° вЂ” РґР°Р¶Рµ РЅР° СЃРІРµС‚Р»РѕРј РїР»Р°С‚СЊРµ
+    Рё Р±РµР»РѕРј С€Р°С‚СЂРµ.
 */
 export function TopBar({ title, back, right, subtitle }: TopBarProps) {
   const router = useRouter();
-  // Фото из настроек, если владелица его меняла; иначе встроенное.
+  // Р¤РѕС‚Рѕ РёР· РЅР°СЃС‚СЂРѕРµРє, РµСЃР»Рё РІР»Р°РґРµР»РёС†Р° РµРіРѕ РјРµРЅСЏР»Р°; РёРЅР°С‡Рµ РІСЃС‚СЂРѕРµРЅРЅРѕРµ.
   const { url } = useHeaderPhoto();
   const photo = url ?? headerPhoto;
 
@@ -48,7 +48,7 @@ export function TopBar({ title, back, right, subtitle }: TopBarProps) {
           <button
             type="button"
             className="pressable appbar__back"
-            aria-label="Назад"
+            aria-label="РќР°Р·Р°Рґ"
             onClick={() => {
               hapticImpact("light");
               router.back();
@@ -66,3 +66,4 @@ export function TopBar({ title, back, right, subtitle }: TopBarProps) {
     </header>
   );
 }
+

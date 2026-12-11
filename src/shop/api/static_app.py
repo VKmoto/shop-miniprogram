@@ -15,11 +15,27 @@ Amvera крутит python-toolchain и npm не запускает, поэто�
 """
 from __future__ import annotations
 
+import gzip
 import logging
 import re
 from pathlib import Path
 
 from aiohttp import web
+
+
+# Кэш сжатых ассетов: имя файла содержит хэш сборки, содержимое не меняется.
+_gzip_cache: dict[str, bytes] = {}
+
+
+def _gzip_cached(path: Path) -> bytes:
+    key = path.name
+    cached = _gzip_cache.get(key)
+    if cached is not None:
+        return cached
+    packed = gzip.compress(path.read_bytes(), compresslevel=6)
+    if len(_gzip_cache) < 64:
+        _gzip_cache[key] = packed
+    return packed
 
 logger = logging.getLogger("shop.api")
 
@@ -56,7 +72,11 @@ DIST_DIR = Path(__file__).resolve().parents[1] / "web" / "miniapp" / "dist"
 # неверный Content-Type) залипает в браузере навсегда. Теперь: клиент хранит
 # файл минуту, потом каждый раз перепроверяет у сервера. Плюс ссылки несут
 # ?v=<штамп сборки>, так что после пересборки браузер и так ходит по новым URL.
-_ASSET_CACHE = "public, max-age=60, must-revalidate"
+# Имена ассетов содержат хэш сборки (index-WRPxEFeq.js), поэтому файл с таким
+# именем НИКОГДА не меняется: держим его в браузере год. Раньше стояло 60 секунд
+# с must-revalidate — и каждый заход заново проверял 600 КБ JS, из-за чего первая
+# загрузка ощущалась медленной даже с «кэшем».
+_ASSET_CACHE = "public, max-age=31536000, immutable"
 # index.html — ТОЧКА ВХОДА: имя файла одно и то же, а ссылки внутри ведут на
 # assets с новыми хэшами после каждой пересборки. Кэшировать его нельзя НИКАК:
 # вебвью Telegram/MAX кэширует agressивно, и старый index ссылается на удалённые
@@ -155,10 +175,20 @@ async def handle_app_asset(request: web.Request) -> web.Response:
                        path, DIST_DIR, DIST_DIR.is_dir())
         return web.Response(status=404)
     logger.info("miniapp asset served: %s (%d bytes)", name, path.stat().st_size)
+    # Сжатие на лету: ассеты неизменяемы (хэш в имени), поэтому сжатые байты
+    # держим в памяти процесса — первый ответ сжимает, дальше отдаём готовое.
+    # Без этого JS уходил как 590 КБ вместо ~170 КБ.
+    if suffix in (".js", ".css", ".svg", ".json") and "gzip" in request.headers.get("Accept-Encoding", ""):
+        body = _gzip_cached(path)
+        return web.Response(
+            body=body,
+            content_type=_ASSET_MIME.get(suffix, "application/octet-stream"),
+            headers={"Cache-Control": _ASSET_CACHE, "Content-Encoding": "gzip", "Vary": "Accept-Encoding"},
+        )
     return web.Response(
         body=path.read_bytes(),
         content_type=_ASSET_MIME.get(suffix, "application/octet-stream"),
-        headers={"Cache-Control": _ASSET_CACHE},
+        headers={"Cache-Control": _ASSET_CACHE, "Vary": "Accept-Encoding"},
     )
 
 

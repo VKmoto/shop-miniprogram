@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useRef, type ReactNode } from "react";
 import { RouterProvider, useRouter, matchRoute } from "./router";
 import { SessionProvider, useSession } from "./state/session";
 import { CartProvider } from "./state/cart";
@@ -6,6 +6,7 @@ import { HeaderPhotoProvider } from "./state/header";
 import { detectHost } from "./lib/host";
 import { api } from "./lib/api";
 import { Toaster } from "./components/Toaster";
+import { SkeletonList } from "./components/Skeleton";
 import { ChatScreen } from "./screens/ChatScreen";
 import { LoginScreen } from "./screens/LoginScreen";
 
@@ -18,16 +19,30 @@ import { OrderDetailScreen } from "./screens/buyer/OrderDetailScreen";
 import { ProfileScreen } from "./screens/buyer/ProfileScreen";
 
 import { OwnerGate } from "./screens/owner/AdminShell";
-import { AdminDashboardScreen } from "./screens/owner/AdminDashboardScreen";
-import { AdminOrdersScreen } from "./screens/owner/AdminOrdersScreen";
-import { AdminOrderDetailScreen } from "./screens/owner/AdminOrderDetailScreen";
-import { AdminNewOrderScreen } from "./screens/owner/AdminNewOrderScreen";
-import { AdminProductsScreen } from "./screens/owner/AdminProductsScreen";
-import { AdminProductEditScreen } from "./screens/owner/AdminProductEditScreen";
-import { AdminCategoriesScreen } from "./screens/owner/AdminCategoriesScreen";
-import { AdminPaymentDetailsScreen } from "./screens/owner/AdminPaymentDetailsScreen";
-import { AdminSettingsScreen } from "./screens/owner/AdminSettingsScreen";
-import { AdminPromoScreen } from "./screens/owner/AdminPromoScreen";
+
+// Админские экраны грузим отдельными кусками: покупателю они не нужны вовсе,
+// а владельцу — только когда откроет. Это заметно уменьшает первый бандл.
+const AdminDashboardScreen = lazy(() => import("./screens/owner/AdminDashboardScreen").then((m) => ({ default: m.AdminDashboardScreen })));
+const AdminOrdersScreen = lazy(() => import("./screens/owner/AdminOrdersScreen").then((m) => ({ default: m.AdminOrdersScreen })));
+const AdminOrderDetailScreen = lazy(() => import("./screens/owner/AdminOrderDetailScreen").then((m) => ({ default: m.AdminOrderDetailScreen })));
+const AdminNewOrderScreen = lazy(() => import("./screens/owner/AdminNewOrderScreen").then((m) => ({ default: m.AdminNewOrderScreen })));
+const AdminProductsScreen = lazy(() => import("./screens/owner/AdminProductsScreen").then((m) => ({ default: m.AdminProductsScreen })));
+const AdminProductEditScreen = lazy(() => import("./screens/owner/AdminProductEditScreen").then((m) => ({ default: m.AdminProductEditScreen })));
+const AdminCategoriesScreen = lazy(() => import("./screens/owner/AdminCategoriesScreen").then((m) => ({ default: m.AdminCategoriesScreen })));
+const AdminPaymentDetailsScreen = lazy(() => import("./screens/owner/AdminPaymentDetailsScreen").then((m) => ({ default: m.AdminPaymentDetailsScreen })));
+const AdminSettingsScreen = lazy(() => import("./screens/owner/AdminSettingsScreen").then((m) => ({ default: m.AdminSettingsScreen })));
+const AdminPromoScreen = lazy(() => import("./screens/owner/AdminPromoScreen").then((m) => ({ default: m.AdminPromoScreen })));
+
+/** Подгрузка вырезанного экрана: короткий скелетон вместо пустого места. */
+function ScreenFallback() {
+  return (
+    <div className="screen">
+      <div className="screen__inner" style={{ paddingTop: 16 }}>
+        <SkeletonList count={4} />
+      </div>
+    </div>
+  );
+}
 
 function Routes() {
   const { path, navigate } = useRouter();
@@ -122,7 +137,9 @@ export default function App() {
         <HeaderPhotoProvider>
           <CartProvider>
             <WebGate>
-              <Routes />
+              <Suspense fallback={<ScreenFallback />}>
+                <Routes />
+              </Suspense>
             </WebGate>
             <Toaster />
           </CartProvider>
