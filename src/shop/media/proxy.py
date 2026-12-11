@@ -47,6 +47,18 @@ _heal_attempted: set[int] = set()
 _mid_cache: dict[int, str] = {}
 # Видео-токены, найденные в сообщениях (они отличаются от токена /uploads).
 _video_token_cache: dict[int, str] = {}
+# Ссылки MAX, полученные за последние ~1.5 минуты: каждое обращение к API стоит
+# около секунды, а у товара бывает 5-10 фото — без кэша карточка открывалась
+# секундами. Ссылки короткоживущие, поэтому TTL небольшой.
+_URL_CACHE_TTL_S = 90.0
+_url_cache: dict[tuple[int, str, str], tuple[float, str]] = {}
+
+
+def _cache_url(media_id: int, platform: str, kind: str, url: str) -> None:
+    """Запомнить ссылку MAX на ~1.5 минуты (у неё есть свой срок жизни)."""
+    if len(_url_cache) > 512:
+        _url_cache.clear()
+    _url_cache[(media_id, platform, kind)] = (time.monotonic() + _URL_CACHE_TTL_S, url)
 
 
 def clear_cache() -> None:
@@ -607,6 +619,14 @@ async def fetch_media_bytes(
 
     # 3) MAX: только редирект на свежую ссылку (она протухает — кэш вреден).
     if mode == "max_token":
+        kind_now = getattr(media, "kind", "photo")
+        cache_key = (media_id, platform, kind_now)
+        cached_hit = _url_cache.get(cache_key)
+        if cached_hit and cached_hit[0] > time.monotonic():
+            url_cached = cached_hit[1]
+            if kind_now == "video":
+                return StreamInfo(url=url_cached)
+            return RedirectInfo(url=url_cached)
         token = _video_token_cache.get(media_id) or plan["token"]
         if deps.max_client is None:
             return None
@@ -667,7 +687,9 @@ async def fetch_media_bytes(
         if kind == "video":
             # Видео отдаём потоком (Range пробрасываем): плеер стартует сразу,
             # а не после полной загрузки ролика на сервер.
+            _cache_url(media_id, platform, "video", url)
             return StreamInfo(url=url)
+        _cache_url(media_id, platform, "photo", url)
         return RedirectInfo(url=url)
 
     return None
