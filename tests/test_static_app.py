@@ -91,12 +91,16 @@ async def test_assets_serves_bundle_file(dist):
     async with TestClient(TestServer(_app())) as c:
         r = await c.get("/assets/index-abc.js")
         assert r.status == 200
-        assert int(r.headers["Content-Length"]) == js.stat().st_size
-        # тестовое приложение пересобирается часто — кэш ассетов умеренный:
-        # клиент перепроверяет файл у сервера (must-revalidate), а не хранит год
+        body = await r.read()
+        # ассеты отдаются со сжатием (gzip), поэтому сравниваем распакованное
+        if r.headers.get("Content-Encoding") == "gzip":
+            import gzip
+
+            body = gzip.decompress(body)
+        assert len(body) == js.stat().st_size
+        # имя файла содержит хэш сборки → он неизменяем, кэшируем надолго
         cache = r.headers["Cache-Control"]
-        assert "max-age=60" in cache and "must-revalidate" in cache
-        assert "immutable" not in cache
+        assert "immutable" in cache and "max-age=31536000" in cache
         # тот же файл доступен и по /app/assets/… (слайш-вариант index.html)
         r2 = await c.get("/app/assets/index-abc.js")
         assert r2.status == 200
