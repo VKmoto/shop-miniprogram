@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, type ReactNode } from "react";
+import { Component, Suspense, lazy, useEffect, useRef, type ReactNode } from "react";
 import { RouterProvider, useRouter, matchRoute } from "./router";
 import { SessionProvider, useSession } from "./state/session";
 import { CartProvider } from "./state/cart";
@@ -45,6 +45,57 @@ function ScreenFallback() {
       </div>
     </div>
   );
+}
+
+/**
+ * Страховка от «протухших» чанков: после деплоя браузер может помнить старый
+ * лениво загруженный файл, которого на сервере уже нет. Раньше это давало
+ * пустой экран (админка «не включалась»). Теперь — одна автоперезагрузка
+ * с обходом кэша; если не помогло, показываем понятную ошибку.
+ */
+class ChunkGuard extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error): void {
+    const chunkProblem = /dynamically imported module|Importing a module script failed|Failed to fetch|Loading chunk/i
+      .test(String(error?.message ?? error));
+    const key = "miniapp:reloaded-for-chunk";
+    if (chunkProblem && !sessionStorage.getItem(key)) {
+      sessionStorage.setItem(key, "1");
+      const url = new URL(window.location.href);
+      url.searchParams.set("v", String(Date.now()));
+      window.location.replace(url.toString());
+    }
+  }
+
+  render(): ReactNode {
+    if (this.state.failed) {
+      return (
+        <div className="screen">
+          <div className="screen__inner" style={{ paddingTop: 40, textAlign: "center" }}>
+            <div className="muted" style={{ marginBottom: 12 }}>{t("app.app.load_error")}</div>
+            <button
+              type="button"
+              className="pressable"
+              onClick={() => window.location.reload()}
+              style={{
+                padding: "12px 20px", borderRadius: "var(--radius)", border: 0,
+                background: "var(--primary)", color: "var(--primary-contrast)",
+                fontSize: 15, fontWeight: 700, cursor: "pointer",
+              }}
+            >
+              {t("app.app.reload")}
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 function Routes() {
@@ -140,9 +191,11 @@ export default function App() {
         <HeaderPhotoProvider>
           <CartProvider>
             <WebGate>
-              <Suspense fallback={<ScreenFallback />}>
-                <Routes />
-              </Suspense>
+              <ChunkGuard>
+                <Suspense fallback={<ScreenFallback />}>
+                  <Routes />
+                </Suspense>
+              </ChunkGuard>
             </WebGate>            <Toaster />
           </CartProvider>
         </HeaderPhotoProvider>

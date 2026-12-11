@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState, type CSSProperties, type TouchEvent } from "react";
-import { ShoppingCart, Package } from "@phosphor-icons/react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type TouchEvent } from "react";
+import { ShoppingCart, Package, SpeakerHigh } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { formatMoney } from "../../lib/format";
@@ -159,6 +159,23 @@ function Body({
   // Карусель: свайп по большому кадру листает медиа, тап по превьюшке — тоже.
   const [drag, setDrag] = useState(0);
   const [dragging, setDragging] = useState(false);
+  // Звук видео: браузер не даёт автозапуск со звуком без действия пользователя.
+  const [soundOn, setSoundOn] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  // Пытаемся включить звук сразу. Если браузер запретил — остаёмся без звука
+  // и показываем кнопку «Включить звук» (один тап — и играет со звуком).
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || soundOn) return;
+    el.muted = false;
+    const played = el.play();
+    if (played && typeof played.catch === "function") {
+      played.catch(() => {
+        el.muted = true;
+      });
+    }
+  }, [active, soundOn]);
   const startX = useRef<number | null>(null);
   const go = (delta: number) => {
     if (gallery.length < 2) return;
@@ -226,20 +243,44 @@ function Body({
                     </div>
                   ) : m.kind === "video" ? (
                     i === active ? (
-                      // без интерфейса плеера: автоплей без звука, по кругу
-                      <video
-                        src={m.url}
-                        poster={m.poster}
-                        autoPlay
-                        muted
-                        loop
-                        playsInline
-                        disablePictureInPicture
-                        controls={false}
-                        preload="auto"
-                        onError={() => setFailed((prev) => (prev.includes(m.id) ? prev : [...prev, m.id]))}
-                        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                      />
+                      // Видео со звуком: пробуем запустить сразу со звуком, но
+                      // браузер разрешает это только после действия пользователя.
+                      // Если запретил — играем без звука и показываем кнопку,
+                      // которой владелец/покупатель включает звук одним тапом.
+                      <div style={{ position: "relative", width: "100%", height: "100%" }}>
+                        <video
+                          ref={videoRef}
+                          src={m.url}
+                          poster={m.poster}
+                          autoPlay
+                          muted={!soundOn}
+                          loop
+                          playsInline
+                          disablePictureInPicture
+                          controls={false}
+                          preload="auto"
+                          onError={() => setFailed((prev) => (prev.includes(m.id) ? prev : [...prev, m.id]))}
+                          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                        />
+                        {!soundOn ? (
+                          <button
+                            type="button"
+                            onClick={() => setSoundOn(true)}
+                            aria-label={t("app.product_screen.sound_on")}
+                            className="pressable"
+                            style={{
+                              position: "absolute", right: 10, bottom: 10,
+                              display: "flex", alignItems: "center", gap: 6,
+                              padding: "8px 12px", borderRadius: 999, border: 0,
+                              background: "rgba(0,0,0,0.55)", color: "#fff",
+                              fontSize: 13, fontWeight: 600, cursor: "pointer",
+                            }}
+                          >
+                            <SpeakerHigh size={16} weight="fill" />
+                            {t("app.product_screen.sound_label")}
+                          </button>
+                        ) : null}
+                      </div>
                     ) : (
                       // неактивный слайд: показываем кадр-постер, видео не грузим
                       m.poster || m.url ? (
