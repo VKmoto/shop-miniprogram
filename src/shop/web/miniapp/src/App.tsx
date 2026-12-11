@@ -22,6 +22,8 @@ import { OwnerGate } from "./screens/owner/AdminShell";
 
 // Админские экраны грузим отдельными кусками: покупателю они не нужны вовсе,
 // а владельцу — только когда откроет. Это заметно уменьшает первый бандл.
+// ВАЖНО: чанки должны попадать в образ Amvera (dist/assets/*.js) — иначе
+// админка падает с 404 (проверяется tests/test_frontend_quality.py).
 const AdminDashboardScreen = lazy(() => import("./screens/owner/AdminDashboardScreen").then((m) => ({ default: m.AdminDashboardScreen })));
 const AdminOrdersScreen = lazy(() => import("./screens/owner/AdminOrdersScreen").then((m) => ({ default: m.AdminOrdersScreen })));
 const AdminOrderDetailScreen = lazy(() => import("./screens/owner/AdminOrderDetailScreen").then((m) => ({ default: m.AdminOrderDetailScreen })));
@@ -140,8 +142,7 @@ export default function App() {
               <Suspense fallback={<ScreenFallback />}>
                 <Routes />
               </Suspense>
-            </WebGate>
-            <Toaster />
+            </WebGate>            <Toaster />
           </CartProvider>
         </HeaderPhotoProvider>
       </SessionProvider>
