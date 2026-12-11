@@ -92,7 +92,7 @@ async def stream_remote(request: Any, url: str) -> Any:
     import aiohttp
     from aiohttp import web
 
-    from shop.kit.tls import build_ssl_context
+    from shop.kit.tls import cached_ssl_context
 
     headers = {}
     range_header = request.headers.get("Range")
@@ -100,7 +100,7 @@ async def stream_remote(request: Any, url: str) -> Any:
         headers["Range"] = range_header
     timeout = aiohttp.ClientTimeout(total=None, connect=20, sock_read=120)
     session = aiohttp.ClientSession(
-        timeout=timeout, connector=aiohttp.TCPConnector(ssl=build_ssl_context()),
+        timeout=timeout, connector=aiohttp.TCPConnector(ssl=cached_ssl_context()),
     )
     try:
         upstream = await session.get(url, headers=headers)
@@ -142,11 +142,11 @@ async def fetch_remote_bytes(url: str) -> Optional[bytes]:
     """
     import aiohttp
 
-    from shop.kit.tls import build_ssl_context
+    from shop.kit.tls import cached_ssl_context
 
     try:
         timeout = aiohttp.ClientTimeout(total=180)
-        connector = aiohttp.TCPConnector(ssl=build_ssl_context())
+        connector = aiohttp.TCPConnector(ssl=cached_ssl_context())
         async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
             async with session.get(url) as resp:
                 if resp.status >= 400:

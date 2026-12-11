@@ -15,6 +15,7 @@ import logging
 import os
 import socket
 import ssl
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
@@ -157,3 +158,14 @@ def check_max_api_tls(
         )
     except OSError as exc:
         return False, f"нет соединения с {host}:443 ({exc})"
+
+
+@lru_cache(maxsize=1)
+def cached_ssl_context() -> ssl.SSLContext:
+    """Тот же контекст, но построенный один раз.
+
+    Построение читает системное хранилище сертификатов и вшитый корневой
+    сертификат — это заметная работа. Медиа-прокси строил контекст на КАЖДЫЙ
+    запрос фото/видео; при нескольких роликах подряд это подтормаживало.
+    """
+    return build_ssl_context()

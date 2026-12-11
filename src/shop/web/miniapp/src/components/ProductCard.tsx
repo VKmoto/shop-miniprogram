@@ -3,6 +3,7 @@ import { ShoppingBag } from "@phosphor-icons/react";
 import { formatMoney } from "../lib/format";
 import { hapticImpact } from "../lib/host";
 import { api } from "../lib/api";
+import { registerVideo, releaseVideo, requestPlayFocus } from "../lib/videoFocus";
 import type { CatalogProduct } from "../lib/types";
 import { t } from "../lib/i18n";
 
@@ -47,6 +48,10 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
   const [dragging, setDragging] = useState(false);
 
   const shown = slides.filter((s) => !failed.includes(s.id));
+  const videoEl = useRef<HTMLVideoElement | null>(null);
+  // при уходе с экрана отпускаем поток: иначе видео продолжает занимать
+  // соединения, и следующий экран грузится десятками секунд
+  useEffect(() => () => releaseVideo(videoEl.current), []);
   // Видео-обложка грузится только когда карточка видна: иначе лента каталога
   // тянула бы все ролики сразу (трафик и подвисания при прокрутке).
   const cardRef = useRef<HTMLElement | null>(null);
@@ -178,9 +183,17 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
                   // мессенджера. pointerEvents: none убирает нативные элементы
                   // плеера, поэтому не мигает «панель видео» — только кадр.
                   <video
+                    ref={(el) => {
+                      if (!el) return;
+                      videoEl.current = el;
+                      registerVideo(el);
+                    }}
                     src={s.url}
                     poster={s.poster}
                     autoPlay={inView && i === current}
+                    onPlaying={() => {
+                      if (videoEl.current) requestPlayFocus(videoEl.current);
+                    }}
                     muted
                     loop
                     playsInline
