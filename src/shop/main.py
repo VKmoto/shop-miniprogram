@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+import asyncio
+
 from aiohttp import web
 from aiohttp.web import AppKey
 
@@ -63,8 +65,23 @@ def create_app(dispatcher: Dispatcher | None = None,
         from shop.messengers.max_client import MaxAPI
         if config.MAX_BOT_TOKEN:
             _app[MEDIA_DEPS_KEY].max_client = MaxAPI(config.MAX_BOT_TOKEN)
+        # Постеры старых видео (первый кадр): без них в списках мелькает плеер.
+        # Фоном, чтобы не тормозить старт; ошибки не роняют приложение.
+        async def _posters():
+            try:
+                from shop.media.upload import backfill_posters
+
+                await backfill_posters(_app[DB_KEY])
+            except Exception:  # noqa: BLE001
+                config.logger.exception("постеры видео: досоздание не удалось")
+
+        _app["posters_task"] = asyncio.create_task(_posters())
 
     async def _on_shutdown(_app):
+        # отменяем фоновое досоздание постеров, если ещё идёт
+        posters_task = _app.get("posters_task")
+        if posters_task is not None and not posters_task.done():
+            posters_task.cancel()
         # dispatcher.stop() синхронный (джойнит потоки воркеров) — не await!
         _app[DISPATCHER_KEY].stop()
         await lazy_tg.close()

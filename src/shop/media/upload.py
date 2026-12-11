@@ -169,6 +169,71 @@ async def _max_poster(
         return None
 
 
+async def backfill_posters(database: Any, limit: int = 20) -> int:
+    """Досоздать постеры видео, загруженным до появления этой функции.
+
+    Зачем: без постера в списках видно чёрный прямоугольник и мелькает панель
+    плеера. Для видео MAX кадр берём из /videos и заливаем как фото. У видео
+    Telegram превью не сохранилось — их перезаливать владелице.
+    Возвращает число созданных постеров.
+    """
+    from sqlalchemy import select
+    from sqlalchemy.orm import aliased
+
+    from shop.bot.notify import owner_chat_id
+    from shop.db.models import ProductMedia
+    from shop.messengers.max import MaxAdapter
+
+    poster = aliased(ProductMedia)
+    async with database.session() as session:
+        rows = (await session.scalars(
+            select(ProductMedia)
+            .where(
+                ProductMedia.kind == "video",
+                ProductMedia.is_broken.is_(False),
+                ProductMedia.is_poster.is_(False),
+                ProductMedia.max_token.is_not(None),
+                ~select(poster.id)
+                .where(poster.poster_for_id == ProductMedia.id)
+                .exists(),
+            )
+            .limit(limit)
+        )).all()
+        targets = [
+            (int(m.id), str(m.max_token), int(m.product_id) if m.product_id else None,
+             m.variant_id, int(m.sort_order or 0))
+            for m in rows
+        ]
+
+    made = 0
+    chat = owner_chat_id("max")
+    for video_id, token, product_id, variant_id, sort_order in targets:
+        if product_id is None:
+            continue
+        adapter = MaxAdapter()
+        try:
+            poster = await _max_poster(adapter, token, chat, f"video{video_id}")
+        finally:
+            await adapter.close()
+        if not poster:
+            continue
+        async with database.session() as session:
+            row = await media_repo.add_media(
+                session, product_id, "photo",
+                tg_file_id=poster.get("tg_file_id"),
+                max_token=poster.get("max_token"),
+                messenger_mid=poster.get("messenger_mid"),
+                sort_order=sort_order, variant_id=variant_id,
+            )
+            row.is_poster = True
+            row.poster_for_id = video_id
+            await session.flush()
+        made += 1
+    if made:
+        logger.info("постеры видео: досоздано %s", made)
+    return made
+
+
 async def save_product_media(
     database: Any,
     *,

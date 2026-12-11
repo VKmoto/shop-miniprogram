@@ -109,31 +109,61 @@ function EditBody({
   const upload = async (files: File[]) => {
     if (files.length === 0) return;
     setBusy(true);
-    let done = 0;
+    setQueue(files.length > 1 ? `0/${files.length}` : "");
     const errors: string[] = [];
-    for (const file of files) {
-      // Проверяем размер до отправки: иначе телефон будет долго грузить файл,
-      // а сервер всё равно откажет (и человек увидит непонятную ошибку).
+    const progressByIndex = new Map<number, number>();
+    let done = 0;
+    let started = 0;
+
+    const refreshProgress = () => {
+      if (files.length === 0) return;
+      const sum = Array.from(progressByIndex.values()).reduce((a, b) => a + b, 0);
+      setProgress(Math.min(100, Math.round(sum / files.length)));
+    };
+
+    // Параллельно, но не больше двух файлов: телефон и канал не захлёбываются,
+    // а очередь всё равно движется заметно быстрее последовательной.
+    const CONCURRENCY = Math.min(2, files.length);
+    const runOne = async (index: number, file: File) => {
       const video = file.type.startsWith("video/") || /\.(mp4|mov|webm|mkv)$/i.test(file.name);
       const limitMb = video ? MEDIA_LIMITS_MB.video : MEDIA_LIMITS_MB.photo;
       if (file.size > limitMb * 1024 * 1024) {
         errors.push(
           `${file.name}: ${(file.size / 1024 / 1024).toFixed(1)} МБ — максимум ${limitMb} МБ`,
         );
-        continue;
+        progressByIndex.set(index, 100);
+        refreshProgress();
+        return;
       }
-      setQueue(files.length > 1 ? `${done + 1}/${files.length}` : "");
-      setProgress(0);
+      progressByIndex.set(index, 1);
+      refreshProgress();
       try {
-        // прогресс внутри файла масштабируем на общий счётчик
-        await uploadProductMedia(id, file, (p) =>
-          setProgress(Math.round(((done + p / 100) / files.length) * 100)),
-        );
+        await uploadProductMedia(id, file, (p) => {
+          progressByIndex.set(index, p);
+          refreshProgress();
+        });
         done += 1;
+        progressByIndex.set(index, 100);
       } catch (e) {
         errors.push(`${file.name}: ${e instanceof Error ? e.message : "ошибка"}`);
+        progressByIndex.set(index, 100);
       }
-    }
+      refreshProgress();
+      setQueue(files.length > 1 ? `${done}/${files.length}` : "");
+    };
+
+    const nextIndex = { value: 0 };
+    const worker = async () => {
+      while (true) {
+        const index = nextIndex.value++;
+        if (index >= files.length) return;
+        started += 1;
+        await runOne(index, files[index]);
+      }
+    };
+    await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+    void started;
+
     setBusy(false);
     setProgress(null);
     setQueue("");
