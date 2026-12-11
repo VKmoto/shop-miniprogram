@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, Union
 
@@ -57,20 +58,21 @@ _url_cache: dict[tuple[int, str, str], tuple[float, str]] = {}
 #  - видеопотоки: каждый занимает полосу и задачу, 3 — компромисс для 4-5 человек;
 #  - прогрев ссылок: не душим MAX API и канал фоновыми запросами;
 #  - вызовы MAX API ограничиваем в самом клиенте (max_client.MaxAPI).
-MAX_VIDEO_STREAMS = 3
 MAX_WARM_PARALLEL = 4
 
-_video_lock: Any = None
 _warm_lock: Any = None
 
 
-def _video_semaphore() -> Any:
-    import asyncio
+@asynccontextmanager
+async def _video_semaphore() -> Any:
+    """Без ограничения одновременных видеопотоков.
 
-    global _video_lock
-    if _video_lock is None:
-        _video_lock = asyncio.Semaphore(MAX_VIDEO_STREAMS)
-    return _video_lock
+    Пробовали семафор на 3: он полезен против перегрузки канала, но мобильный
+    браузер держит соединение открытым даже на паузе, и «зомби»-потоки занимали
+    все слоты — следующее видео не стартовало вовсе. Поэтому лимит снят, а
+    зомби отсекаются таймаутом записи в stream_remote.
+    """
+    yield
 
 
 def _warm_semaphore() -> Any:
@@ -117,9 +119,10 @@ async def stream_remote(request: Any, url: str, media_id: int | None = None) -> 
     Возвращает готовый StreamResponse aiohttp. Сессия живёт до конца генератора
     (закрывается в finally), поэтому память не растёт на размер файла.
 
-    Одновременных видеопотоков не больше `_MAX_VIDEO_STREAMS`: каждый ролик —
-    это полоса и задача в единственном процессе. Пять человек с видео иначе
-    выедают канал, и всё остальное (API, фото) встаёт в очередь.
+    Одновременные видеопотоки не ограничиваем: мобильный браузер держит
+    соединение открытым даже на паузе, и семафор превращал такие «зомби» в
+    очередь, из-за которой следующее видео не стартовало. Вместо лимита —
+    таймаут записи: если клиент перестал читать, поток обрывается.
     """
     import aiohttp
     import time
@@ -163,11 +166,18 @@ async def stream_remote(request: Any, url: str, media_id: int | None = None) -> 
         await response.prepare(request)
         try:
             async for chunk in upstream.content.iter_chunked(64 * 1024):
-                await response.write(chunk)
+                # Если клиент перестал читать (пауза/свайп/уход), запись встаёт
+                # в TCP-очередь и может висеть минутами, занимая канал. Ждём
+                # ограниченно и обрываем такой поток.
+                await asyncio.wait_for(response.write(chunk), timeout=20)
                 sent += len(chunk)
+        except asyncio.TimeoutError:
+            logger.info(
+                "видео %s: клиент не читает, поток оборван после %.1f МБ",
+                media_id, sent / 1024 / 1024,
+            )
         except (ConnectionResetError, RuntimeError):
-            # Плеер закрыл соединение (свайп/уход с экрана) — это норма: просто
-            # прекращаем качать и освобождаем слот для следующего видео.
+            # Плеер закрыл соединение — это норма: просто прекращаем качать.
             logger.debug("видео %s: клиент закрыл поток после %s байт", media_id, sent)
         finally:
             upstream.release()
