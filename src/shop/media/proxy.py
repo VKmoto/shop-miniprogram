@@ -204,7 +204,20 @@ async def stream_remote(request: Any, url: str, media_id: int | None = None) -> 
             value = upstream.headers.get(name)
             if value:
                 response.headers[name] = value
-        await response.prepare(request)
+        try:
+            await response.prepare(request)
+        except (ConnectionResetError, RuntimeError):
+            # Плеер/браузер закрыл соединение ещё до отправки заголовков
+            # (быстрый свайп, уход с экрана). Это норма, а не ошибка сервера:
+            # закрываем апстрим и выходим без стектрейса в логе.
+            upstream.release()
+            await session.close()
+            logger.debug("видео %s: клиент ушёл до начала отдачи", media_id)
+            return web.Response(status=204)
+        except Exception:
+            upstream.release()
+            await session.close()
+            raise
         try:
             pace_started = time.monotonic()
             async for chunk in upstream.content.iter_chunked(64 * 1024):
