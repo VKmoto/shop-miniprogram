@@ -84,6 +84,9 @@ class MaxAPI:
         self.token = token
         self._session: Optional[aiohttp.ClientSession] = None
         self._bot_username: str = ""
+        # Не больше 6 одновременных запросов к MAX API: фото/видео-прокси и
+        # прогрев ссылок иначе легко ловят лимиты (429) при нескольких людях.
+        self._api_sem = None
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -128,12 +131,15 @@ class MaxAPI:
 
     async def _request(self, method: str, path: str, **kwargs) -> dict:
         """Выполняет запрос с одним ретраем на сетевые ошибки и 5xx."""
-        result = await self._request_once(method, path, **kwargs)
-        if result.get("_retryable"):
-            result.pop("_retryable", None)
-            await asyncio.sleep(0.5)
+        if self._api_sem is None:
+            self._api_sem = asyncio.Semaphore(6)
+        async with self._api_sem:
             result = await self._request_once(method, path, **kwargs)
-            result.pop("_retryable", None)
+            if result.get("_retryable"):
+                result.pop("_retryable", None)
+                await asyncio.sleep(0.5)
+                result = await self._request_once(method, path, **kwargs)
+                result.pop("_retryable", None)
         return result
 
     # === Callback ===

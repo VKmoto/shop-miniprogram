@@ -1571,7 +1571,7 @@ async def media(request: web.Request) -> web.StreamResponse:
         return web.Response(status=404, text="Медиа недоступно")
     if isinstance(result, StreamInfo):
         # видео идёт потоком: плеер начинает играть, не дожидаясь конца загрузки
-        return await stream_remote(request, result.url)
+        return await stream_remote(request, result.url, media_id=media_id)
     if isinstance(result, RedirectInfo):
         return web.HTTPFound(result.url)
     data, content_type = result

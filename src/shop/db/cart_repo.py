@@ -45,16 +45,52 @@ async def add_item(
     session: AsyncSession, account_id: int, product_id: int, qty: int = 1,
     *, variant_id: Optional[int] = None,
 ) -> Cart:
+    """Добавить количество атомарно: без «прочитал → прибавил → записал».
+
+    Раньше два одновременных нажатия «в корзину» могли потерять единицу или
+    создать дубль строки. Теперь это один INSERT ... ON CONFLICT DO UPDATE:
+    количество прибавляет сама база (qty = qty + N). Уникальность обеспечивают
+    частичные индексы uq_cart_items_novariant / uq_cart_items_variant
+    (миграция 0014): у товара без фасовки variant_id = NULL, а NULL-ы в Postgres
+    не считаются равными, поэтому индексы раздельные.
+    """
+    from sqlalchemy import text
+
     cart = await get_cart(session, account_id, create=True)
-    existing = _find(cart, product_id, variant_id)
-    if existing is None:
-        session.add(CartItem(
-            cart_id=cart.id, product_id=product_id,
-            variant_id=variant_id, qty=max(1, qty),
-        ))
+    if cart is None:  # теоретически недостижимо: create=True
+        raise RuntimeError("не удалось создать корзину")
+    if variant_id is None:
+        stmt = text(
+            """
+            INSERT INTO cart_items (cart_id, product_id, variant_id, qty)
+            VALUES (:cart_id, :product_id, NULL, :qty)
+            ON CONFLICT (cart_id, product_id, variant_id)
+              WHERE variant_id IS NULL
+            DO UPDATE SET qty = LEAST(cart_items.qty + EXCLUDED.qty, 999)
+            """
+        )
     else:
-        existing.qty = existing.qty + max(1, qty)
+        stmt = text(
+            """
+            INSERT INTO cart_items (cart_id, product_id, variant_id, qty)
+            VALUES (:cart_id, :product_id, :variant_id, :qty)
+            ON CONFLICT (cart_id, product_id, variant_id)
+              WHERE variant_id IS NOT NULL
+            DO UPDATE SET qty = LEAST(cart_items.qty + EXCLUDED.qty, 999)
+            """
+        )
+    await session.execute(
+        stmt,
+        {
+            "cart_id": cart.id,
+            "product_id": product_id,
+            "variant_id": variant_id,
+            "qty": max(1, qty),
+        },
+    )
     await session.flush()
+    # перечитываем корзину, чтобы отдать актуальные позиции (и сбросить кэш ORM)
+    session.expire_all()
     return await get_cart(session, account_id)
 
 

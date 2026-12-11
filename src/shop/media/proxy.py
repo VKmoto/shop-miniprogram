@@ -53,6 +53,34 @@ _video_token_cache: dict[int, str] = {}
 _URL_CACHE_TTL_S = 90.0
 _url_cache: dict[tuple[int, str, str], tuple[float, str]] = {}
 
+# Глобальные ограничители параллельности (на процесс):
+#  - видеопотоки: каждый занимает полосу и задачу, 3 — компромисс для 4-5 человек;
+#  - прогрев ссылок: не душим MAX API и канал фоновыми запросами;
+#  - вызовы MAX API ограничиваем в самом клиенте (max_client.MaxAPI).
+MAX_VIDEO_STREAMS = 3
+MAX_WARM_PARALLEL = 4
+
+_video_lock: Any = None
+_warm_lock: Any = None
+
+
+def _video_semaphore() -> Any:
+    import asyncio
+
+    global _video_lock
+    if _video_lock is None:
+        _video_lock = asyncio.Semaphore(MAX_VIDEO_STREAMS)
+    return _video_lock
+
+
+def _warm_semaphore() -> Any:
+    import asyncio
+
+    global _warm_lock
+    if _warm_lock is None:
+        _warm_lock = asyncio.Semaphore(MAX_WARM_PARALLEL)
+    return _warm_lock
+
 
 def _cache_url(media_id: int, platform: str, kind: str, url: str) -> None:
     """Запомнить ссылку MAX на ~1.5 минуты (у неё есть свой срок жизни)."""
@@ -83,13 +111,18 @@ class StreamInfo:
     url: str
 
 
-async def stream_remote(request: Any, url: str) -> Any:
+async def stream_remote(request: Any, url: str, media_id: int | None = None) -> Any:
     """Проксировать видео потоком, поддерживая Range от клиента.
 
     Возвращает готовый StreamResponse aiohttp. Сессия живёт до конца генератора
     (закрывается в finally), поэтому память не растёт на размер файла.
+
+    Одновременных видеопотоков не больше `_MAX_VIDEO_STREAMS`: каждый ролик —
+    это полоса и задача в единственном процессе. Пять человек с видео иначе
+    выедают канал, и всё остальное (API, фото) встаёт в очередь.
     """
     import aiohttp
+    import time
     from aiohttp import web
 
     from shop.kit.tls import cached_ssl_context
@@ -99,39 +132,52 @@ async def stream_remote(request: Any, url: str) -> Any:
     if range_header:
         headers["Range"] = range_header
     timeout = aiohttp.ClientTimeout(total=None, connect=20, sock_read=120)
-    session = aiohttp.ClientSession(
-        timeout=timeout, connector=aiohttp.TCPConnector(ssl=cached_ssl_context()),
-    )
-    try:
-        upstream = await session.get(url, headers=headers)
-    except Exception:
-        await session.close()
-        raise
-    if upstream.status >= 400:
-        upstream.release()
-        await session.close()
-        return web.Response(status=404, text="Видео недоступно")
+    started = time.monotonic()
+    sent = 0
+    async with _video_semaphore():
+        session = aiohttp.ClientSession(
+            timeout=timeout, connector=aiohttp.TCPConnector(ssl=cached_ssl_context()),
+        )
+        try:
+            upstream = await session.get(url, headers=headers)
+        except Exception:
+            await session.close()
+            raise
+        if upstream.status >= 400:
+            upstream.release()
+            await session.close()
+            return web.Response(status=404, text="Видео недоступно")
 
-    response = web.StreamResponse(
-        status=upstream.status,
-        headers={
-            "Content-Type": upstream.headers.get("Content-Type", "video/mp4"),
-            "Accept-Ranges": "bytes",
-            "Cache-Control": "public, max-age=86400, immutable",
-        },
-    )
-    for name in ("Content-Length", "Content-Range"):
-        value = upstream.headers.get(name)
-        if value:
-            response.headers[name] = value
-    await response.prepare(request)
-    try:
-        async for chunk in upstream.content.iter_chunked(64 * 1024):
-            await response.write(chunk)
-    finally:
-        upstream.release()
-        await session.close()
-    return response
+        response = web.StreamResponse(
+            status=upstream.status,
+            headers={
+                "Content-Type": upstream.headers.get("Content-Type", "video/mp4"),
+                "Accept-Ranges": "bytes",
+                "Cache-Control": "public, max-age=86400, immutable",
+            },
+        )
+        for name in ("Content-Length", "Content-Range"):
+            value = upstream.headers.get(name)
+            if value:
+                response.headers[name] = value
+        await response.prepare(request)
+        try:
+            async for chunk in upstream.content.iter_chunked(64 * 1024):
+                await response.write(chunk)
+                sent += len(chunk)
+        finally:
+            upstream.release()
+            await session.close()
+        elapsed = time.monotonic() - started
+        # Диагностика скорости видео: видно, сколько шёл ролик и с какой скоростью.
+        if sent and (elapsed > 2.0 or sent > 2 * 1024 * 1024):
+            speed = (sent / 1024 / 1024) / max(elapsed, 0.001)
+            logger.info(
+                "видео %s: %.1f МБ за %.1f с (%.2f МБ/с)",
+                media_id if media_id is not None else "?",
+                sent / 1024 / 1024, elapsed, speed,
+            )
+        return response
 
 
 async def fetch_remote_bytes(url: str) -> Optional[bytes]:
@@ -597,10 +643,8 @@ def warm_media_urls_async(
         return
 
     async def run() -> None:
-        semaphore = asyncio.Semaphore(4)
-
         async def one(media_id: int) -> None:
-            async with semaphore:
+            async with _warm_semaphore():
                 await _warm_one(app_or_deps, media_id, platform)
 
         await asyncio.gather(*(one(i) for i in ids), return_exceptions=True)
