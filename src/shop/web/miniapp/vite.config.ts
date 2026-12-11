@@ -12,6 +12,16 @@ export default defineConfig({
     // dist коммитится в repo (Amvera крутит python-toolchain и npm не запускает) —
     // source maps на 2+ МБ в прод-бандле не нужны
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        // Библиотеки в отдельный чанк: при обновлении приложения меняется только
+        // наш код, а React+иконки остаются в кэше браузера (у них год immutable).
+        manualChunks: {
+          vendor: ["react", "react-dom"],
+          icons: ["@phosphor-icons/react"],
+        },
+      },
+    },
   },
   server: {
     proxy: {
