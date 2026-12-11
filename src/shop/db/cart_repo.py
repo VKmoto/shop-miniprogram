@@ -62,8 +62,8 @@ async def add_item(
     if variant_id is None:
         stmt = text(
             """
-            INSERT INTO cart_items (cart_id, product_id, variant_id, qty)
-            VALUES (:cart_id, :product_id, NULL, :qty)
+            INSERT INTO cart_items (cart_id, product_id, variant_id, qty, added_at)
+            VALUES (:cart_id, :product_id, NULL, :qty, NOW())
             ON CONFLICT (cart_id, product_id, variant_id)
               WHERE variant_id IS NULL
             DO UPDATE SET qty = LEAST(cart_items.qty + EXCLUDED.qty, 999)
@@ -72,8 +72,8 @@ async def add_item(
     else:
         stmt = text(
             """
-            INSERT INTO cart_items (cart_id, product_id, variant_id, qty)
-            VALUES (:cart_id, :product_id, :variant_id, :qty)
+            INSERT INTO cart_items (cart_id, product_id, variant_id, qty, added_at)
+            VALUES (:cart_id, :product_id, :variant_id, :qty, NOW())
             ON CONFLICT (cart_id, product_id, variant_id)
               WHERE variant_id IS NOT NULL
             DO UPDATE SET qty = LEAST(cart_items.qty + EXCLUDED.qty, 999)
