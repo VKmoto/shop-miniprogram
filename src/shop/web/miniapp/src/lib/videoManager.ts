@@ -1,10 +1,14 @@
 /**
  * Менеджер видео: не больше MAX_ACTIVE_VIDEOS одновременно.
  *
- * Зачем: каждое играющее видео — это поток байтов через наш сервер и декодер
- * в телефоне. Когда их больше двух, канал делится, и всё начинает «дёргаться».
- * Поэтому активные ролики ограничены, а вытесненный не выбрасывается насовсем:
- * запоминаем позицию (currentTime) и возвращаемся к ней при повторном показе.
+ * Каждый играющий ролик — поток байтов через наш сервер и декодер в телефоне.
+ * Когда их больше двух, канал делится и всё «дёргается». Поэтому активных не
+ * больше двух, а вытесненный не теряется:
+ * — запоминаем позицию (currentTime) и продолжаем с неё;
+ * — помним, что этот ролик ХОТЯТ показывать (`wanted`), и когда слот
+ *   освобождается, возвращаем его в работу. Без этого каталог с несколькими
+ *   видео «замирал»: третий ролик вытеснял первый, а первый больше не
+ *   запускался, потому что его карточка осталась видимой.
  */
 import { MAX_ACTIVE_VIDEOS, chooseEviction, type ActiveVideo } from "./videoPolicy";
 
@@ -17,6 +21,9 @@ interface Entry {
 }
 
 const entries = new Map<string, Entry>();
+/** Что пользователь хочет видеть: даже если вытеснено — вернём при слоте. */
+const wanted = new Map<string, { el: HTMLVideoElement; url: string }>();
+let pumping = false;
 
 function now(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -33,7 +40,6 @@ function detach(el: HTMLVideoElement): void {
   }
 }
 
-/** Записать текущую позицию, чтобы вернуться к ней. */
 function remember(id: string): void {
   const entry = entries.get(id);
   if (!entry) return;
@@ -41,29 +47,9 @@ function remember(id: string): void {
   if (Number.isFinite(t) && t > 0) entry.time = t;
 }
 
-/** Сделать ролик активным: загрузить источник, продолжить с сохранённой позиции. */
-export function activateVideo(id: string, el: HTMLVideoElement, url: string): void {
-  let entry = entries.get(id);
-  if (entry && entry.el !== el) {
-    detach(entry.el);
-    entries.delete(id);
-    entry = undefined;
-  }
-  if (!entry) {
-    entry = { el, url, time: 0, lastUsed: now() };
-    entries.set(id, entry);
-  }
-  entry.lastUsed = now();
-
-  // кого вытеснить, если активных стало больше лимита
-  const active: ActiveVideo[] = [...entries.entries()].map(([eid, e]) => ({
-    id: eid,
-    lastUsed: e.lastUsed,
-  }));
-  const victim = chooseEviction(active, id);
-  if (victim) deactivateVideo(victim);
-
-  if (el.getAttribute("src") !== url) el.src = url;
+function startPlayback(id: string, entry: Entry): void {
+  const el = entry.el;
+  if (el.getAttribute("src") !== entry.url) el.src = entry.url;
   const resume = entry.time;
   const start = () => {
     if (resume > 0 && Number.isFinite(el.duration) && resume < el.duration - 0.2) {
@@ -80,26 +66,92 @@ export function activateVideo(id: string, el: HTMLVideoElement, url: string): vo
   else el.addEventListener("loadedmetadata", start, { once: true });
 }
 
+/** Вытеснить лишние активные, сохранив их в `wanted` (вернутся позже). */
+function enforceLimit(keepId: string): void {
+  let guard = 0;
+  while (entries.size > MAX_ACTIVE_VIDEOS && guard++ < 10) {
+    const active: ActiveVideo[] = [...entries.entries()].map(([id, e]) => ({
+      id,
+      lastUsed: e.lastUsed,
+    }));
+    const victim = chooseEviction(active, keepId);
+    if (!victim) break;
+    const entry = entries.get(victim);
+    if (!entry) break;
+    remember(victim);
+    detach(entry.el);
+    entries.delete(victim);
+  }
+}
+
+/** Вернуть в работу то, что хотят видеть, если есть свободный слот. */
+function pump(): void {
+  if (pumping) return;
+  pumping = true;
+  try {
+    for (const [id, w] of wanted) {
+      if (entries.size >= MAX_ACTIVE_VIDEOS) break;
+      if (entries.has(id)) continue;
+      attach(id, w.el, w.url);
+    }
+  } finally {
+    pumping = false;
+  }
+}
+
+function attach(id: string, el: HTMLVideoElement, url: string): void {
+  let entry = entries.get(id);
+  const previousTime = entry?.time ?? 0;
+  if (entry && entry.el !== el) {
+    detach(entry.el);
+    entries.delete(id);
+    entry = undefined;
+  }
+  if (!entry) {
+    entry = { el, url, time: previousTime, lastUsed: now() };
+    entries.set(id, entry);
+  }
+  entry.lastUsed = now();
+  enforceLimit(id);
+  startPlayback(id, entry);
+}
+
+/** Сделать ролик активным: загрузить источник, продолжить с сохранённой позиции. */
+export function activateVideo(id: string, el: HTMLVideoElement, url: string): void {
+  wanted.set(id, { el, url });
+  attach(id, el, url);
+}
+
 /** Остановить конкретный ролик, запомнив позицию (пользователь вернётся). */
 export function deactivateVideo(id: string): void {
+  wanted.delete(id);
   const entry = entries.get(id);
   if (!entry) return;
   remember(id);
   detach(entry.el);
   entries.delete(id);
+  pump();
 }
 
 /** Полное освобождение: смена экрана, уход в фон, размонтирование. */
 export function releaseAllVideos(): void {
-  for (const id of [...entries.keys()]) deactivateVideo(id);
+  wanted.clear();
+  for (const id of [...entries.keys()]) {
+    const entry = entries.get(id);
+    if (!entry) continue;
+    detach(entry.el);
+    entries.delete(id);
+  }
 }
 
-/** Элемент исчез из DOM — забываем его позицию и отпускаем поток. */
+/** Элемент исчез из DOM — забываем его и отпускаем поток. */
 export function unregisterVideo(id: string): void {
+  wanted.delete(id);
   const entry = entries.get(id);
   if (!entry) return;
   detach(entry.el);
   entries.delete(id);
+  pump();
 }
 
 export function activeVideoCount(): number {

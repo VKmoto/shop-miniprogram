@@ -5,7 +5,9 @@ import { useApi } from "../../hooks/useApi";
 import { formatMoney } from "../../lib/format";
 import { useRouter } from "../../router";
 import { useCart } from "../../state/cart";
-import { releaseAllVideos } from "../../lib/videoManager";
+import {
+  activateVideo, deactivateVideo, releaseAllVideos, unregisterVideo,
+} from "../../lib/videoManager";
 import { TopBar } from "../../components/TopBar";
 import { Button } from "../../components/Button";
 import { Stepper } from "../../components/Stepper";
@@ -18,6 +20,60 @@ import { t } from "../../lib/i18n";
 /** Карточка товара. Товар может продаваться в нескольких ФАСОВКАХ («100 г»,
     «1 кг», «250 мл»): у каждой своя цена и остаток, и покупатель набирает
     количество по каждой отдельно — за один заход можно взять несколько. */
+/** Видео-слайд карточки товара: активный играет, остальные ждут своего часа. */
+function ProductSlideVideo({
+  id, url, poster, active, soundOn, onSoundBlocked, onError,
+}: {
+  id: string;
+  url: string;
+  poster?: string;
+  active: boolean;
+  soundOn: boolean;
+  onSoundBlocked: () => void;
+  onError: () => void;
+}) {
+  const ref = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (active) activateVideo(id, el, url);
+    else deactivateVideo(id);
+  }, [active, url, id]);
+
+  useEffect(() => () => unregisterVideo(id), [id]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.muted = !soundOn;
+    if (!active) return;
+    const played = el.play();
+    if (played && typeof played.catch === "function") {
+      // Браузер не разрешил звук без действия пользователя — покажем кнопку.
+      played.catch(() => {
+        el.muted = true;
+        onSoundBlocked();
+      });
+    }
+  }, [active, soundOn, onSoundBlocked]);
+
+  return (
+    <video
+      ref={ref}
+      poster={poster}
+      muted
+      loop
+      playsInline
+      preload="none"
+      disablePictureInPicture
+      controls={false}
+      onError={onError}
+      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+    />
+  );
+}
+
 export function ProductScreen({ id }: { id: string }) {
   const router = useRouter();
   const { addMany, pending } = useCart();
@@ -162,22 +218,7 @@ function Body({
   const [dragging, setDragging] = useState(false);
   // Звук видео: браузер не даёт автозапуск со звуком без действия пользователя.
   const [soundOn, setSoundOn] = useState(false);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
   useEffect(() => () => releaseAllVideos(), []);
-
-  // Пытаемся включить звук сразу. Если браузер запретил — остаёмся без звука
-  // и показываем кнопку «Включить звук» (один тап — и играет со звуком).
-  useEffect(() => {
-    const el = videoRef.current;
-    if (!el || soundOn) return;
-    el.muted = false;
-    const played = el.play();
-    if (played && typeof played.catch === "function") {
-      played.catch(() => {
-        el.muted = true;
-      });
-    }
-  }, [active, soundOn]);
   const startX = useRef<number | null>(null);
   const go = (delta: number) => {
     if (gallery.length < 2) return;
@@ -243,57 +284,38 @@ function Body({
                     <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center" }}>
                       <Package size={40} weight="duotone" color="var(--text-muted)" />
                     </div>
-                  ) : m.kind === "video" ? (
-                    i === active ? (
-                      // Видео со звуком: пробуем запустить сразу со звуком, но
-                      // браузер разрешает это только после действия пользователя.
-                      // Если запретил — играем без звука и показываем кнопку,
-                      // которой владелец/покупатель включает звук одним тапом.
-                      <div style={{ position: "relative", width: "100%", height: "100%" }}>
-                        <video
-                          ref={videoRef}
-                          src={m.url}
-                          poster={m.poster}
-                          autoPlay
-                          muted={!soundOn}
-                          loop
-                          playsInline
-                          disablePictureInPicture
-                          controls={false}
-                          preload="auto"
-                          onError={() => setFailed((prev) => (prev.includes(m.id) ? prev : [...prev, m.id]))}
-                          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                        />
-                        {!soundOn ? (
-                          <button
-                            type="button"
-                            onClick={() => setSoundOn(true)}
-                            aria-label={t("app.product_screen.sound_on")}
-                            className="pressable"
-                            style={{
-                              position: "absolute", right: 10, bottom: 10,
-                              display: "flex", alignItems: "center", gap: 6,
-                              padding: "8px 12px", borderRadius: 999, border: 0,
-                              background: "rgba(0,0,0,0.55)", color: "#fff",
-                              fontSize: 13, fontWeight: 600, cursor: "pointer",
-                            }}
-                          >
-                            <SpeakerHigh size={16} weight="fill" />
-                            {t("app.product_screen.sound_label")}
-                          </button>
-                        ) : null}
-                      </div>
-                    ) : (
-                      // неактивный слайд: показываем кадр-постер, видео не грузим
-                      m.poster || m.url ? (
-                        <img
-                          src={m.poster ?? m.url}
-                          alt=""
-                          loading="lazy"
-                          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                        />
-                      ) : null
-                    )
+                                    ) : m.kind === "video" ? (
+                    // Видео-слайд всегда в DOM: при возврате к нему продолжаем
+                    // с того места, где остановились (позицию хранит менеджер).
+                    <div style={{ position: "relative", width: "100%", height: "100%" }}>
+                      <ProductSlideVideo
+                        id={m.id}
+                        url={m.url}
+                        poster={m.poster}
+                        active={i === active}
+                        soundOn={soundOn}
+                        onSoundBlocked={() => setSoundOn(false)}
+                        onError={() => setFailed((prev) => (prev.includes(m.id) ? prev : [...prev, m.id]))}
+                      />
+                      {i === active && !soundOn ? (
+                        <button
+                          type="button"
+                          onClick={() => setSoundOn(true)}
+                          aria-label={t("app.product_screen.sound_on")}
+                          className="pressable"
+                          style={{
+                            position: "absolute", right: 10, bottom: 10,
+                            display: "flex", alignItems: "center", gap: 6,
+                            padding: "8px 12px", borderRadius: 999, border: 0,
+                            background: "rgba(0,0,0,0.55)", color: "#fff",
+                            fontSize: 13, fontWeight: 600, cursor: "pointer",
+                          }}
+                        >
+                          <SpeakerHigh size={16} weight="fill" />
+                          {t("app.product_screen.sound_label")}
+                        </button>
+                      ) : null}
+                    </div>
                   ) : (
                     <img
                       src={m.url}
