@@ -14,12 +14,15 @@ export interface MediaRef {
   id: string;
   kind: "photo" | "video";
   thumbnail_url: string;
+  /** Первый кадр видео (мессенджер делает его сам) */
+  poster_url?: string;
 }
 
 export interface MediaFull {
   id: string;
   kind: "photo" | "video";
   url: string;
+  poster_url?: string;
 }
 
 export interface Category {

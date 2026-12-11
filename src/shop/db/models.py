@@ -170,6 +170,14 @@ class ProductMedia(Base):
     height: Mapped[Optional[int]] = mapped_column(Integer)
     duration: Mapped[Optional[int]] = mapped_column(Integer)
     is_broken: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Постер видео: кадр-обложка, который мессенджер делает сам. Хранится как
+    # отдельная строка-фото, но в галерею не попадает — только как «первый кадр»
+    # для превью и плеера (иначе в списках видно пустое место и мигает плеер).
+    is_poster: Mapped[bool] = mapped_column(Boolean, default=False)
+    # К какому видео относится постер (для видео-строки; NULL у обычных фото)
+    poster_for_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("product_media.id", ondelete="CASCADE"), index=True
+    )
 
     product: Mapped["Product"] = relationship(back_populates="media")
     variant: Mapped[Optional["ProductVariant"]] = relationship(back_populates="media")

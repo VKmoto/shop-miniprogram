@@ -18,6 +18,7 @@ interface Slide {
   id: string;
   url: string;
   kind: "photo" | "video";
+  poster?: string;
 }
 
 function slideList(product: CatalogProduct): Slide[] {
@@ -26,6 +27,7 @@ function slideList(product: CatalogProduct): Slide[] {
       id: m.id,
       url: m.thumbnail_url || `/media/${m.id}`,
       kind: m.kind === "video" ? ("video" as const) : ("photo" as const),
+      poster: m.poster_url,
     }))
     .filter((s) => Boolean(s.url))
     .slice(0, 5);
@@ -141,18 +143,26 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
                 }}
               >
                 {s.kind === "video" ? (
-                  // Обложка-видео проигрывается сама: без звука, по кругу.
-                  // Так в каталоге видно движение товара, а не значок «плей».
+                  // Обложка-видео: автоплей без звука, постер — первый кадр от
+                  // мессенджера. pointerEvents: none убирает нативные элементы
+                  // плеера, поэтому не мигает «панель видео» — только кадр.
                   <video
                     src={s.url}
+                    poster={s.poster}
                     autoPlay
                     muted
                     loop
                     playsInline
                     preload="metadata"
+                    disablePictureInPicture
+                    controls={false}
+                    controlsList="nodownload noplaybackrate noremoteplayback"
                     draggable={false}
                     onError={() => setFailed((prev) => (prev.includes(s.id) ? prev : [...prev, s.id]))}
-                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                    style={{
+                      width: "100%", height: "100%", objectFit: "cover",
+                      display: "block", pointerEvents: "none",
+                    }}
                   />
                 ) : (
                   <img

@@ -42,11 +42,23 @@ def media_full(m: ProductMedia) -> dict:
 
 
 def _product_media(p: Product) -> list[ProductMedia]:
-    """Фото САМОГО товара (у фасовок свои фото — они в variants)."""
+    """Медиа САМОГО товара (у фасовок свои). Постеры видео — не фото галереи."""
     return [
         m for m in getattr(p, "media", [])
         if not m.is_broken and getattr(m, "variant_id", None) is None
+        and not getattr(m, "is_poster", False)
     ]
+
+
+def _posters_by_video(p: Product) -> dict[int, str]:
+    """video_id → url постера (первый кадр, который сделал мессенджер)."""
+    out: dict[int, str] = {}
+    for m in getattr(p, "media", []):
+        if getattr(m, "is_poster", False) and not m.is_broken:
+            target = getattr(m, "poster_for_id", None)
+            if target:
+                out[int(target)] = f"/media/{m.id}"
+    return out
 
 
 def _variants_view(p: Product, media_fn, *, only_active: bool = True) -> list[dict]:
@@ -57,17 +69,26 @@ def _variants_view(p: Product, media_fn, *, only_active: bool = True) -> list[di
     out: list[dict] = []
     for v in variants:
         media = []
+        # постеры видео лежат отдельными строками — в галерею фасовки не идут
+        posters = {
+            int(m.poster_for_id): f"/media/{m.id}"
+            for m in getattr(v, "media", [])
+            if getattr(m, "is_poster", False) and getattr(m, "poster_for_id", None)
+        }
         for m in getattr(v, "media", []):
-            if m.is_broken:
+            if m.is_broken or getattr(m, "is_poster", False):
                 continue
             # отдаём ОБА поля: галерея товара читает url, карточки — thumbnail_url.
             # Раньше покупателю уходил только thumbnail_url, из-за чего фото
             # фасовки в галерее не показывалось (выглядело как «товар без фото»).
-            media.append({
+            entry = {
                 "id": str(m.id), "kind": m.kind,
                 "url": f"/media/{m.id}",
                 "thumbnail_url": f"/media/{m.id}",
-            })
+            }
+            if posters.get(int(m.id)):
+                entry["poster_url"] = posters[int(m.id)]
+            media.append(entry)
         out.append({
             "id": str(v.id),
             "label": v.label,
@@ -120,15 +141,19 @@ def _all_media(p: Product, *, editor: bool = False) -> list[dict]:
     """
     seen: set[str] = set()
     out: list[dict] = []
+    posters = _posters_by_video(p)
     # Порядок — как загружала владелица: сначала медиа товара по sort_order,
     # затем медиа фасовок. Видео больше не «прыгает» на обложку само по себе.
     source = sorted(
         list(_product_media(p))
-        + [m for v in getattr(p, "variants", []) for m in getattr(v, "media", [])],
+        + [
+            m for v in getattr(p, "variants", []) for m in getattr(v, "media", [])
+            if not getattr(m, "is_poster", False)
+        ],
         key=lambda m: (int(getattr(m, "sort_order", 0) or 0), int(m.id)),
     )
     for m in source:
-        if m.is_broken:
+        if m.is_broken or getattr(m, "is_poster", False):
             continue
         mid = str(m.id)
         if mid in seen:
@@ -138,6 +163,10 @@ def _all_media(p: Product, *, editor: bool = False) -> list[dict]:
             "id": mid, "kind": m.kind,
             "url": f"/media/{m.id}", "thumbnail_url": f"/media/{m.id}",
         }
+        # первый кадр для видео: превью в списках и poster у плеера
+        poster = posters.get(int(m.id))
+        if poster:
+            entry["poster_url"] = poster
         var_id = getattr(m, "variant_id", None)
         if var_id:
             label = next(

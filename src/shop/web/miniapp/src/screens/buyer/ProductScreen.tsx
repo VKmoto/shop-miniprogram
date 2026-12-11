@@ -174,6 +174,7 @@ function Body({
             current.kind === "video" ? (
               <video
                 src={current.url}
+                poster={(current as { poster_url?: string }).poster_url}
                 controls
                 playsInline
                 preload="metadata"

@@ -16,11 +16,14 @@ TelegramAdapter/MaxAdapter по platform (и закрываем его посл�
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from typing import Any, Callable, Optional, Sequence
 
 from shop.db import catalog_repo, media_repo
 from shop.media.limits import validate_photo, validate_video
+
+logger = logging.getLogger("shop.media.upload")
 
 
 class MediaUploadError(ValueError):
@@ -130,6 +133,42 @@ def _make_adapter(platform: str) -> Any:
     return TelegramAdapter()
 
 
+async def _max_poster(
+    adapter: Any, token: str, owner_chat_id: str, filename: str
+) -> Optional[dict]:
+    """Постер видео MAX: взять thumbnail из /videos и залить его как фото.
+
+    Нужен «первый кадр» в списках: сам ролик в каталоге/плитках показывать
+    нельзя (тяжёлый), а без кадра остаётся пустое место.
+    """
+    from shop.media.proxy import fetch_remote_bytes
+
+    try:
+        info = await adapter.client.get_video_info(token)
+        thumb = (info or {}).get("thumbnail")
+        url = (thumb or {}).get("url") if isinstance(thumb, dict) else None
+        if not url:
+            return None
+        image = await fetch_remote_bytes(url)
+        if not image:
+            return None
+        payload = await adapter.client.upload_image(f"{filename}.jpg", image)
+        if not payload or not payload.get("token"):
+            return None
+        img_token = str(payload["token"])
+        from shop.messengers.max import extract_message_id
+
+        chat = adapter._as_int(owner_chat_id[2:]) if owner_chat_id.startswith("u:") else adapter._as_int(owner_chat_id)
+        mid = None
+        if chat:
+            resp = await adapter.client.send_photo_message(chat, "постер видео", img_token)
+            mid = extract_message_id(resp) or None
+        return {"max_token": img_token, "messenger_mid": mid}
+    except Exception:  # noqa: BLE001 — постер не критичен для загрузки видео
+        logger.exception("не удалось сделать постер видео %s", filename)
+        return None
+
+
 async def save_product_media(
     database: Any,
     *,
@@ -162,6 +201,7 @@ async def save_product_media(
     if adapter is None:
         adapter = _make_adapter(platform)
 
+    poster_id: Optional[int] = None
     try:
         # 1) Загрузка в мессенджер (сеть — только здесь, закрываемся в finally).
         try:
@@ -176,8 +216,17 @@ async def save_product_media(
         tg_file_id = getattr(ref, "tg_file_id", None)
         max_token = getattr(ref, "max_token", None)
         messenger_mid = getattr(ref, "messenger_mid", None)
+        poster_tg = getattr(ref, "poster_tg_file_id", None)
         if not tg_file_id and not max_token:
             raise MediaUploadError("мессенджер не вернул идентификатор файла")
+
+        # Постер видео: отдельная строка-фото с первым кадром.
+        poster: Optional[dict] = None
+        if kind == "video":
+            if platform == "max" and max_token:
+                poster = await _max_poster(adapter, max_token, owner_chat_id, filename)
+            elif poster_tg:
+                poster = {"tg_file_id": poster_tg}
 
         # 2) Проверка товара + запись строки в своей сессии (commit на выходе).
         async with database.session() as session:
@@ -199,6 +248,20 @@ async def save_product_media(
             new_id = int(media.id)
             used_kind = media.kind
             used_sort = int(media.sort_order)
+            poster_id = None
+            if poster:
+                row = await media_repo.add_media(
+                    session, product_id, "photo",
+                    tg_file_id=poster.get("tg_file_id"),
+                    max_token=poster.get("max_token"),
+                    messenger_mid=poster.get("messenger_mid"),
+                    sort_order=used_sort,
+                    variant_id=variant_id,
+                )
+                row.is_poster = True
+                row.poster_for_id = new_id
+                await session.flush()
+                poster_id = int(row.id)
     finally:
         # Закрываем ТОЛЬКО созданный нами адаптер (чужой принадлежит владельцу).
         if owns_adapter:
@@ -214,6 +277,7 @@ async def save_product_media(
         "tg_file_id": tg_file_id,
         "max_token": max_token,
         "messenger_mid": messenger_mid,
+        "poster_id": poster_id,
     }
 
 

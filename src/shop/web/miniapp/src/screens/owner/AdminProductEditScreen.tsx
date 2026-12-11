@@ -67,6 +67,8 @@ function EditBody({
   // Прогресс загрузки в процентах: видео идёт кусками, и человеку нужно видеть,
   // что процесс жив (иначе кажется, что приложение зависло).
   const [progress, setProgress] = useState<number | null>(null);
+  // «2/5» — сколько файлов из очереди уже загружено (множественная загрузка)
+  const [queue, setQueue] = useState("");
   // Фасовки: локальная копия, чтобы правки применялись сразу
   const [variants, setVariants] = useState(initial.variants ?? []);
   // Фото, которое не открылось (сервер не смог отдать картинку). Показываем
@@ -104,35 +106,46 @@ function EditBody({
     }
   };
 
-  const upload = async (file: File) => {
-    // Проверяем размер до отправки: иначе телефон будет долго грузить файл,
-    // а сервер всё равно откажет (и человек увидит непонятную ошибку).
-    const video = file.type.startsWith("video/") || /\.(mp4|mov|webm|mkv)$/i.test(file.name);
-    const limitMb = video ? MEDIA_LIMITS_MB.video : MEDIA_LIMITS_MB.photo;
-    if (file.size > limitMb * 1024 * 1024) {
-      hapticNotify("error");
-      alert(
-        `${video ? "Видео" : "Фото"} весит ${(file.size / 1024 / 1024).toFixed(1)} МБ, ` +
-        `а можно до ${limitMb} МБ. Сожмите файл или снимите короче.`,
-      );
-      if (fileRef.current) fileRef.current.value = "";
-      return;
-    }
+  const upload = async (files: File[]) => {
+    if (files.length === 0) return;
     setBusy(true);
-    setProgress(0);
-    try {
-      await uploadProductMedia(id, file, setProgress);
-      hapticNotify("success");
-      showToast(video ? "Видео добавлено" : "Фото добавлено");
-      onSaved();
-    } catch (e) {
-      hapticNotify("error");
-      alert(e instanceof Error ? e.message : "Ошибка загрузки");
-    } finally {
-      setBusy(false);
-      setProgress(null);
-      if (fileRef.current) fileRef.current.value = "";
+    let done = 0;
+    const errors: string[] = [];
+    for (const file of files) {
+      // Проверяем размер до отправки: иначе телефон будет долго грузить файл,
+      // а сервер всё равно откажет (и человек увидит непонятную ошибку).
+      const video = file.type.startsWith("video/") || /\.(mp4|mov|webm|mkv)$/i.test(file.name);
+      const limitMb = video ? MEDIA_LIMITS_MB.video : MEDIA_LIMITS_MB.photo;
+      if (file.size > limitMb * 1024 * 1024) {
+        errors.push(
+          `${file.name}: ${(file.size / 1024 / 1024).toFixed(1)} МБ — максимум ${limitMb} МБ`,
+        );
+        continue;
+      }
+      setQueue(files.length > 1 ? `${done + 1}/${files.length}` : "");
+      setProgress(0);
+      try {
+        // прогресс внутри файла масштабируем на общий счётчик
+        await uploadProductMedia(id, file, (p) =>
+          setProgress(Math.round(((done + p / 100) / files.length) * 100)),
+        );
+        done += 1;
+      } catch (e) {
+        errors.push(`${file.name}: ${e instanceof Error ? e.message : "ошибка"}`);
+      }
     }
+    setBusy(false);
+    setProgress(null);
+    setQueue("");
+    if (fileRef.current) fileRef.current.value = "";
+    if (errors.length) {
+      hapticNotify("error");
+      alert(errors.join("\n"));
+    } else {
+      hapticNotify("success");
+      showToast(files.length > 1 ? `Добавлено файлов: ${done}` : "Файл добавлен");
+    }
+    if (done > 0) onSaved();
   };
 
   return (
@@ -185,6 +198,21 @@ function EditBody({
                 {m.kind === "photo" ? (
                   <img src={m.url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }}
                     onError={() => setBroken((prev) => (prev.includes(m.id) ? prev : [...prev, m.id]))} />
+                ) : (m as { poster_url?: string }).poster_url ? (
+                  // у видео есть первый кадр — показываем его, а не пустую плитку
+                  <div style={{ position: "relative", width: "100%", height: "100%" }}>
+                    <img
+                      src={(m as { poster_url?: string }).poster_url}
+                      alt=""
+                      style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                      onError={() => setBroken((prev) => (prev.includes(m.id) ? prev : [...prev, m.id]))}
+                    />
+                    <PlayCircle
+                      size={20}
+                      color="#fff"
+                      style={{ position: "absolute", left: 4, top: 4, filter: "drop-shadow(0 1px 3px rgba(0,0,0,.6))" }}
+                    />
+                  </div>
                 ) : (
                   <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 2 }}>
                     <PlayCircle size={24} color="var(--text-muted)" />
@@ -223,6 +251,9 @@ function EditBody({
                 {progress !== null ? (
                   <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{progress}%</span>
                 ) : null}
+                {queue ? (
+                  <span style={{ fontSize: 10, color: "var(--text-muted)" }}>{queue}</span>
+                ) : null}
               </>
             ) : (
               <>
@@ -232,8 +263,11 @@ function EditBody({
             )}
           </button>
         </div>
-        <input ref={fileRef} type="file" accept="image/*,video/*" hidden
-          onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); }} />
+        <input ref={fileRef} type="file" accept="image/*,video/*" multiple hidden
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []);
+            if (files.length) void upload(files);
+          }} />
         {broken.length > 0 ? (
           <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
             Одно из фото не открывается. Удалите его (корзина) и загрузите заново.

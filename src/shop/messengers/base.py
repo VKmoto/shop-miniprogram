@@ -96,6 +96,9 @@ class MediaRef:
     tg_file_id: Optional[str] = None
     max_token: Optional[str] = None
     messenger_mid: Optional[str] = None
+    # Превью видео, которое мессенджер сделал сам (Telegram отдаёт thumbnail).
+    # Хранится отдельной строкой-постером, чтобы в списках был первый кадр.
+    poster_tg_file_id: Optional[str] = None
 
 
 @runtime_checkable

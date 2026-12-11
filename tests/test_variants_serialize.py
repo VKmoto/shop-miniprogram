@@ -112,6 +112,25 @@ def test_media_keeps_upload_order_video_last():
     assert S.catalog_product(p)["media"][0]["id"] == "30"
 
 
+def test_video_poster_is_hidden_and_exposed_as_poster_url():
+    """Постер видео — отдельная строка, в галерее её нет, но она даёт первый кадр."""
+    video = SimpleNamespace(
+        id=40, kind="video", is_broken=False, variant_id=None, sort_order=0,
+        is_poster=False, poster_for_id=None,
+    )
+    poster = SimpleNamespace(
+        id=41, kind="photo", is_broken=False, variant_id=None, sort_order=0,
+        is_poster=True, poster_for_id=40,
+    )
+    p = _product(media=[video, poster])
+    d = S.product_full(p)
+    # постер не попал в галерею
+    assert [m["id"] for m in d["media"]] == ["40"]
+    # но у видео есть первый кадр
+    assert d["media"][0]["poster_url"] == "/media/41"
+    assert S.catalog_product(p)["media"][0]["poster_url"] == "/media/41"
+
+
 def test_min_price_ignores_inactive_variants():
     p = _product(variants=[
         _variant(1, "100 г", "350.00"),

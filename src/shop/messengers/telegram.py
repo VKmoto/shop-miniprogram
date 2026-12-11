@@ -138,7 +138,14 @@ class TelegramAdapter:
             return MediaRef(kind="photo", tg_file_id=photo.file_id)
         if kind == "video":
             msg = await self.bot.send_video(chat, video=file, supports_streaming=True)
-            return MediaRef(kind="video", tg_file_id=msg.video.file_id)
+            # Telegram сам делает первый кадр — сохраним его как постер видео,
+            # чтобы в списках и в каталоге была миниатюра, а не пустое место.
+            thumb = getattr(getattr(msg, "video", None), "thumbnail", None)
+            poster = getattr(thumb, "file_id", None)
+            return MediaRef(
+                kind="video", tg_file_id=msg.video.file_id,
+                poster_tg_file_id=poster,
+            )
         raise ValueError(f"неизвестный тип медиа: {kind}")
 
     async def answer_callback(self, callback_id: str, text: Optional[str] = None,
