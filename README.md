@@ -29,8 +29,15 @@ copy .env.example .env      # заполнить токены
 python -m venv .venv ; .venv\Scripts\activate
 pip install -r requirements.txt
 python -m shop.main          # http://localhost:8080  -> "ok"
-python -m pytest             # тесты
+python -m pytest             # тесты (без интеграционных: -k "not integration")
+python tools\check_names.py  # гейт «нет латиницы вместо русских имён»
+cd src\shop\web\miniapp
+npm.cmd install ; npm.cmd run typecheck ; npm.cmd run build
 ```
+
+Проверка экранов без авторизации: `python tools\dev_stub_server.py` поднимает
+собранный бандл с заглушками API на `http://127.0.0.1:8791/app/` (удобно для
+админки и карточки товара).
 
 С ноутбука в РФ доступ к api.telegram.org может резаться провайдером —
 для локальной разработки используется SOCKS5-туннель (`127.0.0.1:1080`).
@@ -39,4 +46,7 @@ python -m pytest             # тесты
 
 ## Статус
 
-Проектирование завершено, идёт Этап 0 (каркас). Прогресс — в ARCHITECTURE.md.
+Магазин работает на проде (Amvera): каталог, корзина, заказы, админка,
+фасовки, медиа (фото/видео), отчёт по остаткам, промо. Идёт оптимизация
+скорости и UX. Живое состояние — в [ARCHITECTURE.md](ARCHITECTURE.md),
+история решений — там же в разделе «Журнал архитектурных решений».
