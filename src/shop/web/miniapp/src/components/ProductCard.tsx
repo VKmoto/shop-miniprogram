@@ -39,9 +39,10 @@ function slideList(product: CatalogProduct): Slide[] {
 
 /** Видео слайда каталога: явно ставим/снимаем источник при смене слайда. */
 function CatalogVideo({
-  id, url, poster, active, onError,
+  id, url, poster, active, focusTick, onError,
 }: {
   id: string;
+  focusTick: number;
   url: string;
   poster?: string;
   active: boolean;
@@ -54,7 +55,7 @@ function CatalogVideo({
     if (!el) return;
     if (active) activateVideo(id, el, url);
     else deactivateVideo(id);
-  }, [active, url, id]);
+  }, [active, url, id, focusTick]);
 
   useEffect(() => () => unregisterVideo(id), [id]);
 
@@ -89,6 +90,8 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
   // Сдвиг ленты во время перетаскивания (px). 0 — лента стоит на слайде index.
   const [drag, setDrag] = useState(0);
   const [dragging, setDragging] = useState(false);
+  // «Последний запрошенный» ролик: касание карточки делает её текущей.
+  const [focusTick, setFocusTick] = useState(0);
 
   const shown = slides.filter((s) => !failed.includes(s.id));
   // Видео-обложка грузится только когда карточка видна: иначе лента каталога
@@ -122,6 +125,7 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
   };
 
   const onTouchStart = (e: TouchEvent) => {
+    setFocusTick((n) => n + 1);
     startX.current = e.touches[0]?.clientX ?? null;
     swiped.current = false;
     setDragging(true);
@@ -225,6 +229,7 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
                   // из-за чего следующее видео не стартовало.
                   <CatalogVideo
                     id={s.id}
+                    focusTick={focusTick}
                     url={s.url}
                     poster={s.poster}
                     active={inView && i === current}
