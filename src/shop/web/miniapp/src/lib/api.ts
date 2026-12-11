@@ -341,10 +341,14 @@ export const api = {
       `/api/owner/stats${period ? `?period=${encodeURIComponent(period)}` : ""}`,
     ),
 
-  ownerOrders: (status?: OrderStatus, q?: string) => {
+  ownerOrders: (
+    status?: OrderStatus, q?: string, limit = 50, offset = 0,
+  ) => {
     const params = new URLSearchParams();
     if (status) params.set("status", status);
     if (q) params.set("q", q);
+    if (limit) params.set("limit", String(limit));
+    if (offset) params.set("offset", String(offset));
     const qs = params.toString();
     return cached(`ownerOrders:${qs}`, 5_000, () =>
       request<OwnerOrdersResponse>(`/api/owner/orders${qs ? `?${qs}` : ""}`),

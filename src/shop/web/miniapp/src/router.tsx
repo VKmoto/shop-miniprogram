@@ -70,6 +70,11 @@ export function RouterProvider({
           /* вне браузера (тесты) — не критично */
         }
         const target = to.startsWith("/") ? to : `/${to}`;
+        try {
+          sessionStorage.setItem("perf:nav", `${target}|${performance.now()}`);
+        } catch {
+          /* приватный режим */
+        }
         if (opts?.replace) {
           window.location.replace(
             `${window.location.pathname}${window.location.search}#${target}`,

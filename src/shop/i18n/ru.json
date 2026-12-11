@@ -486,5 +486,6 @@
   "app.product_screen.sound_on": "Включить звук",
   "app.product_screen.sound_label": "Звук",
   "app.app.load_error": "Не удалось загрузить экран. Проверьте связь и обновите.",
-  "app.app.reload": "Обновить"
+  "app.app.reload": "Обновить",
+  "app.admin_orders_screen.more": "Показать ещё"
 }

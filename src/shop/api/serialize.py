@@ -262,7 +262,12 @@ def order_summary(o: Order) -> dict:
 
 
 def owner_order_summary(o: Order) -> dict:
-    d = order_summary(o)
+    # В списке состав не показываем и не загружаем — только итог и статус.
+    d = {
+        "number": o.number, "status": o.status, "status_label": _label(o.status),
+        "total": money(o.total), "created_at": iso(o.created_at),
+        "last_activity_at": iso(o.last_activity_at), "items": [],
+    }
     # В списке чек-лист приходит числами из агрегата (без загрузки позиций
     # с галочками), поэтому сначала берём их, а фолбэк — по загруженным items.
     total = getattr(o, "checklist_total", None)

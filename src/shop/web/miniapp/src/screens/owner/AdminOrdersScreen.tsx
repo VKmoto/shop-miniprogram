@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { MagnifyingGlass } from "@phosphor-icons/react";
-import { api } from "../../lib/api";
+import { api, api as apiClient } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { useDebounce } from "../../hooks/useDebounce";
 import { formatMoney, formatRelative, orderNo } from "../../lib/format";
@@ -11,7 +11,7 @@ import { OrderStatusPill } from "../../components/OrderStatusPill";
 import { ScreenState } from "../../components/ScreenState";
 import { SkeletonList } from "../../components/Skeleton";
 import { EmptyState } from "../../components/EmptyState";
-import type { OrderStatus } from "../../lib/types";
+import type { OrderStatus, OwnerOrderSummary } from "../../lib/types";
 import { t } from "../../lib/i18n";
 
 const FILTERS: { value: OrderStatus | "all"; label: string }[] = [
@@ -30,12 +30,51 @@ export function AdminOrdersScreen() {
   const [q, setQ] = useState("");
   const dq = useDebounce(q, 300);
 
+  const [more, setMore] = useState<OwnerOrderSummary[]>([]);
+  const [offset, setOffset] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+
   const { data, loading, error, reload } = useApi(
-    () => api.ownerOrders(status === "all" ? undefined : status, dq || undefined),
+    () => api.ownerOrders(status === "all" ? undefined : status, dq || undefined, 30, 0),
     [status, dq],
   );
 
   const chips = useMemo(() => FILTERS, []);
+
+  // Новый фильтр/поиск — сбрасываем накопленные страницы.
+  useEffect(() => {
+    setMore([]);
+    setOffset(0);
+  }, [status, dq]);
+
+  // Замер «тап по вкладке → экран заказов отрисован».
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem("perf:nav");
+      sessionStorage.removeItem("perf:nav");
+      if (!raw) return;
+      const [path, started] = raw.split("|");
+      if (path !== "/admin/orders") return;
+      const ms = Math.round(performance.now() - Number(started));
+      if (ms > 0) void apiClient.perf("admin_orders_open", ms, {}).catch(() => undefined);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const shown = [...(data?.orders ?? []), ...more];
+  const canMore = Boolean(data?.has_more) || hasMore;
+
+  const loadMore = async () => {
+    const next = offset === 0 ? (data?.orders.length ?? 30) : offset;
+    const res = await api.ownerOrders(
+      status === "all" ? undefined : status, dq || undefined, 30, next,
+    ).catch(() => null);
+    if (!res) return;
+    setMore((prev) => [...prev, ...res.orders]);
+    setOffset(next + res.orders.length);
+    setHasMore(Boolean(res.has_more));
+  };
 
   return (
     <AdminShell title={t("app.bottom_nav.7")}>
@@ -70,11 +109,11 @@ export function AdminOrdersScreen() {
           data={data}
           reload={reload}
           skeleton={<SkeletonList count={4} />}
-          isEmpty={(d) => d.orders.length === 0}
+          isEmpty={() => shown.length === 0}
           empty={() => <EmptyState title={t("app.admin_orders_screen.270")} description={t("app.admin_orders_screen.271")} />}
           content={(d) => (
             <div className="card" style={{ overflow: "hidden" }}>
-              {d.orders.map((o, idx) => (
+              {shown.map((o, idx) => (
                 <ListRow
                   key={o.number}
                   onClick={() => router.navigate(`/admin/order/${encodeURIComponent(o.number)}`)}
@@ -84,6 +123,20 @@ export function AdminOrdersScreen() {
                   style={{ borderBottom: idx === d.orders.length - 1 ? "none" : "1px solid var(--border)", borderRadius: 0 }}
                 />
               ))}
+              {canMore ? (
+                <button
+                  type="button"
+                  className="pressable"
+                  onClick={() => void loadMore()}
+                  style={{
+                    width: "100%", padding: "14px 0", border: 0,
+                    background: "transparent", color: "var(--primary)",
+                    fontSize: 15, fontWeight: 700, cursor: "pointer",
+                  }}
+                >
+                  {t("app.admin_orders_screen.more")}
+                </button>
+              ) : null}
             </div>
           )}
         />

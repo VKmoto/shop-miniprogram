@@ -1278,14 +1278,24 @@ async def owner_orders(request: web.Request) -> web.Response:
     await _require_owner(request)
     status = request.query.get("status")
     q = request.query.get("q")
-    cache_key = f"{status or ''}:{q or ''}"
+    limit = min(max(_int(request.query.get("limit"), 50) or 50, 1), 100)
+    offset = max(_int(request.query.get("offset"), 0) or 0, 0)
+    cache_key = f"{status or ''}:{q or ''}:{limit}:{offset}"
     cached = orders_cache.get(cache_key)
     if cached is not None:
         return web.json_response(cached)
     database = request.app[DB_KEY]
     async with database.session() as session:
-        orders = await orders_svc.list_owner(session, status=status, q=q)
-        payload = {"orders": [S.owner_order_summary(o) for o in orders]}
+        orders, total = await orders_svc.list_owner(
+            session, status=status, q=q, limit=limit, offset=offset,
+        )
+        payload = {
+            "orders": [S.owner_order_summary(o) for o in orders],
+            "total": total,
+            "offset": offset,
+            "limit": limit,
+            "has_more": offset + len(orders) < total,
+        }
     orders_cache.set(cache_key, payload)
     return web.json_response(payload)
 

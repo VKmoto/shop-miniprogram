@@ -211,6 +211,11 @@ export interface OwnerOrderSummary extends OrderSummary {
 
 export interface OwnerOrdersResponse {
   orders: OwnerOrderSummary[];
+  /** Всего заказов по фильтру (для страниц) */
+  total?: number;
+  has_more?: boolean;
+  offset?: number;
+  limit?: number;
 }
 
 export interface Delivery {
