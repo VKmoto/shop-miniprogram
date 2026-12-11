@@ -556,6 +556,60 @@ async def _video_token_from_message(deps: "MediaDeps", mid: str) -> Optional[str
     return None
 
 
+# Задачи прогрева ссылок: держим ссылки на них, иначе сборщик мусора может
+# отменить задачу раньше времени.
+_warm_tasks: set[Any] = set()
+
+
+async def _warm_one(app_or_deps: Any, media_id: int, platform: str) -> None:
+    """Прогреть ссылку только для MAX-медиа (фото).
+
+    Для Telegram прогрев означал бы скачивание байтов в никуда — пропускаем.
+    """
+    try:
+        deps = _deps_from_app(app_or_deps)
+        async with deps.database.session() as session:
+            media = await catalog_repo.get_media(session, media_id)
+            if media is None or getattr(media, "kind", "") != "photo":
+                return
+            plan = plan_source(media, platform)
+        if plan.get("mode") != "max_token":
+            return
+        await fetch_media_bytes(deps, media_id, platform=platform)
+    except Exception:  # noqa: BLE001 — прогрев не должен ничего ломать
+        logger.debug("прогрев ссылки медиа %s не удался", media_id, exc_info=True)
+
+
+def warm_media_urls_async(
+    app_or_deps: Any, media_ids: "list[int]", *, platform: str = "telegram", limit: int = 12,
+) -> None:
+    """Заранее получить ссылки MAX на фото, которые скоро понадобятся.
+
+    Зачем: разрешение ссылки — это запрос к MAX API (~1 с). Пока покупатель
+    смотрит каталог, мы в фоне прогреваем ссылки видимых товаров, и при открытии
+    карточки фото уже отдаются мгновенным 302 (ссылка лежит в `_url_cache`).
+    Ограничиваем число и параллельность, чтобы не забить канал.
+    """
+    import asyncio
+
+    ids = [i for i in media_ids if i][:limit]
+    if not ids:
+        return
+
+    async def run() -> None:
+        semaphore = asyncio.Semaphore(4)
+
+        async def one(media_id: int) -> None:
+            async with semaphore:
+                await _warm_one(app_or_deps, media_id, platform)
+
+        await asyncio.gather(*(one(i) for i in ids), return_exceptions=True)
+
+    task = asyncio.create_task(run())
+    _warm_tasks.add(task)
+    task.add_done_callback(_warm_tasks.discard)
+
+
 async def fetch_media_bytes(
     app_or_deps: Any,
     media_id: int,

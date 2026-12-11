@@ -419,6 +419,16 @@ async def catalog(request: web.Request) -> web.Response:
             "limit": limit,
         }
     catalog_cache.set(cache_key, payload)
+    # Пока покупатель смотрит список, в фоне получаем ссылки MAX на фото этих
+    # товаров: открытие карточки уже не будет ждать по секунде за каждое фото.
+    from shop.media.proxy import warm_media_urls_async
+
+    warm_media_urls_async(
+        request.app,
+        [int(m["id"]) for p in payload["products"] for m in p.get("media", [])
+         if m.get("kind") == "photo"],
+        limit=12,
+    )
     return web.json_response(payload)
 
 
@@ -431,7 +441,17 @@ async def product(request: web.Request) -> web.Response:
         if p is None or not p.is_active:
             return _err(404, "not_found", "Товар не найден")
         await _load_product_media(session, p)
-        return web.json_response(S.product_full(p))
+        payload = S.product_full(p)
+    # прогреваем ссылки на фото, пока экран рисуется
+    from shop.media.proxy import warm_media_urls_async
+
+    photo_ids: list[int] = [
+        int(m["id"]) for m in payload.get("media", []) if m.get("kind") == "photo"
+    ]
+    for v in payload.get("variants", []) or []:
+        photo_ids += [int(m["id"]) for m in (v.get("media") or []) if m.get("kind") == "photo"]
+    warm_media_urls_async(request.app, photo_ids, limit=10)
+    return web.json_response(payload)
 
 
 # ------------------------------------------------------------------ buyer: cart
