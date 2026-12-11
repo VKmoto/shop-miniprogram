@@ -48,7 +48,9 @@ def main() -> None:
         print("job:", j["name"], j["conclusion"])
         for st in j.get("steps", []):
             if st.get("conclusion") == "failure":
-                print("  failed step:", st.get("name"))
+                # имена шагов бывают с юникод-стрелками → печатаем безопасно
+                name = str(st.get("name") or "")
+                print("  failed step:", name.encode("ascii", "replace").decode("ascii"))
     curl(f"{API}/actions/runs/{run_id}/logs", tok, binary=True)
     try:
         with zipfile.ZipFile(".git/ci_logs.zip") as z:
