@@ -34,36 +34,41 @@ function ProductSlideVideo({
 }) {
   const ref = useRef<HTMLVideoElement | null>(null);
 
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (active) activateVideo(id, el, url);
-    else deactivateVideo(id);
-  }, [active, url, id]);
-
-  useEffect(() => () => unregisterVideo(id), [id]);
-
+  // Звук выставляем ДО запуска: браузер решает про автоплей по muted.
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.muted = !soundOn;
-    if (!active) return;
-    const played = el.play();
-    if (played && typeof played.catch === "function") {
-      // Браузер не разрешил звук без действия пользователя — покажем кнопку.
-      played.catch(() => {
-        el.muted = true;
-        onSoundBlocked();
-      });
+  }, [soundOn]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (!active) {
+      deactivateVideo(id);
+      return;
     }
-  }, [active, soundOn, onSoundBlocked]);
+    activateVideo(id, el, url);
+    // Если звук включён, но браузер запретил автоплей со звуком — уходим в mute
+    // и показываем кнопку «Звук» (один тап — и играет со звуком).
+    if (soundOn) {
+      const played = el.play();
+      if (played && typeof played.catch === "function") {
+        played.catch(() => {
+          el.muted = true;
+          onSoundBlocked();
+        });
+      }
+    }
+  }, [active, url, id, soundOn, onSoundBlocked]);
+
+  useEffect(() => () => unregisterVideo(id), [id]);
 
   return (
     <video
       ref={ref}
       poster={poster}
-      muted
-      loop
+            loop
       playsInline
       preload="none"
       disablePictureInPicture
@@ -217,7 +222,7 @@ function Body({
   const [drag, setDrag] = useState(0);
   const [dragging, setDragging] = useState(false);
   // Звук видео: браузер не даёт автозапуск со звуком без действия пользователя.
-  const [soundOn, setSoundOn] = useState(false);
+  const [soundOn, setSoundOn] = useState(true); // сначала пробуем со звуком
   useEffect(() => () => releaseAllVideos(), []);
   const startX = useRef<number | null>(null);
   const go = (delta: number) => {

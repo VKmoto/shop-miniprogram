@@ -49,9 +49,15 @@ function remember(id: string): void {
 
 function startPlayback(id: string, entry: Entry): void {
   const el = entry.el;
-  if (el.getAttribute("src") !== entry.url) el.src = entry.url;
+  const changed = el.getAttribute("src") !== entry.url;
+  if (changed) {
+    el.src = entry.url;
+    // preload="none" сам по себе не грузит: стартуем явно. Без play()/load()
+    // браузер ждёт метаданных, которых не будет — видео «стоит» на постере.
+    el.load();
+  }
   const resume = entry.time;
-  const start = () => {
+  const seek = () => {
     if (resume > 0 && Number.isFinite(el.duration) && resume < el.duration - 0.2) {
       try {
         el.currentTime = resume;
@@ -59,11 +65,18 @@ function startPlayback(id: string, entry: Entry): void {
         /* некоторые браузеры не дают выставить время до загрузки */
       }
     }
-    const played = el.play();
-    if (played && typeof played.catch === "function") played.catch(() => undefined);
   };
-  if (el.readyState >= 1) start();
-  else el.addEventListener("loadedmetadata", start, { once: true });
+  if (resume > 0) {
+    if (el.readyState >= 1) seek();
+    else el.addEventListener("loadedmetadata", seek, { once: true });
+  }
+  const played = el.play();
+  if (played && typeof played.catch === "function") {
+    played.catch(() => {
+      // Автоплей запрещён (нет звука? не хватает жеста?) — оставляем кадр и
+      // попробуем ещё раз при следующей активации.
+    });
+  }
 }
 
 /** Вытеснить лишние активные, сохранив их в `wanted` (вернутся позже). */
