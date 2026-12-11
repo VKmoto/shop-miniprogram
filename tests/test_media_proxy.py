@@ -302,19 +302,13 @@ async def test_fetch_media_max_video_without_url_self_heals(monkeypatch):
         database=db, max_client=Client(), fetch_max=fake_fetch_max,
     )
     result = await fetch_media_bytes(deps, 31, platform="max")
-    # видео отдаём своими байтами (CDN MAX режет браузерный UA, 302 не играет)
-    async def fake_fetch_url(url):
-        return b"\x00\x00\x00\x18ftypisom" + b"\x00" * 32
+    # видео отдаём потоком (CDN MAX режет браузерный UA, 302 не играет)
+    from shop.media.proxy import StreamInfo
 
-    deps = MediaDeps(
-        database=db, max_client=Client(), fetch_max=fake_fetch_max,
-        fetch_url=fake_fetch_url,
-    )
+    deps = MediaDeps(database=db, max_client=Client(), fetch_max=fake_fetch_max)
     result = await fetch_media_bytes(deps, 31, platform="max")
-    assert isinstance(result, tuple)
-    data, content_type = result
-    assert data.startswith(b"\x00\x00\x00\x18ftypisom")
-    assert content_type == "video/mp4"
+    assert isinstance(result, StreamInfo)
+    assert result.url.startswith("https://")
     assert saved["id"] == 31
     assert saved["messenger_mid"] == "m31"
 

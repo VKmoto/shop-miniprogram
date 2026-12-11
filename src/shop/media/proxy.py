@@ -61,6 +61,67 @@ class RedirectInfo:
     content_type: str = ""
 
 
+@dataclass(frozen=True)
+class StreamInfo:
+    """Видео MAX: отдаём потоком, не дожидаясь полной загрузки.
+
+    Раньше сервер сначала скачивал весь ролик (2–3 с), потом отдавал первый
+    байт — плеер стартовал медленно. Теперь байты идут по мере поступления.
+    """
+    url: str
+
+
+async def stream_remote(request: Any, url: str) -> Any:
+    """Проксировать видео потоком, поддерживая Range от клиента.
+
+    Возвращает готовый StreamResponse aiohttp. Сессия живёт до конца генератора
+    (закрывается в finally), поэтому память не растёт на размер файла.
+    """
+    import aiohttp
+    from aiohttp import web
+
+    from shop.kit.tls import build_ssl_context
+
+    headers = {}
+    range_header = request.headers.get("Range")
+    if range_header:
+        headers["Range"] = range_header
+    timeout = aiohttp.ClientTimeout(total=None, connect=20, sock_read=120)
+    session = aiohttp.ClientSession(
+        timeout=timeout, connector=aiohttp.TCPConnector(ssl=build_ssl_context()),
+    )
+    try:
+        upstream = await session.get(url, headers=headers)
+    except Exception:
+        await session.close()
+        raise
+    if upstream.status >= 400:
+        upstream.release()
+        await session.close()
+        return web.Response(status=404, text="Видео недоступно")
+
+    response = web.StreamResponse(
+        status=upstream.status,
+        headers={
+            "Content-Type": upstream.headers.get("Content-Type", "video/mp4"),
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "public, max-age=86400, immutable",
+        },
+    )
+    for name in ("Content-Length", "Content-Range"):
+        value = upstream.headers.get(name)
+        if value:
+            response.headers[name] = value
+    await response.prepare(request)
+    try:
+        async for chunk in upstream.content.iter_chunked(64 * 1024):
+            await response.write(chunk)
+    finally:
+        upstream.release()
+        await session.close()
+    return response
+
+
 async def fetch_remote_bytes(url: str) -> Optional[bytes]:
     """Запасной путь: скачать файл по прямой ссылке (не используется для видео).
 
@@ -604,15 +665,9 @@ async def fetch_media_bytes(
             )
             return None
         if kind == "video":
-            # Видео отдаём своими байтами (Range поддержан в хендлере).
-            # Почему не 302: CDN MAX отвечает 400 на браузерный User-Agent
-            # (проверено: без UA — 200 video/mp4, с UA — 400 «10»), поэтому
-            # в вебвью редирект не проигрывается в принципе.
-            data = await deps.fetch_url(url)
-            if not data:
-                logger.warning("медиа %s: не удалось скачать видео с CDN MAX", media_id)
-                return None
-            return data, "video/mp4"
+            # Видео отдаём потоком (Range пробрасываем): плеер стартует сразу,
+            # а не после полной загрузки ролика на сервер.
+            return StreamInfo(url=url)
         return RedirectInfo(url=url)
 
     return None

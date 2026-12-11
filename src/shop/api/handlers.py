@@ -1537,7 +1537,7 @@ async def media(request: web.Request) -> web.StreamResponse:
     Без авторизации: <img src> в мини-аппе заголовок X-Init-Data не шлёт, а
     сами идентификаторы не секретны (попасть в них можно только через каталог).
     """
-    from shop.media.proxy import RedirectInfo, fetch_media_bytes
+    from shop.media.proxy import RedirectInfo, StreamInfo, fetch_media_bytes, stream_remote
 
     try:
         media_id = int(request.match_info["id"])
@@ -1549,6 +1549,9 @@ async def media(request: web.Request) -> web.StreamResponse:
         request.app, media_id, platform=platform, message_ids=message_ids)
     if result is None:
         return web.Response(status=404, text="Медиа недоступно")
+    if isinstance(result, StreamInfo):
+        # видео идёт потоком: плеер начинает играть, не дожидаясь конца загрузки
+        return await stream_remote(request, result.url)
     if isinstance(result, RedirectInfo):
         return web.HTTPFound(result.url)
     data, content_type = result
