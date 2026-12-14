@@ -54,3 +54,22 @@ def test_rate_limit_counts_per_agent():
     assert a.check_rate(1, 2) is False       # лимит исчерпан
     assert a.check_rate(2, 1) is True        # другой агент — свой счётчик
     a.reset_rate_limits()
+
+
+def test_events_bus_pub_sub_for_agent():
+    from shop.services import agent_events
+
+    agent_events.reset()
+    q = agent_events.subscribe(7)
+    agent_events.publish(7, {"type": "order.created", "number": "#1"})
+    event = q.get_nowait()
+    assert event["type"] == "order.created"
+    assert event["number"] == "#1"
+    assert event["id"]
+    # чужому агенту событие не приходит
+    other = agent_events.subscribe(8)
+    agent_events.publish(7, {"type": "order.status"})
+    assert other.empty()
+    agent_events.unsubscribe(7, q)
+    agent_events.unsubscribe(8, other)
+    agent_events.reset()

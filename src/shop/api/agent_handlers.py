@@ -93,7 +93,7 @@ def _meta(auth: Any) -> dict[str, Any]:
             "orders_draft": True,
             "orders_create": True,
             "chat": True,
-            "events": False,
+            "events": True,
             "mcp": True,
         },
         "limits": {
@@ -296,6 +296,20 @@ def openapi_spec() -> dict[str, Any]:
                         "responses": {"200": {"description": "OK"}}},
                 "post": {"summary": "Отправить сообщение (с пометкой агента)",
                          "responses": {"200": {"description": "OK"}, "429": {"$ref": "#/components/schemas/Error"}}},
+            },
+            "/v1/orders/{number}/status": {
+                "post": {"summary": "Сменить статус заказа (ассистент владельца)",
+                         "responses": {"200": {"description": "OK"},
+                                       "403": {"$ref": "#/components/schemas/Error"},
+                                       "409": {"$ref": "#/components/schemas/Error"}}},
+            },
+            "/v1/events": {
+                "get": {"summary": "SSE-поток событий по заказам агента",
+                        "responses": {"200": {"description": "text/event-stream"}}},
+            },
+            "/mcp": {
+                "post": {"summary": "MCP (JSON-RPC 2.0): initialize, tools/list, tools/call",
+                         "responses": {"200": {"description": "OK"}}},
             },
         },
     }
@@ -613,6 +627,7 @@ async def v1_order_create(request: web.Request) -> web.Response:
     return web.json_response({
         "number": number,
         "status": "new",
+        "sandbox": getattr(order, "source", "") == "agent_sandbox",
         "total": _money(total),
         "items": items_view,
         "confirmation": {"by": (confirmation or {}).get("by", "agent")} if confirmation else None,
@@ -622,6 +637,40 @@ async def v1_order_create(request: web.Request) -> web.Response:
         ],
         "chat_url": f"/app/#/order/{__import__('urllib.parse', fromlist=['quote']).quote(number, safe='')}/chat",
     })
+
+
+def _agent_can_see_order(auth: Any, order: Any) -> bool:
+    """Доступ агента к заказу: свой (buyer) или любой (owner) + граница песочницы."""
+    if getattr(auth.settings, "sandbox", False):
+        if getattr(order, "source", "") != "agent_sandbox":
+            return False
+    if "orders:status" not in auth.scopes and order.agent_id != auth.agent.id:
+        return False
+    return True
+
+
+def _agent_order_view(order: Any) -> dict[str, Any]:
+    """Единый формат заказа для /v1 (деньги — копейки, есть признак песочницы)."""
+    return {
+        "number": order.number,
+        "status": order.status,
+        "sandbox": getattr(order, "source", "") == "agent_sandbox",
+        "total": _money(order.total),
+        "created_at": order.created_at.isoformat() if order.created_at else "",
+        "last_activity_at": order.last_activity_at.isoformat() if order.last_activity_at else "",
+        "customer": {
+            "name": order.customer_name or "",
+            "phone": order.customer_phone or "",
+        },
+        "delivery": order.delivery or {},
+        "items": [
+            {
+                "title": it.title_snap, "qty": int(it.qty),
+                "price": _money(it.price_snap),
+            }
+            for it in (order.items or [])
+        ],
+    }
 
 
 async def v1_order_get(request: web.Request) -> web.Response:
@@ -635,27 +684,89 @@ async def v1_order_get(request: web.Request) -> web.Response:
         order = await orders_svc.get_order(session, number)
         if order is None:
             return _err(404, "not_found", "Заказ не найден")
-        if "orders:status" not in auth.scopes and order.agent_id != auth.agent.id:
+        if not _agent_can_see_order(auth, order):
             return _err(404, "not_found", "Заказ не найден")
-        return web.json_response({
-            "number": order.number,
-            "status": order.status,
-            "total": _money(order.total),
-            "created_at": order.created_at.isoformat() if order.created_at else "",
-            "last_activity_at": order.last_activity_at.isoformat() if order.last_activity_at else "",
-            "customer": {
-                "name": order.customer_name or "",
-                "phone": order.customer_phone or "",
-            },
-            "delivery": order.delivery or {},
-            "items": [
-                {
-                    "title": it.title_snap, "qty": int(it.qty),
-                    "price": _money(it.price_snap),
-                }
-                for it in (order.items or [])
-            ],
-        })
+        return web.json_response(_agent_order_view(order))
+
+
+async def v1_order_status(request: web.Request) -> web.Response:
+    """POST /v1/orders/{number}/status — сменить статус (только ассистент владельца)."""
+    auth, problem = await _auth(request)
+    if problem:
+        return problem
+    if not auth.can("orders:status"):
+        return _err(403, "forbidden", "Нет права менять статус заказа")
+    body = await _json_body(request)
+    to_status = str(body.get("to_status") or body.get("status") or "").strip()
+    if not to_status:
+        return _err(400, "bad_request", "Нужен to_status")
+    note = str(body.get("note") or "")
+    from shop.domain.orders import IllegalTransition
+    from shop.services import orders as orders_svc
+
+    async with request.app[DB_KEY].session() as session:
+        order = await orders_svc.get_order(session, request.match_info["number"])
+        if order is None or not _agent_can_see_order(auth, order):
+            return _err(404, "not_found", "Заказ не найден")
+        try:
+            order = await orders_svc.change_status(
+                session, order, to_status, actor="agent", note=note,
+            )
+        except IllegalTransition as exc:
+            return _err(409, "illegal_transition", str(exc))
+        except orders_svc.OrderError as exc:
+            return _err(400, "bad_status", str(exc))
+        return web.json_response(_agent_order_view(order))
+
+
+async def v1_events(request: web.Request) -> web.StreamResponse:
+    """GET /v1/events — SSE-поток событий по заказам этого агента."""
+    import asyncio
+    import json
+
+    from shop.services import agent_events
+
+    auth, problem = await _auth(request)
+    if problem is not None:
+        return problem
+    if not (auth.can("orders:read") or auth.can("chat:read")):
+        return _err(403, "forbidden", "Нет права слушать события")
+
+    queue = agent_events.subscribe(int(auth.agent.id))
+    response = web.StreamResponse(
+        status=200,
+        headers={
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+        },
+    )
+    await response.prepare(request)
+    try:
+        await response.write(b": connected\n\n")
+        while True:
+            try:
+                event = await asyncio.wait_for(queue.get(), timeout=15.0)
+            except asyncio.TimeoutError:
+                await response.write(b": ping\n\n")
+            else:
+                payload = json.dumps(event, ensure_ascii=False)
+                event_id = event.get("id", "")
+                event_type = str(event.get("type") or "message")
+                chunk = (
+                    f"id: {event_id}\n"
+                    f"event: {event_type}\n"
+                    f"data: {payload}\n\n"
+                )
+                await response.write(chunk.encode("utf-8"))
+            transport = request.transport
+            if transport is None or transport.is_closing():
+                break
+    except (asyncio.CancelledError, ConnectionResetError, RuntimeError):
+        pass
+    finally:
+        agent_events.unsubscribe(int(auth.agent.id), queue)
+    return response
 
 
 # ------------------------------------------------------------------ чат
@@ -666,7 +777,7 @@ async def _order_for_chat(request: web.Request, auth: Any, session: Any) -> Any:
     order = await orders_svc.get_order(session, request.match_info["number"])
     if order is None:
         return None
-    if "orders:status" not in auth.scopes and order.agent_id != auth.agent.id:
+    if not _agent_can_see_order(auth, order):
         return None
     return order
 
@@ -995,6 +1106,8 @@ def setup_agent_routes(app: web.Application) -> None:
     app.router.add_get("/v1/orders/{number}", v1_order_get)
     app.router.add_get("/v1/orders/{number}/messages", v1_chat_messages)
     app.router.add_post("/v1/orders/{number}/messages", v1_chat_send)
+    app.router.add_post("/v1/orders/{number}/status", v1_order_status)
+    app.router.add_get("/v1/events", v1_events)
     # MCP (JSON-RPC 2.0) поверх тех же ручек: удобно подключать ИИ-клиенты.
     app.router.add_post("/mcp", mcp_endpoint)
 

@@ -97,12 +97,24 @@ async def add_user_message(
     has_photo = bool(photo_tg_file_id or photo_max_token)
     if not text and not has_photo:
         raise ValueError("пустое сообщение")
-    return await chat_repo.add_message(
+    msg = await chat_repo.add_message(
         session, order.id, author=author, text=text[:4000], author_id=author_id,
         photo_tg_file_id=photo_tg_file_id, photo_max_token=photo_max_token,
         photo_platform=photo_platform, photo_mid=photo_mid,
         agent_id=agent_id, agent_name=agent_name,
     )
+    if getattr(order, "agent_id", None):
+        from shop.services import agent_events
+
+        agent_events.publish(int(order.agent_id), {
+            "type": "message.created",
+            "number": order.number,
+            "message": {
+                "id": str(msg.id), "author": author, "text": msg.text[:1000],
+                "agent": ({"id": str(agent_id), "name": agent_name or ""} if agent_id else None),
+            },
+        })
+    return msg
 
 
 async def send_payment_details(

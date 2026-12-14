@@ -516,7 +516,7 @@
   "app.agents_screen.confirmation": "Подтверждение заказа человеком",
   "app.agents_screen.confirmation_hint": "Включено: агент создаёт только черновик, заказ появляется после подтверждения.",
   "app.agents_screen.sandbox": "Песочница",
-  "app.agents_screen.sandbox_hint": "Заказы агентов помечаются как тестовые.",
+  "app.agents_screen.sandbox_hint": "Тестовые заказы не попадают в статистику и пуши; агент видит и меняет только их.",
   "app.agents_screen.limits_title": "Лимиты на агента",
   "app.agents_screen.orders_per_hour": "Заказов в час",
   "app.agents_screen.messages_per_minute": "Сообщений в минуту",

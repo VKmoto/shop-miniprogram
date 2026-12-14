@@ -1205,6 +1205,7 @@ async def owner_stats(request: web.Request) -> web.Response:
     async with database.session() as session:
         rows = (await session.execute(
             select(Order.status, func.count(), func.coalesce(func.sum(Order.total), 0))
+            .where(Order.source != "agent_sandbox")
             .group_by(Order.status)
         )).all()
         by_status = {k: 0 for k in STATUS_KEYS}
@@ -1214,6 +1215,8 @@ async def owner_stats(request: web.Request) -> web.Response:
         from shop.db.models import OrderItem
         top_rows = (await session.execute(
             select(OrderItem.title_snap, func.sum(OrderItem.qty))
+            .join(Order, Order.id == OrderItem.order_id)
+            .where(Order.source != "agent_sandbox")
             .group_by(OrderItem.title_snap).order_by(func.sum(OrderItem.qty).desc()).limit(10)
         )).all()
         # Источники: разделяем мини-апп по платформе — владелице важно видеть,
@@ -1221,6 +1224,7 @@ async def owner_stats(request: web.Request) -> web.Response:
         by_source_l = {}
         src_rows = (await session.execute(
             select(Order.source, Order.platform, func.count())
+            .where(Order.source != "agent_sandbox")
             .group_by(Order.source, Order.platform)
         )).all()
         for src, platform, cnt in src_rows:
@@ -1237,7 +1241,9 @@ async def owner_stats(request: web.Request) -> web.Response:
         from shop.services import stats_periods
 
         rev_rows = (await session.execute(
-            select(Order.created_at, Order.total).where(Order.status != "cancelled")
+            select(Order.created_at, Order.total).where(
+                Order.status != "cancelled", Order.source != "agent_sandbox"
+            )
         )).all()
         buckets = stats_periods.revenue_buckets(
             [(created, total) for created, total in rev_rows]
@@ -1253,12 +1259,12 @@ async def owner_stats(request: web.Request) -> web.Response:
         period_total = buckets[period]
         total_customers = (await session.execute(
             select(func.count(func.distinct(Order.account_id)))
-            .where(Order.account_id.is_not(None))
+            .where(Order.account_id.is_not(None), Order.source != "agent_sandbox")
         )).scalar()
         repeat_customers = (await session.execute(
             select(func.count()).select_from(
                 select(Order.account_id)
-                .where(Order.account_id.is_not(None))
+                .where(Order.account_id.is_not(None), Order.source != "agent_sandbox")
                 .group_by(Order.account_id)
                 .having(func.count() > 1)
                 .subquery()

@@ -382,6 +382,15 @@ async def create_manual_order(
         # _reserve_attempt находил попытку с пустым номером и продолжал оформление.
         await _finish_attempt(session, attempt_id, order.number)
         await session.flush()
+    if agent_id:
+        from shop.services import agent_events
+
+        agent_events.publish(int(agent_id), {
+            "type": "order.created",
+            "number": order.number,
+            "status": order.status,
+            "sandbox": source == "agent_sandbox",
+        })
     return finished
 
 
@@ -436,6 +445,19 @@ async def change_status(
         actor=actor, note=note,
     ))
     await session.flush()
+    if getattr(order, "agent_id", None):
+        from shop.services import agent_events
+
+        agent_events.publish(int(order.agent_id), {
+            "type": "order.status",
+            "number": order.number,
+            "from_status": src.value,
+            "to_status": dst.value,
+            "status": dst.value,
+            "actor": actor,
+            "note": note,
+            "sandbox": getattr(order, "source", "") == "agent_sandbox",
+        })
     return order
 
 
