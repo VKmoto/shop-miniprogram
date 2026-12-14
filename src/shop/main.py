@@ -97,11 +97,34 @@ def create_app(dispatcher: Dispatcher | None = None,
 
         _app["posters_task"] = asyncio.create_task(_posters())
 
+        # Шаг 1 ускорения: старые фото из Telegram переносим в MAX (прямые
+        # CDN-ссылки покупателю). Только когда реально есть оба бота; ошибки
+        # не должны ронять старт и повторятся при следующем деплое.
+        async def _max_photos():
+            try:
+                if not (config.TELEGRAM_BOT_TOKEN and config.MAX_BOT_TOKEN):
+                    return
+                from shop.media.upload import backfill_max_photos
+
+                deps = _app[MEDIA_DEPS_KEY]
+                while True:
+                    moved = await backfill_max_photos(deps, limit=5)
+                    if not moved:
+                        break
+                    await asyncio.sleep(2.0)
+            except Exception:  # noqa: BLE001
+                config.logger.exception("перенос фото в MAX не удался")
+
+        _app["max_photos_task"] = asyncio.create_task(_max_photos())
+
     async def _on_shutdown(_app):
         # отменяем фоновое досоздание постеров, если ещё идёт
         posters_task = _app.get("posters_task")
         if posters_task is not None and not posters_task.done():
             posters_task.cancel()
+        max_photos_task = _app.get("max_photos_task")
+        if max_photos_task is not None and not max_photos_task.done():
+            max_photos_task.cancel()
         # dispatcher.stop() синхронный (джойнит потоки воркеров) — не await!
         _app[DISPATCHER_KEY].stop()
         await lazy_tg.close()

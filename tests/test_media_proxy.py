@@ -580,16 +580,18 @@ async def test_direct_max_photo_urls_returns_cdn_links():
     assert len(client.calls) == 1
 
 
-async def test_direct_max_photo_urls_skips_tg_and_video():
+async def test_direct_max_photo_urls_skips_video_and_no_mid():
     db = FakeDatabase({
+        # Telegram-копия не мешает: MAX-копия даёт быструю прямую ссылку
         9201: media_row(id=9201, tg_file_id=TG_ID, max_token=MAX_TOK, messenger_mid="m9201"),
         9202: media_row(id=9202, max_token=MAX_TOK, messenger_mid="m9202", kind="video"),
         9203: media_row(id=9203, max_token=MAX_TOK, messenger_mid=None),
     })
     client = DirectMaxClient()
     deps = MediaDeps(database=db, max_client=client)
-    assert await direct_max_photo_urls(deps, [9201, 9202, 9203]) == {}
-    assert client.calls == []
+    got = await direct_max_photo_urls(deps, [9201, 9202, 9203])
+    assert got == {9201: "https://cdn.max/m9201.jpg"}
+    assert client.calls == [["m9201"]]
 
 
 async def test_apply_direct_max_photos_rewrites_photo_and_poster_not_video():
@@ -628,3 +630,26 @@ async def test_apply_direct_max_photos_falls_back_when_max_fails():
     payload = {"media": [{"id": "9401", "kind": "photo", "url": "/media/9401"}]}
     await apply_direct_max_photos(deps, payload)
     assert payload["media"][0]["url"] == "/media/9401"
+
+
+async def test_mirror_photo_to_max_uploads_and_returns_mid(monkeypatch):
+    from shop.media import upload
+
+    called = {}
+
+    class FakeMaxClient:
+        async def upload_image(self, filename, content):
+            called["name"] = filename
+            called["size"] = len(content)
+            return {"token": "mirror-token"}
+
+        async def send_photo_message(self, chat_id, filename, token):
+            called["chat"] = chat_id
+            called["token"] = token
+            return {"message": {"body": {"mid": "mirror-mid"}}}
+
+    monkeypatch.setattr(upload, "_max_owner_chat_int", lambda: 42)
+    result = await upload.mirror_photo_to_max(JPEG_BYTES, "photo.jpg", client=FakeMaxClient())
+    assert result == {"max_token": "mirror-token", "messenger_mid": "mirror-mid"}
+    assert called["chat"] == 42
+    assert called["size"] == len(JPEG_BYTES)

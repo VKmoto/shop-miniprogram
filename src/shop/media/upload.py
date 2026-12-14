@@ -234,6 +234,136 @@ async def backfill_posters(database: Any, limit: int = 20) -> int:
     return made
 
 
+
+# ------------------------------------------------------------------ MAX-копия фото
+_MIME_TO_EXT = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/heic": "heic",
+}
+
+
+def _max_owner_chat_int() -> int:
+    """Числовой id личного диалога владелицы в MAX (0 — не настроен)."""
+    from shop.bot.notify import owner_chat_id
+
+    value = str(owner_chat_id("max") or "").removeprefix("u:")
+    return int(value) if value.isdigit() else 0
+
+
+async def mirror_photo_to_max(
+    data: bytes, filename: str, *, client: Any = None
+) -> Optional[dict]:
+    """Залить фото в MAX и получить сообщение-носитель (max_token + mid).
+
+    Нужно, чтобы фото, загруженные из Telegram, тоже могли отдаваться покупателю
+    прямой ссылкой MAX CDN (быстрее, чем через наш сервер). Ошибка зеркалирования
+    не должна ломать основную загрузку — возвращаем None.
+    """
+    from shop.messengers.max import extract_message_id
+
+    owns_adapter = False
+    adapter = None
+    try:
+        if client is None:
+            from shop import config
+
+            if not config.MAX_BOT_TOKEN:
+                return None
+            from shop.messengers.max import MaxAdapter
+
+            adapter = MaxAdapter()
+            client = adapter.client
+            owns_adapter = True
+        from shop.media.limits import detect_content_type
+
+        ext = _MIME_TO_EXT.get(detect_content_type(data), "jpg")
+        name = f"photo_{len(data)}.{ext}"
+        payload = await client.upload_image(name, data)
+        token = str((payload or {}).get("token") or "")
+        if not token:
+            return None
+        chat = _max_owner_chat_int()
+        mid: Optional[str] = None
+        if chat:
+            resp = await client.send_photo_message(chat, filename or "фото товара", token)
+            mid = extract_message_id(resp) or None
+        return {"max_token": token, "messenger_mid": mid}
+    except Exception:  # noqa: BLE001 — зеркалирование не критично
+        logger.warning("MAX-копия фото не создалась (%s)", filename, exc_info=True)
+        return None
+    finally:
+        if owns_adapter and adapter is not None:
+            try:
+                await adapter.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+async def backfill_max_photos(deps: Any, limit: int = 10) -> int:
+    """Перенести старые фото из Telegram в MAX (по одной строке за раз).
+
+    После переноса в строке остаются и tg_file_id (запасной путь), и
+    max_token + messenger_mid — каталог начинает отдавать прямую ссылку MAX.
+    Идемпотентно: выбираются только строки без max_token. Возвращает число
+    перенесённых за один вызов.
+    """
+    import asyncio
+
+    from sqlalchemy import select
+
+    from shop.db.models import ProductMedia
+    from shop.media.proxy import fetch_tg_bytes
+
+    client = getattr(deps, "max_client", None)
+    tg_bot = getattr(deps, "tg_bot", None)
+    if client is None or tg_bot is None or not _max_owner_chat_int():
+        return 0
+
+    async with deps.database.session() as session:
+        rows = (await session.scalars(
+            select(ProductMedia)
+            .where(
+                ProductMedia.kind == "photo",
+                ProductMedia.is_broken.is_(False),
+                ProductMedia.is_poster.is_(False),
+                ProductMedia.tg_file_id.is_not(None),
+                ProductMedia.max_token.is_(None),
+            )
+            .order_by(ProductMedia.id)
+            .limit(limit)
+        )).all()
+        targets = [(int(m.id), str(m.tg_file_id)) for m in rows]
+
+    made = 0
+    for media_id, file_id in targets:
+        try:
+            data = await fetch_tg_bytes(tg_bot, file_id)
+        except Exception:  # noqa: BLE001 — файл мог протухнуть в Telegram
+            logger.warning("перенос в MAX: не скачалось фото %s из Telegram", media_id)
+            continue
+        if not data:
+            continue
+        photo_err = validate_photo(data, "photo.jpg")
+        if photo_err:
+            logger.warning("перенос в MAX: фото %s не подходит: %s", media_id, photo_err)
+            continue
+        uploaded = await mirror_photo_to_max(data, f"photo{media_id}", client=client)
+        if not uploaded or not uploaded.get("messenger_mid"):
+            logger.warning("перенос в MAX: фото %s не получило сообщение-носитель", media_id)
+            continue
+        async with deps.database.session() as session:
+            row = await session.get(ProductMedia, media_id)
+            if row is not None:
+                row.max_token = uploaded["max_token"]
+                row.messenger_mid = uploaded["messenger_mid"]
+        made += 1
+        await asyncio.sleep(0.7)
+    if made:
+        logger.info("фото: перенесено в MAX %s из %s (порция)", made, len(targets))
+    return made
+
 async def save_product_media(
     database: Any,
     *,
@@ -284,6 +414,13 @@ async def save_product_media(
         poster_tg = getattr(ref, "poster_tg_file_id", None)
         if not tg_file_id and not max_token:
             raise MediaUploadError("мессенджер не вернул идентификатор файла")
+        # Фото, загруженное из Telegram, дублируем в MAX: покупателю оно
+        # отдаётся прямой CDN-ссылкой (быстрее), Telegram остаётся запасным путём.
+        if platform != "max" and kind == "photo" and not max_token:
+            mirrored = await mirror_photo_to_max(data, filename)
+            if mirrored:
+                max_token = mirrored.get("max_token")
+                messenger_mid = mirrored.get("messenger_mid")
 
         # Постер видео: отдельная строка-фото с первым кадром.
         poster: Optional[dict] = None

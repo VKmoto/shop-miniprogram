@@ -881,8 +881,8 @@ async def direct_max_photo_urls(
     API отдаёт сам CDN-адрес, и браузер грузит фото напрямую с MAX.
 
     Правила:
-    - только фото (kind="photo") и только медиа, загруженное в MAX (есть
-      max_token и нет tg_file_id — иначе у Telegram-покупателя родной путь);
+    - только фото (kind="photo"), у которых есть MAX-копия (max_token + mid);
+      tg_file_id может быть — тогда Telegram остаётся запасным путём в /media;
     - нужен messenger_mid: по нему GET /messages возвращает актуальный url;
     - один запрос GET /messages на все mid страницы (MAX умеет пачкой),
       общий таймаут — если MAX не успел, просто отдаём /media/{id} как раньше;
@@ -917,9 +917,10 @@ async def direct_max_photo_urls(
             if getattr(media, "kind", "photo") != "photo":
                 continue
             token = getattr(media, "max_token", None)
-            tg_file_id = getattr(media, "tg_file_id", None)
+            # tg_file_id не мешает: у фото может быть и Telegram-копия, и
+            # MAX-копия — покупателю отдаём более быструю MAX-ссылку.
             msg_mid = getattr(media, "messenger_mid", None)
-            if not token or tg_file_id or not msg_mid:
+            if not token or not msg_mid:
                 continue
             rows.append((mid, str(token), str(msg_mid)))
 
