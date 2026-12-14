@@ -1452,6 +1452,19 @@ async def owner_manual_order(request: web.Request) -> web.Response:
     await _require_owner(request)
     body = await _json_body(request)
     database = request.app[DB_KEY]
+    # id товаров/фасовок фронт присылает строками (так они приходят из JSON
+    # каталога); в БД это числа — иначе asyncpg падает на типе параметра.
+    items: list[dict] = []
+    for row in body.get("items") or []:
+        pid = _int(row.get("product_id"))
+        qty = _int(row.get("qty"), 1)
+        if pid is None or qty is None or qty < 1:
+            return _err(400, "bad_order", "Некорректная позиция заказа")
+        items.append({
+            "product_id": pid,
+            "variant_id": _int(row.get("variant_id")),
+            "qty": qty,
+        })
     async with database.session() as session:
         try:
             order = await orders_svc.create_manual_order(
@@ -1460,7 +1473,7 @@ async def owner_manual_order(request: web.Request) -> web.Response:
                 customer_phone=str(body.get("customer_phone") or ""),
                 platform=str(body.get("platform") or "other"),
                 source=str(body.get("source") or "phone"),
-                items=body.get("items") or [],
+                items=items,
                 delivery=body.get("delivery") or {},
             )
         except (CartError, orders_svc.OrderError) as exc:
