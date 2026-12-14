@@ -85,37 +85,6 @@ def create_app(dispatcher: Dispatcher | None = None,
         from shop.messengers.max_client import MaxAPI
         if config.MAX_BOT_TOKEN:
             _app[MEDIA_DEPS_KEY].max_client = MaxAPI(config.MAX_BOT_TOKEN)
-        # Постеры старых видео (первый кадр): без них в списках мелькает плеер.
-        # Фоном, чтобы не тормозить старт; ошибки не роняют приложение.
-        async def _posters():
-            try:
-                from shop.media.upload import backfill_posters
-
-                await backfill_posters(_app[DB_KEY])
-            except Exception:  # noqa: BLE001
-                config.logger.exception("постеры видео: досоздание не удалось")
-
-        _app["posters_task"] = asyncio.create_task(_posters())
-
-        # Шаг 1 ускорения: старые фото из Telegram переносим в MAX (прямые
-        # CDN-ссылки покупателю). Только когда реально есть оба бота; ошибки
-        # не должны ронять старт и повторятся при следующем деплое.
-        async def _max_photos():
-            try:
-                if not (config.TELEGRAM_BOT_TOKEN and config.MAX_BOT_TOKEN):
-                    return
-                from shop.media.upload import backfill_max_photos
-
-                deps = _app[MEDIA_DEPS_KEY]
-                while True:
-                    moved = await backfill_max_photos(deps, limit=5)
-                    if not moved:
-                        break
-                    await asyncio.sleep(2.0)
-            except Exception:  # noqa: BLE001
-                config.logger.exception("перенос фото в MAX не удался")
-
-        _app["max_photos_task"] = asyncio.create_task(_max_photos())
 
     async def _on_shutdown(_app):
         # отменяем фоновое досоздание постеров, если ещё идёт
@@ -151,6 +120,46 @@ def create_app(dispatcher: Dispatcher | None = None,
     return app
 
 
+async def _start_media_background_tasks(_app):
+    """Фоновые задачи по медиа — ТОЛЬКО в реальном приложении (main()).
+
+    В тестах create_app() используется с TestClient; фоновые задачи там
+    стартовали параллельно с drop_all/create_all и подвешивали прогон на
+    блокировках Postgres. Поэтому запускаем их только в проде.
+    """
+    # Постеры старых видео (первый кадр): без них в списках мелькает плеер.
+    # Фоном, чтобы не тормозить старт; ошибки не роняют приложение.
+    async def _posters():
+        try:
+            from shop.media.upload import backfill_posters
+
+            await backfill_posters(_app[DB_KEY])
+        except Exception:  # noqa: BLE001
+            config.logger.exception("постеры видео: досоздание не удалось")
+
+    _app["posters_task"] = asyncio.create_task(_posters())
+
+    # Шаг 1 ускорения: старые фото из Telegram переносим в MAX (прямые
+    # CDN-ссылки покупателю). Только когда реально есть оба бота; ошибки
+    # не должны ронять старт и повторятся при следующем деплое.
+    async def _max_photos():
+        try:
+            if not (config.TELEGRAM_BOT_TOKEN and config.MAX_BOT_TOKEN):
+                return
+            from shop.media.upload import backfill_max_photos
+
+            deps = _app[MEDIA_DEPS_KEY]
+            while True:
+                moved = await backfill_max_photos(deps, limit=5)
+                if not moved:
+                    break
+                await asyncio.sleep(2.0)
+        except Exception:  # noqa: BLE001
+            config.logger.exception("перенос фото в MAX не удался")
+
+    _app["max_photos_task"] = asyncio.create_task(_max_photos())
+
+
 def main() -> None:
     config.logger.info("shop v%s, tz=%s", config.APP_VERSION, config.TIMEZONE)
 
@@ -163,6 +172,9 @@ def main() -> None:
     upgrade_to_head()
 
     app = create_app()
+    # Фоновые задачи по медиа — только в проде (в тестах не нужны и мешают
+    # изолированным TestClient-фикстурам; см. комментарий у функции).
+    app.on_startup.append(_start_media_background_tasks)
     dispatcher = app[DISPATCHER_KEY]
     dispatcher.start()
 
