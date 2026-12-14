@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Plus, Trash, Bell, Clock, CalendarDots, Megaphone } from "@phosphor-icons/react";
+import { Plus, Trash, Bell, Clock, CalendarDots, Megaphone, Robot } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { hapticNotify } from "../../lib/host";
@@ -90,6 +90,26 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
   return (
     <div className="stack" style={{ gap: 16 }}>
       <HeaderPhotoBlock />
+
+      {/* Ассистенты (агенты): внешние ИИ-ассистенты покупателя и владельца. */}
+      <button
+        type="button"
+        className="pressable"
+        onClick={() => router.navigate("/admin/agents")}
+        style={{
+          display: "flex", alignItems: "center", gap: 12, width: "100%", padding: 14,
+          borderRadius: "var(--radius)", border: "1px solid var(--border)",
+          background: "var(--surface)", color: "var(--text)", cursor: "pointer", textAlign: "left",
+        }}
+      >
+        <Robot size={24} weight="duotone" color="var(--brand-leaf)" />
+        <span style={{ flex: 1, minWidth: 0 }}>
+          <span style={{ display: "block", fontWeight: 700 }}>{t("app.admin_settings_screen.agents_entry")}</span>
+          <span style={{ display: "block", fontSize: 13, color: "var(--text-muted)", marginTop: 2 }}>
+            {t("app.admin_settings_screen.agents_entry_hint")}
+          </span>
+        </span>
+      </button>
 
       {/* Промо-рассылка — отделена от настроек, но вход здесь тоже (как договорились). */}
       <button

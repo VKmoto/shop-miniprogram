@@ -352,3 +352,34 @@ export interface PromoMessage {
   is_active: boolean;
   created_at: string;
 }
+
+export interface AgentSettings {
+  enabled: boolean;
+  buyer_enabled: boolean;
+  owner_enabled: boolean;
+  require_confirmation: boolean;
+  max_orders_per_hour: number;
+  max_messages_per_minute: number;
+  sandbox: boolean;
+}
+
+export interface AgentEntry {
+  id: string;
+  name: string;
+  kind: "buyer" | "owner";
+  hint: string;
+  is_active: boolean;
+}
+
+export interface AgentsResponse {
+  settings: AgentSettings;
+  agents: AgentEntry[];
+}
+
+export interface AgentCreated {
+  id: string;
+  name: string;
+  kind: "buyer" | "owner";
+  token: string;
+  scopes: string[];
+}

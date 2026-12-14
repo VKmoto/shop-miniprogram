@@ -20,6 +20,9 @@ import type {
   OwnerOrderFull,
   OwnerOrdersResponse,
   OwnerProduct,
+  AgentCreated,
+  AgentSettings,
+  AgentsResponse,
   OwnerSettings,
   OwnerStats,
   PaymentDetail,
@@ -598,6 +601,15 @@ export const api = {
       { method: "POST", body: form },
     );
   },
+
+  // --- агенты (ветка feature/agent-api) ---
+  ownerAgents: () => request<AgentsResponse>("/api/owner/agents"),
+  ownerPatchAgentSettings: (payload: Partial<AgentSettings>) =>
+    patch<AgentSettings>("/api/owner/agents/settings", payload),
+  ownerCreateAgent: (payload: { name: string; kind: "buyer" | "owner" }) =>
+    post<AgentCreated>("/api/owner/agents", payload),
+  ownerDeleteAgent: (id: string) =>
+    del<{ ok: boolean }>(`/api/owner/agents/${encodeURIComponent(id)}`),
 
   ownerSettings: () => request<OwnerSettings>("/api/owner/settings"),  ownerPatchSettings: (
     payload: Partial<{

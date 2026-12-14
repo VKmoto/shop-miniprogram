@@ -37,6 +37,7 @@ const AdminCategoriesScreen = lazy(() => import("./screens/owner/AdminCategories
 const AdminPaymentDetailsScreen = lazy(() => import("./screens/owner/AdminPaymentDetailsScreen").then((m) => ({ default: m.AdminPaymentDetailsScreen })));
 const AdminSettingsScreen = lazy(() => import("./screens/owner/AdminSettingsScreen").then((m) => ({ default: m.AdminSettingsScreen })));
 const AdminPromoScreen = lazy(() => import("./screens/owner/AdminPromoScreen").then((m) => ({ default: m.AdminPromoScreen })));
+const AdminAgentsScreen = lazy(() => import("./screens/owner/AdminAgentsScreen").then((m) => ({ default: m.AdminAgentsScreen })));
 
 /** Подгрузка вырезанного экрана: короткий скелетон вместо пустого места. */
 function ScreenFallback() {
@@ -148,6 +149,7 @@ function Routes() {
   if (path === "/admin/categories") return <OwnerGate><AdminCategoriesScreen /></OwnerGate>;
   if (path === "/admin/promo") return <OwnerGate><AdminPromoScreen /></OwnerGate>;
   if (path === "/admin/payment-details") return <OwnerGate><AdminPaymentDetailsScreen /></OwnerGate>;
+  if (path === "/admin/agents") return <OwnerGate><AdminAgentsScreen /></OwnerGate>;
   if (path === "/admin/settings") return <OwnerGate><AdminSettingsScreen /></OwnerGate>;
 
   // Buyer routes.
