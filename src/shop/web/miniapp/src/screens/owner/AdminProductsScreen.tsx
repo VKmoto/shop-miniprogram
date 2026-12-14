@@ -95,13 +95,13 @@ export function AdminProductsScreen() {
           </div>
         )}
       />
-      {adding ? <AddProductModal onClose={() => setAdding(false)} onCreated={() => { setAdding(false); reload(); }} /> : null}
+      {adding ? <AddProductModal onClose={() => setAdding(false)} onCreated={(id) => { setAdding(false); reload(); router.navigate(`/admin/product/${encodeURIComponent(id)}`); }} /> : null}
       {stockOpen ? <StockModal onClose={() => setStockOpen(false)} /> : null}
     </AdminShell>
   );
 }
 
-function AddProductModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+function AddProductModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [price, setPrice] = useState("");
@@ -120,7 +120,7 @@ function AddProductModal({ onClose, onCreated }: { onClose: () => void; onCreate
     if (!valid || busy) return;
     setBusy(true);
     try {
-      await api.ownerCreateProduct({
+      const created = await api.ownerCreateProduct({
         title: title.trim(),
         description: description.trim(),
         price: price.trim(),
@@ -128,7 +128,7 @@ function AddProductModal({ onClose, onCreated }: { onClose: () => void; onCreate
         stock: stock.trim() === "" ? null : Number(stock.trim()),
       });
       hapticNotify("success");
-      onCreated();
+      onCreated(created.id);
     } catch (e) {
       hapticNotify("error");
       alert(e instanceof Error ? e.message : t("app.errors.55"));

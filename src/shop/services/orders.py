@@ -351,6 +351,29 @@ async def create_manual_order(
     return await get_order(session, order.number)
 
 
+async def delete_order(session: AsyncSession, order: Order) -> None:
+    """Полное удаление заказа с любой стадии.
+
+    Каскады БД уносят позиции, историю, чек-лист и сообщения чата (у всех
+    order_id ON DELETE CASCADE). Удаляем и записи идемпотентности, чтобы ключ
+    повторного оформления не «помнил» удалённый номер. Статистика считается
+    запросами по таблице orders, поэтому пересчитывается сама.
+    """
+    number = order.number
+    await session.delete(order)
+    try:
+        from sqlalchemy import delete as sa_delete
+
+        from shop.db.models import MiniAppAttempt
+
+        await session.execute(
+            sa_delete(MiniAppAttempt).where(MiniAppAttempt.order_number == number)
+        )
+    except Exception:  # noqa: BLE001 — попытки не критичны для удаления
+        pass
+    await session.flush()
+
+
 async def change_status(
     session: AsyncSession,
     order: Order,

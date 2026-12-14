@@ -355,6 +355,9 @@ export const api = {
     );
   },
 
+  ownerOrderDelete: (number: string) =>
+    del<{ ok: boolean }>(`/api/owner/orders/${encodeURIComponent(number)}`),
+
   ownerOrder: (number: string) =>
     request<OwnerOrderFull>(`/api/owner/orders/${encodeURIComponent(number)}`),
 

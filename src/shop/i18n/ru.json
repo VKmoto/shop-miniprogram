@@ -487,5 +487,7 @@
   "app.product_screen.sound_label": "Звук",
   "app.app.load_error": "Не удалось загрузить экран. Проверьте связь и обновите.",
   "app.app.reload": "Обновить",
-  "app.admin_orders_screen.more": "Показать ещё"
+  "app.admin_orders_screen.more": "Показать ещё",
+  "app.admin_order_detail_screen.delete": "Удалить заказ",
+  "app.admin_order_detail_screen.delete_confirm": "Удалить заказ {0} полностью? Это нельзя отменить: состав, история и чат заказа исчезнут, статистика пересчитается."
 }

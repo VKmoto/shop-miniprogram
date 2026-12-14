@@ -1311,6 +1311,19 @@ async def owner_order_detail(request: web.Request) -> web.Response:
         return web.json_response(S.owner_order_full(order))
 
 
+async def owner_order_delete(request: web.Request) -> web.Response:
+    """DELETE /api/owner/orders/{number} — удалить заказ полностью (любой статус)."""
+    await _require_owner(request)
+    number = request.match_info["number"]
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        order = await orders_svc.get_order(session, number)
+        if order is None:
+            return _err(404, "not_found", "Заказ не найден")
+        await orders_svc.delete_order(session, order)
+        return web.json_response({"ok": True, "number": number})
+
+
 async def owner_order_status(request: web.Request) -> web.Response:
     await _require_owner(request)
     number = request.match_info["number"]
@@ -2077,6 +2090,7 @@ def setup_api_routes(app: web.Application) -> None:
     add("POST", "/api/owner/orders/{number}/items", owner_order_add_item)
     add("PATCH", "/api/owner/orders/{number}/items/{item_id}", owner_order_set_item)
     add("DELETE", "/api/owner/orders/{number}/items/{item_id}", owner_order_remove_item)
+    add("DELETE", "/api/owner/orders/{number}", owner_order_delete)
     add("GET", "/api/owner/products", owner_products)
     add("GET", "/api/owner/stock", owner_stock)
     add("POST", "/api/owner/stock/send", owner_stock_send)
