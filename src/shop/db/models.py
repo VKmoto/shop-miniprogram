@@ -308,6 +308,10 @@ class OrderMessage(Base):
     # mid сообщения-носителя в MAX: по нему GET /messages отдаёт свежую ссылку
     # на фото (у /videos только видео-токены). Без него фото в чате не показывает.
     photo_mid: Mapped[Optional[str]] = mapped_column(String(128))
+    # Сообщение написал агент (ассистент): показываем имя, чтобы человек понимал,
+    # что говорит не сотрудник. NULL — обычное сообщение человека.
+    agent_id: Mapped[Optional[int]] = mapped_column(BigInteger)
+    agent_name: Mapped[Optional[str]] = mapped_column(String(120))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )

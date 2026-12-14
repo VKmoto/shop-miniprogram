@@ -22,7 +22,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from shop.db import account_repo, cart_repo, catalog_repo
+from shop.db import account_repo, cart_repo, catalog_repo, variant_repo
 from shop.services import chat as chat_svc
 from shop.db.models import (
     Cart,
@@ -298,30 +298,57 @@ async def create_manual_order(
     customer_phone: str,
     platform: str,
     source: str,
-    items: list[dict],                 # [{product_id, qty}]
+    items: list[dict],                 # [{product_id, variant_id?, qty}]
     delivery: Optional[dict] = None,
     note: str = "",
+    agent_id: Optional[int] = None,
+    attempt_id: Optional[str] = None,
 ) -> Order:
-    """Заказ, принятый владелицей вне мессенджера (телефон/живьём). SPEC §6.5."""
+    """Заказ, принятый вне мини-аппа: вручную владелицей или агентом.
+
+    Поддерживает фасовки (`variant_id`): цена и название берутся из фасовки,
+    а в позицию заказа пишется снапшот «Товар (1 кг)» — иначе в чеке не видно,
+    что именно купили. С `attempt_id` повторный вызов вернёт тот же заказ.
+    """
     if not items:
         raise OrderError("нет позиций")
+
+    if attempt_id:
+        prior = await _reserve_attempt(session, attempt_id)
+        if prior:
+            existing = await get_order(session, prior)
+            if existing is not None:
+                return existing
+
     lines: list[CartLine] = []
-    resolved: list[tuple[Product, int]] = []
+    resolved: list[tuple[Product, Optional[int], str, Decimal, int]] = []
     for row in items:
         product = await catalog_repo.get_product(session, row["product_id"])
         if product is None:
             raise OrderError(f"товар {row['product_id']} недоступен")
         qty = int(row["qty"])
-        resolved.append((product, qty))
+        if qty < 1:
+            raise OrderError("количество должно быть больше нуля")
+        variant_id = row.get("variant_id")
+        if variant_id:
+            variant = await variant_repo.get_variant(session, int(variant_id))
+            if variant is None or variant.product_id != product.id:
+                raise OrderError(f"фасовка {variant_id} недоступна")
+            title = f"{product.title} ({variant.label})"
+            price = Decimal(str(variant.price))
+        else:
+            title = product.title
+            price = Decimal(str(product.price))
+        resolved.append((product, int(variant_id) if variant_id else None, title, price, qty))
         lines.append(CartLine(
-            product_id=product.id, title=product.title,
-            price=Decimal(str(product.price)), qty=qty,
+            product_id=product.id, title=title, price=price, qty=qty,
         ))
     totals = cart_totals(lines)
 
     order = Order(
         number="tmp",
         person_id=None, account_id=None,
+        agent_id=agent_id,
         platform=platform, source=source,
         status=OrderStatus.NEW.value,
         customer_name=customer_name or "",
@@ -335,10 +362,10 @@ async def create_manual_order(
     session.add(order)
     await session.flush()
     order.number = f"#{datetime.now(dt_timezone.utc).year}-{order.id:06d}"
-    for product, qty in resolved:
+    for product, variant_id, title, price, qty in resolved:
         oi = OrderItem(
-            order_id=order.id, product_id=product.id,
-            title_snap=product.title, price_snap=Decimal(str(product.price)), qty=qty,
+            order_id=order.id, product_id=product.id, variant_id=variant_id,
+            title_snap=title, price_snap=price, qty=qty,
         )
         session.add(oi)
         await session.flush()

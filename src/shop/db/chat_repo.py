@@ -30,6 +30,8 @@ async def add_message(
     photo_max_token: Optional[str] = None,
     photo_platform: Optional[str] = None,
     photo_mid: Optional[str] = None,
+    agent_id: Optional[int] = None,
+    agent_name: Optional[str] = None,
 ) -> OrderMessage:
     """Добавить сообщение в чат заказа. Возвращает сохранённый объект (flush).
 
@@ -42,6 +44,7 @@ async def add_message(
         author_id=author_id, is_system=is_system,
         photo_tg_file_id=photo_tg_file_id, photo_max_token=photo_max_token,
         photo_platform=photo_platform, photo_mid=photo_mid,
+        agent_id=agent_id, agent_name=agent_name,
     )
     session.add(msg)
     await session.flush()

@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 from aiohttp import web
@@ -269,6 +270,31 @@ def openapi_spec() -> dict[str, Any]:
                     "responses": {"200": {"description": "OK"}, "404": {"$ref": "#/components/schemas/Error"}},
                 },
             },
+            "/v1/orders/draft": {
+                "post": {
+                    "summary": "Черновик заказа: состав, итог, предупреждения",
+                    "responses": {"200": {"description": "OK"}, "400": {"$ref": "#/components/schemas/Error"}},
+                },
+            },
+            "/v1/orders": {
+                "post": {
+                    "summary": "Создать заказ из черновика (Idempotency-Key)",
+                    "responses": {
+                        "200": {"description": "Заказ создан"},
+                        "409": {"$ref": "#/components/schemas/Error"},
+                    },
+                },
+            },
+            "/v1/orders/{number}": {
+                "get": {"summary": "Статус и состав заказа",
+                        "responses": {"200": {"description": "OK"}, "404": {"$ref": "#/components/schemas/Error"}}},
+            },
+            "/v1/orders/{number}/messages": {
+                "get": {"summary": "Сообщения чата заказа",
+                        "responses": {"200": {"description": "OK"}}},
+                "post": {"summary": "Отправить сообщение (с пометкой агента)",
+                         "responses": {"200": {"description": "OK"}, "429": {"$ref": "#/components/schemas/Error"}}},
+            },
         },
     }
 
@@ -368,12 +394,324 @@ async def owner_agents_delete(request: web.Request) -> web.Response:
         return web.json_response({"ok": True})
 
 
+
+
+# ------------------------------------------------------------------ заказы
+def _order_money(value: Any) -> dict[str, Any]:
+    return _money(value)
+
+
+def _wants_confirmation(auth: Any) -> bool:
+    return bool(auth.settings.require_confirmation)
+
+
+async def _load_products(session: Any, items: list[dict]) -> tuple[list[dict], list[str]]:
+    """Проверить состав: товары/фасовки существуют и активны.
+
+    Возвращает позиции с ценой и названием (копейки считаем отдельно) и
+    предупреждения (например, «осталось меньше, чем просят»).
+    """
+    from decimal import Decimal
+
+    from shop.db import variant_repo
+
+    resolved: list[dict] = []
+    warnings: list[str] = []
+    for row in items[:50]:
+        try:
+            product_id = int(row.get("product_id"))
+            qty = int(row.get("qty") or 0)
+        except (TypeError, ValueError):
+            return [], ["Некорректная позиция"]
+        if qty < 1:
+            return [], ["Количество должно быть больше нуля"]
+        product = await catalog_repo.get_product(session, product_id)
+        if product is None or not product.is_active:
+            return [], [f"Товар {product_id} недоступен"]
+        variant_id = row.get("variant_id")
+        if variant_id:
+            variant = await variant_repo.get_variant(session, int(variant_id))
+            if variant is None or variant.product_id != product.id or not variant.is_active:
+                return [], [f"Фасовка {variant_id} недоступна"]
+            title = f"{product.title} ({variant.label})"
+            price = Decimal(str(variant.price))
+            stock = variant.stock
+        else:
+            title = product.title
+            price = Decimal(str(product.price))
+            stock = product.stock
+        if stock is not None and qty > stock:
+            warnings.append(f"{title}: осталось {stock} шт")
+        resolved.append({
+            "product_id": product.id,
+            "variant_id": int(variant_id) if variant_id else None,
+            "title": title,
+            "price": str(price),
+            "qty": qty,
+            "stock": stock,
+        })
+    if not resolved:
+        return [], ["Пустой состав заказа"]
+    return resolved, warnings
+
+
+async def v1_order_draft(request: web.Request) -> web.Response:
+    """Черновик: считает итог и предупреждения, но ничего не создаёт."""
+    auth, problem = await _auth(request)
+    if problem:
+        return problem
+    body = await _json_body(request)
+    if not auth.can("orders:write"):
+        return _err(403, "forbidden", "Нет права создавать заказы")
+    items = body.get("items") or []
+    customer = body.get("customer") or {}
+    if not isinstance(items, list) or not items:
+        return _err(400, "bad_items", "Нужен список позиций")
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        resolved, warnings = await _load_products(session, items)
+    if not resolved:
+        return _err(400, "bad_items", warnings[0] if warnings else "Пустой состав")
+
+    total_kopeks = sum(
+        _kopeks(row["price"]) * int(row["qty"]) for row in resolved
+    )
+    draft_items = [
+        {
+            "product_id": str(row["product_id"]),
+            "variant_id": str(row["variant_id"]) if row["variant_id"] else None,
+            "title": row["title"],
+            "qty": row["qty"],
+            "price": {"amount": _kopeks(row["price"]), "currency": "RUB"},
+            "sum": {"amount": _kopeks(row["price"]) * int(row["qty"]), "currency": "RUB"},
+        }
+        for row in resolved
+    ]
+    payload = {
+        "agent_id": int(auth.agent.id),
+        "items": [
+            {
+                "product_id": row["product_id"], "variant_id": row["variant_id"],
+                "qty": row["qty"], "title": row["title"], "price": row["price"],
+            }
+            for row in resolved
+        ],
+        "customer": {
+            "name": str(customer.get("name") or "")[:120],
+            "phone": str(customer.get("phone") or "")[:40],
+        },
+        "delivery": body.get("delivery") or {},
+        "note": str(body.get("note") or "")[:500],
+    }
+    from shop.services.agent_draft import sign_draft
+
+    return web.json_response({
+        "draft_id": sign_draft(payload),
+        "expires_in": 30 * 60,
+        "items": draft_items,
+        "total": {"amount": total_kopeks, "currency": "RUB"},
+        "warnings": warnings,
+        "require_confirmation": _wants_confirmation(auth),
+    })
+
+
+async def v1_order_create(request: web.Request) -> web.Response:
+    """Создать заказ из подписанного черновика (с идемпотентностью)."""
+    auth, problem = await _auth(request)
+    if problem:
+        return problem
+    if not auth.can("orders:write"):
+        return _err(403, "forbidden", "Нет права создавать заказы")
+    body = await _json_body(request)
+    from shop.services.agent_draft import verify_draft
+
+    payload = verify_draft(str(body.get("draft_id") or ""))
+    if payload is None:
+        return _err(400, "bad_draft", "Черновик устарел или повреждён — создайте новый")
+    if int(payload.get("agent_id") or 0) != int(auth.agent.id):
+        return _err(403, "bad_draft", "Черновик создан другим агентом")
+
+    confirmation = body.get("confirmation")
+    if _wants_confirmation(auth) and not confirmation:
+        return _err(
+            409, "confirmation_required",
+            "Владелец требует подтверждения человеком: передайте confirmation",
+            retryable=False,
+        )
+
+    import hashlib
+    import uuid
+
+    idem = str(body.get("idempotency_key") or uuid.uuid4().hex)[:80]
+    attempt_key = hashlib.sha256(f"agent:{auth.agent.id}:{idem}".encode("utf-8")).hexdigest()
+
+    from shop.services import orders as orders_svc
+
+    customer = payload.get("customer") or {}
+    try:
+        async with request.app[DB_KEY].session() as session:
+            order = await orders_svc.create_manual_order(
+                session,
+                customer_name=str(customer.get("name") or ""),
+                customer_phone=str(customer.get("phone") or ""),
+                platform="agent",
+                source="agent_sandbox" if auth.settings.sandbox else "agent",
+                items=payload.get("items") or [],
+                delivery=payload.get("delivery") or {},
+                note=str(payload.get("note") or ""),
+                agent_id=int(auth.agent.id),
+                attempt_id=attempt_key,
+            )
+            number = order.number
+            total = order.total
+            items_view = [
+                {
+                    "title": it.title_snap,
+                    "qty": int(it.qty),
+                    "price": _money(it.price_snap),
+                    "sum": _money(Decimal(str(it.price_snap)) * int(it.qty)),
+                }
+                for it in (order.items or [])
+            ]
+    except Exception as exc:  # noqa: BLE001
+        from shop.services.orders import OrderError
+
+        if isinstance(exc, OrderError):
+            return _err(400, "checkout_failed", str(exc))
+        raise
+
+    return web.json_response({
+        "number": number,
+        "status": "new",
+        "total": _money(total),
+        "items": items_view,
+        "confirmation": {"by": (confirmation or {}).get("by", "agent")} if confirmation else None,
+        "next_steps": [
+            "Продавец подтвердит заказ",
+            "Оплата — переводом; реквизиты придут в чат заказа",
+        ],
+        "chat_url": f"/app/#/order/{number}/chat",
+    })
+
+
+async def v1_order_get(request: web.Request) -> web.Response:
+    auth, problem = await _auth(request)
+    if problem:
+        return problem
+    number = request.match_info["number"]
+    from shop.services import orders as orders_svc
+
+    async with request.app[DB_KEY].session() as session:
+        order = await orders_svc.get_order(session, number)
+        if order is None:
+            return _err(404, "not_found", "Заказ не найден")
+        if "orders:status" not in auth.scopes and order.agent_id != auth.agent.id:
+            return _err(404, "not_found", "Заказ не найден")
+        return web.json_response({
+            "number": order.number,
+            "status": order.status,
+            "total": _money(order.total),
+            "created_at": order.created_at.isoformat() if order.created_at else "",
+            "last_activity_at": order.last_activity_at.isoformat() if order.last_activity_at else "",
+            "customer": {
+                "name": order.customer_name or "",
+                "phone": order.customer_phone or "",
+            },
+            "delivery": order.delivery or {},
+            "items": [
+                {
+                    "title": it.title_snap, "qty": int(it.qty),
+                    "price": _money(it.price_snap),
+                }
+                for it in (order.items or [])
+            ],
+        })
+
+
+# ------------------------------------------------------------------ чат
+async def _order_for_chat(request: web.Request, auth: Any) -> tuple[Any, Any]:
+    """Заказ и сессия для чата: покупательский агент — только свои заказы."""
+    from shop.services import orders as orders_svc
+
+    database = request.app[DB_KEY]
+    session = database.session()
+    session_obj = await session.__aenter__()
+    order = await orders_svc.get_order(session_obj, request.match_info["number"])
+    if order is None:
+        await session.__aexit__(None, None, None)
+        return None, None
+    if "orders:status" not in auth.scopes and order.agent_id != auth.agent.id:
+        await session.__aexit__(None, None, None)
+        return None, None
+    return order, session_obj
+
+
+async def v1_chat_messages(request: web.Request) -> web.Response:
+    auth, problem = await _auth(request)
+    if problem:
+        return problem
+    if not auth.can("chat:read"):
+        return _err(403, "forbidden", "Нет права читать чат")
+    order, session_obj = await _order_for_chat(request, auth)
+    if order is None:
+        return _err(404, "not_found", "Заказ не найден")
+    try:
+        from shop.db import chat_repo
+        from shop.services import chat as chat_svc
+
+        after = request.query.get("after_id")
+        rows = await chat_repo.list_messages(session_obj, order.id)
+        if after and after.isdigit():
+            rows = [m for m in rows if int(m.id) > int(after)]
+        return web.json_response({"messages": [chat_svc.message_view(m) for m in rows[-200:]]})
+    finally:
+        await session_obj.__aexit__(None, None, None)
+
+
+async def v1_chat_send(request: web.Request) -> web.Response:
+    auth, problem = await _auth(request)
+    if problem:
+        return problem
+    if not auth.can("chat:write"):
+        return _err(403, "forbidden", "Нет права писать в чат")
+    if not agents_svc.check_rate(auth.agent.id, auth.settings.max_messages_per_minute):
+        return web.json_response(
+            {"error": {"code": "rate_limited", "message": "Слишком часто"}},
+            status=429, headers={"Retry-After": "60"},
+        )
+    body = await _json_body(request)
+    text = str(body.get("text") or "").strip()
+    if not text:
+        return _err(400, "empty_message", "Пустое сообщение")
+    order, session_obj = await _order_for_chat(request, auth)
+    if order is None:
+        return _err(404, "not_found", "Заказ не найден")
+    try:
+        from shop.services import chat as chat_svc
+
+        author = "owner" if auth.kind == "owner" else "buyer"
+        message = await chat_svc.add_user_message(
+            session_obj, order, author=author, text=text[:4000],
+            author_id=f"agent:{auth.agent.id}",
+            agent_id=int(auth.agent.id), agent_name=auth.agent.name or "Ассистент",
+        )
+        await session_obj.flush()
+        return web.json_response(chat_svc.message_view(message))
+    finally:
+        await session_obj.__aexit__(None, None, None)
+
+
 def setup_agent_routes(app: web.Application) -> None:
     """Регистрирует /v1/* и админские ручки агентов."""
     app.router.add_get("/v1/meta", v1_meta)
     app.router.add_get("/v1/openapi.json", v1_openapi)
     app.router.add_get("/v1/catalog", v1_catalog)
     app.router.add_get("/v1/products/{id}", v1_product)
+    app.router.add_post("/v1/orders/draft", v1_order_draft)
+    app.router.add_post("/v1/orders", v1_order_create)
+    app.router.add_get("/v1/orders/{number}", v1_order_get)
+    app.router.add_get("/v1/orders/{number}/messages", v1_chat_messages)
+    app.router.add_post("/v1/orders/{number}/messages", v1_chat_send)
 
     app.router.add_get("/api/owner/agents/settings", owner_agent_settings_get)
     app.router.add_patch("/api/owner/agents/settings", owner_agent_settings_patch)

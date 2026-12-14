@@ -90,6 +90,7 @@ async def add_user_message(
     session: AsyncSession, order: Order, *, author: str, text: str, author_id: str = "",
     photo_tg_file_id: Optional[str] = None, photo_max_token: Optional[str] = None,
     photo_platform: Optional[str] = None, photo_mid: Optional[str] = None,
+    agent_id: Optional[int] = None, agent_name: Optional[str] = None,
 ) -> OrderMessage:
     """Сообщение от участника (buyer|owner). Пустой текст без фото не пишем."""
     text = (text or "").strip()
@@ -100,6 +101,7 @@ async def add_user_message(
         session, order.id, author=author, text=text[:4000], author_id=author_id,
         photo_tg_file_id=photo_tg_file_id, photo_max_token=photo_max_token,
         photo_platform=photo_platform, photo_mid=photo_mid,
+        agent_id=agent_id, agent_name=agent_name,
     )
 
 
@@ -127,6 +129,12 @@ def message_view(m: OrderMessage) -> dict:
     }
     # Фото (если есть): отдаём подписанный URL для <img src>, id не перебираем.
     # getattr с дефолтом — чтобы безопасные тестовые объекты без фото-полей не падали.
+    # Сообщение написал ассистент — фронт и продавец должны это видеть.
+    if getattr(m, "agent_id", None):
+        v["agent"] = {
+            "id": str(m.agent_id),
+            "name": getattr(m, "agent_name", None) or "",
+        }
     if getattr(m, "photo_tg_file_id", None) or getattr(m, "photo_max_token", None):
         from shop.kit.signed_url import photo_url
         v["photo_url"] = photo_url(int(m.id), getattr(m, "photo_platform", None) or "telegram")
