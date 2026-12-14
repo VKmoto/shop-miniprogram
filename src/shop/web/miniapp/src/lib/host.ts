@@ -10,8 +10,16 @@
 // Imported as an untyped namespace: the SDK surface differs across versions and we
 // access it defensively (skipsLibCheck + `any` keeps the build green).
 import * as tgRaw from "@telegram-apps/sdk";
+import { maxInitDataFromHash } from "./maxLaunch";
 
 const tg = tgRaw as any;
+
+// ВАЖНО: MAX (в т.ч. Teens на iOS) передаёт данные запуска во фрагменте
+// URL: #WebAppData=...&WebAppPlatform=...&WebAppVersion=... (см.
+// dev.max.ru/docs/webapps/validation). Наш роутер при старте ставит
+// #/catalog и стирает этот фрагмент, поэтому запоминаем его сразу при
+// загрузке модуля, до первой отрисовки.
+const launchHashRaw = typeof window !== "undefined" ? window.location.hash : "";
 
 export type HostKind = "telegram" | "max" | "web";
 
@@ -77,13 +85,18 @@ function queryInitData(): string {
    и без него window.Telegram.WebApp просто не существует. Поэтому хеш читаем
    как основной путь, а SDK — как дополнение (тема/хаптика/кнопка «назад»). */
 function hashLaunch(): URLSearchParams | null {
-  const raw = window.location.hash.replace(/^#/, "");
+  const raw = launchHashRaw.replace(/^#/, "");
   if (!raw) return null;
   try {
     return new URLSearchParams(raw);
   } catch {
     return null;
   }
+}
+
+/** MAX: данные запуска во фрагменте #WebAppData=… (Teens, веб-запуск). */
+function webAppHashInitData(): string {
+  return maxInitDataFromHash(launchHashRaw);
 }
 
 function hashInitData(): string {
@@ -158,6 +171,13 @@ export function detectHost(): HostInfo {
     kind = "max";
     initData = maxInit;
     startParam = maxApp?.initDataUnsafe?.start_param ?? "";
+  } else if (webAppHashInitData()) {
+    // MAX/Teens на iOS: window.WebApp может отсутствовать, а данные запуска
+    // приходят во фрагменте #WebAppData. Без этой ветки приложение считало
+    // запуск «браузерным» и просило код входа.
+    kind = "max";
+    initData = webAppHashInitData();
+    startParam = maxApp?.initDataUnsafe?.start_param ?? "";
   }
   // иначе — обычный браузер (вход через Telegram Login Widget, см. LoginScreen)
 
@@ -165,6 +185,7 @@ export function detectHost(): HostInfo {
   if (!startParam) startParam = hashLaunch()?.get("tgWebAppStartParam") ?? "";
   if (!initData && hashInit) initData = hashInit; // SDK есть, но данных не дал
   if (!initData) initData = queryInitData();
+  if (!initData) initData = webAppHashInitData();
   if (!initData && import.meta.env.VITE_MOCK_INIT_DATA) {
     initData = import.meta.env.VITE_MOCK_INIT_DATA;
   }
@@ -175,6 +196,39 @@ export function detectHost(): HostInfo {
 
   cached = { kind, initData, startParam };
   return cached;
+}
+
+
+/**
+ * Мост MAX (в т.ч. Teens на iOS) может выставить window.WebApp.initData не
+ * мгновенно. Если на старте данных ещё нет, ждём до 1.2 с и перепроверяем,
+ * чтобы вместо экрана входа открылся магазин.
+ */
+export async function ensureHostInitData(timeoutMs = 1200): Promise<HostInfo> {
+  const first = detectHost();
+  if (first.initData || first.kind !== "web") return first;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const app = maxWebApp();
+    const live = app?.initData ?? "";
+    if (live) {
+      cached = {
+        kind: "max",
+        initData: live,
+        startParam: app?.initDataUnsafe?.start_param ?? startParamFromInitData(live),
+      };
+      return cached;
+    }
+    const hashInit = maxInitDataFromHash(
+      typeof window !== "undefined" ? window.location.hash : "",
+    );
+    if (hashInit) {
+      cached = { kind: "max", initData: hashInit, startParam: startParamFromInitData(hashInit) };
+      return cached;
+    }
+  }
+  return first;
 }
 
 /** Called by the API client for the X-Init-Data header on every request. */

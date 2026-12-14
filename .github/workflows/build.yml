@@ -49,6 +49,10 @@ jobs:
         working-directory: src/shop/web/miniapp
         run: node --experimental-strip-types --test tools/video_policy.test.mjs
 
+      - name: Тест разбора запуска MAX (WebAppData из фрагмента URL)
+        working-directory: src/shop/web/miniapp
+        run: node --experimental-strip-types --test tools/host_hash.test.mjs
+
       - name: Сборка (vite build → dist/)
         working-directory: src/shop/web/miniapp
         run: npm run build
