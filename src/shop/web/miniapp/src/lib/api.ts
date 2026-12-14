@@ -432,6 +432,9 @@ export const api = {
     );
   },
 
+  ownerReorderProducts: (ids: string[]) =>
+    post<{ ok: boolean; count: number }>("/api/owner/products/reorder", { ids }),
+
   ownerCreateProduct: (payload: {
     title: string;
     description: string;

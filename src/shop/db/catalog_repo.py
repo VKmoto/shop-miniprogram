@@ -190,3 +190,27 @@ async def delete_category_subtree(session: AsyncSession, subtree_ids: list[int])
     removed = await delete_products(session, product_ids)
     await session.execute(Category.__table__.delete().where(Category.id.in_(subtree_ids)))
     return removed
+
+async def reorder_products(session: AsyncSession, ordered_ids: list[int]) -> None:
+    """Задать порядок товаров: position = индекс в списке.
+
+    Каталог и админка сортируются по (position, id), поэтому один и тот же
+    порядок виден и владелице, и покупателю. Товары, которых нет в списке
+    (например, созданные параллельно), уходят в конец, чтобы не потеряться.
+    """
+    seen: set[int] = set()
+    pos = 0
+    for pid in ordered_ids:
+        product = await session.get(Product, int(pid))
+        if product is None or int(pid) in seen:
+            continue
+        product.position = pos
+        seen.add(int(pid))
+        pos += 1
+    rest = (await session.scalars(
+        select(Product).where(~Product.id.in_(seen)).order_by(Product.position, Product.id)
+    )).all()
+    for product in rest:
+        product.position = pos
+        pos += 1
+    await session.flush()

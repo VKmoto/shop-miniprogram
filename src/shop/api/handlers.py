@@ -1482,6 +1482,26 @@ async def owner_manual_order(request: web.Request) -> web.Response:
 
 
 # ---- owner: products
+async def owner_reorder_products(request: web.Request) -> web.Response:
+    """POST /api/owner/products/reorder — новый порядок товаров (drag-and-drop)."""
+    await _require_owner(request)
+    body = await _json_body(request)
+    raw = body.get("ids")
+    if not isinstance(raw, list) or not raw:
+        return _err(400, "bad_request", "Нужен список id товаров")
+    ids: list[int] = []
+    for value in raw:
+        pid = _int(value)
+        if pid is not None:
+            ids.append(pid)
+    if not ids:
+        return _err(400, "bad_request", "Нужен список id товаров")
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        await catalog_repo.reorder_products(session, ids)
+    return web.json_response({"ok": True, "count": len(ids)})
+
+
 async def owner_products(request: web.Request) -> web.Response:
     await _require_owner(request)
     database = request.app[DB_KEY]
@@ -1517,10 +1537,18 @@ async def owner_create_product(request: web.Request) -> web.Response:
         return _err(400, "bad_request", "Некорректная цена")
     database = request.app[DB_KEY]
     async with database.session() as session:
+        from sqlalchemy import func as sa_func, select as sa_select
+
+        from shop.db.models import Product as ProductModel
+
+        next_pos = int((await session.scalar(
+            sa_select(sa_func.coalesce(sa_func.max(ProductModel.position), -1))
+        )) or -1) + 1
         p = Product(
             title=title, description=str(body.get("description") or ""),
             price=price, stock=_int(body.get("stock")),
             category_id=_int(body.get("category_id")), is_active=True,
+            position=next_pos,
         )
         session.add(p)
         await session.flush()
@@ -2105,6 +2133,7 @@ def setup_api_routes(app: web.Application) -> None:
     add("DELETE", "/api/owner/orders/{number}/items/{item_id}", owner_order_remove_item)
     add("DELETE", "/api/owner/orders/{number}", owner_order_delete)
     add("GET", "/api/owner/products", owner_products)
+    add("POST", "/api/owner/products/reorder", owner_reorder_products)
     add("GET", "/api/owner/stock", owner_stock)
     add("POST", "/api/owner/stock/send", owner_stock_send)
     add("POST", "/api/owner/products", owner_create_product)

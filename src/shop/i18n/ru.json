@@ -500,5 +500,6 @@
   "app.admin_product_create.uploading_media": "Загружаем медиа…",
   "app.admin_product_create.uploading_variants": "Добавляем фасовки…",
   "app.admin_product_create.created": "Товар создан",
-  "app.admin_product_create.stock_optional": "Необязательно: если не заполнить, товар будет «под заказ»."
+  "app.admin_product_create.stock_optional": "Необязательно: если не заполнить, товар будет «под заказ».",
+  "app.admin_products_screen.reorder_hint": "Долгое нажатие на товар — перетащите его выше или ниже. Порядок сохраняется и в каталоге."
 }
