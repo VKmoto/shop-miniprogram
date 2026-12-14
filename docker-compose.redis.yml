@@ -1,0 +1,21 @@
+# Опциональное подключение app к СУЩЕСТВУЮЩЕЙ docker-сети Redis-контейнера.
+# Использовать, только если Redis не доступен по порту на хосте:
+#
+#   # узнать сеть Redis-контейнера:
+#   # docker inspect <redis-контейнер> --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'
+#   # в .env:
+#   #   REDIS_NETWORK=<имя сети>
+#   #   REDIS_URL=redis://<имя_redis_контейнера>:6379/0   (или с паролем)
+#   docker compose -f docker-compose.yml -f docker-compose.redis.yml up -d --build
+#
+# Без этого файла app живёт в собственной сети compose (db + app).
+services:
+  app:
+    networks:
+      - default
+      - redis_net
+
+networks:
+  redis_net:
+    external: true
+    name: ${REDIS_NETWORK:?Задайте REDIS_NETWORK в .env}

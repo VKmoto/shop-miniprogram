@@ -1,0 +1,78 @@
+# Docker Compose для VPS (ветка feature/agent-api).
+# Приложение + PostgreSQL в одном compose-проекте; наружу смотрит только
+# локальный порт приложения (его закрывает ваш nginx/Traefik с HTTPS).
+#
+# Подготовка:
+#   cp .env.vps.example .env
+#   # заполнить .env (токены, WEBHOOK_URL, пароль БД)
+#   docker compose up -d --build
+#
+# Важно: один экземпляр app (планировщик/кэши/SSE живут в памяти процесса).
+name: shop-miniapp
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Задайте POSTGRES_USER в .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env}
+      POSTGRES_DB: ${POSTGRES_DB:?Задайте POSTGRES_DB в .env}
+      TZ: ${TIMEZONE:-Europe/Moscow}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    # Порт наружу не открываем: БД доступна только приложению внутри сети compose.
+
+  app:
+    build:
+      context: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: "8080"
+      DATABASE_URL: ${DATABASE_URL:?Задайте DATABASE_URL в .env}
+      # --- мессенджеры ---
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_OWNER_ID: ${TELEGRAM_OWNER_ID:-0}
+      MAX_BOT_TOKEN: ${MAX_BOT_TOKEN:-}
+      MAX_OWNER_ID: ${MAX_OWNER_ID:-0}
+      MAX_API_BASE: ${MAX_API_BASE:-https://platform-api2.max.ru}
+      # --- вебхуки / публичный адрес (https, без пути) ---
+      WEBHOOK_URL: ${WEBHOOK_URL:-}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      # --- магазин ---
+      REDIS_URL: ${REDIS_URL:-}
+      N_DAYS_REMINDER: ${N_DAYS_REMINDER:-3}
+      REMINDER_HOURS: ${REMINDER_HOURS:-4}
+      RETENTION_DAYS: ${RETENTION_DAYS:-180}
+      LOCALE: ${LOCALE:-ru}
+      TIMEZONE: ${TIMEZONE:-Europe/Moscow}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # --- доставка (если появятся ключи) ---
+      DELIVERY_PROVIDER: ${DELIVERY_PROVIDER:-none}
+      CDEK_URL: ${CDEK_URL:-https://api.cdek.ru}
+      CDEK_CLIENT_ID: ${CDEK_CLIENT_ID:-}
+      CDEK_CLIENT_SECRET: ${CDEK_CLIENT_SECRET:-}
+      # --- сеть ---
+      TLS_MAX_VERSION: ${TLS_MAX_VERSION:-}
+      TELEGRAM_PROXY: ${TELEGRAM_PROXY:-}
+    ports:
+      # Только localhost VPS: HTTPS и домен — на внешнем nginx/Traefik.
+      # Если прокси в docker-сети, смените привязку/сеть (DEPLOY_VPS.md).
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8080}:8080"
+    # Чтобы REDIS_URL мог указывать на порт Redis, опубликованный на хосте:
+    # redis://host.docker.internal:6379/0 (см. DEPLOY_VPS.md).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # Приложение не пишет на диск; логов — в stdout (`docker compose logs`).
+    stop_grace_period: 20s
+
+volumes:
+  postgres_data:

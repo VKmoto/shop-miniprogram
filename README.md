@@ -13,7 +13,12 @@
 | [PLAN.md](PLAN.md) | План выполнения по этапам с критериями готовности |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | **Живая** архитектура текущего состояния (обновляется по мере кода) |
 | [OWNER_GUIDE.md](OWNER_GUIDE.md) | Мануал владелицы: просто и по шагам |
+| [DEPLOY_VPS.md](DEPLOY_VPS.md) | Деплой ветки агентского API на свой VPS (Docker + PostgreSQL), настройка nginx/Traefik |
 | [.env.example](.env.example) | Все переменные окружения |
+
+> Ветка `feature/agent-api` готовится к переезду на VPS: в ней есть `Dockerfile`,
+> `docker-compose.yml` (приложение + PostgreSQL) и `.env.vps.example`.
+> `main` по-прежнему деплоится на Amvera.
 
 ## Стек
 

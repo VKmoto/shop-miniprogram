@@ -1,0 +1,32 @@
+name: docker
+
+# Проверка Docker-сборки для будущего деплоя на VPS (ветка agent-api).
+# Сам образ никуда не публикуется — только собирается, чтобы ловить ошибки
+# Dockerfile/зависимостей до выкладки.
+on:
+  push:
+    branches: [feature/agent-api]
+  workflow_dispatch:
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Проверка docker-compose.yml
+        run: |
+          cp .env.vps.example .env
+          docker compose config -q
+          REDIS_NETWORK=test docker compose -f docker-compose.yml -f docker-compose.redis.yml config -q
+
+      - name: Сборка образа
+        run: docker build -t shop-miniapp:ci .

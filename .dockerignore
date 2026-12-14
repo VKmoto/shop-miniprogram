@@ -1,0 +1,22 @@
+# В контейнер не нужны репозиторий, тесты, инструменты, env и исходники фронта
+# (фронт уже собран в src/shop/web/miniapp/dist и лежит в git).
+.git
+.github
+.env
+.env.*
+__pycache__
+*.pyc
+.pytest_cache
+.venv
+.venv/
+node_modules
+tests
+tools
+docs
+amvera.yml
+*.md
+
+# фронтенд-исходники и node_modules — нужен только dist
+src/shop/web/miniapp/src
+src/shop/web/miniapp/node_modules
+src/shop/web/miniapp/dist/mockServiceWorker.js
