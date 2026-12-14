@@ -22,6 +22,7 @@ HEIC = b"\x00\x00\x00\x20" + b"ftyp" + b"heic" + b"\x00" * 40
 MP4 = b"\x00\x00\x00\x20" + b"ftyp" + b"mp42" + b"\x00" * 40
 MP4_ISOM = b"\x00\x00\x00\x20" + b"ftyp" + b"isom" + b"\x00" * 40
 MP4_AVC1 = b"\x00\x00\x00\x20" + b"ftyp" + b"avc1" + b"\x00" * 40
+MOV = b"\x00\x00\x00\x20" + b"ftyp" + b"qt  " + b"\x00" * 40
 
 GIF = b"GIF89a" + b"\x00" * 40          # не входит в разрешённые фото-форматы
 AVI = b"RIFF" + b"\x00\x00\x00\x00" + b"AVI " + b"\x00" * 40
@@ -128,9 +129,15 @@ def test_video_21mb_now_ok():
     assert validate_video(size=21 * 1024 * 1024, head=MP4) is None
 
 
+def test_video_mov_from_iphone_accepted():
+    """MOV с iPhone — QuickTime-бренд «qt  »: MAX его принимает и перекодирует."""
+    mov = b"\x00\x00\x00\x20" + b"ftyp" + b"qt  " + b"\x00" * 40
+    assert validate_video(mov, "IMG_0001.MOV") is None
+
+
 def test_video_ftyp_wrong_brand_rejected():
-    # ftyp есть, но бренд — не видео-контейнер (напр. mif1 — метаданные HEIF)
-    weird = b"\x00\x00\x00\x20" + b"ftyp" + b"qt  " + b"\x00" * 40
+    # ftyp есть, но бренд — не видео-контейнер (mif1 — метаданные HEIF)
+    weird = b"\x00\x00\x00\x20" + b"ftyp" + b"mif1" + b"\x00" * 40
     assert validate_video(weird, "old.mov") is not None
 
 
@@ -139,6 +146,7 @@ def test_video_ftyp_wrong_brand_rejected():
 def test_detect_content_type():
     assert detect_content_type(JPEG) == "image/jpeg"
     assert detect_content_type(PNG) == "image/png"
+    assert detect_content_type(MOV) == "video/quicktime"
     assert detect_content_type(WEBP) == "image/webp"
     assert detect_content_type(HEIC) == "image/heic"
     assert detect_content_type(MP4) == "video/mp4"
