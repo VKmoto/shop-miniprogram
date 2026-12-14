@@ -489,5 +489,15 @@
   "app.app.reload": "Обновить",
   "app.admin_orders_screen.more": "Показать ещё",
   "app.admin_order_detail_screen.delete": "Удалить заказ",
-  "app.admin_order_detail_screen.delete_confirm": "Удалить заказ {0} полностью? Это нельзя отменить: состав, история и чат заказа исчезнут, статистика пересчитается."
+  "app.admin_order_detail_screen.delete_confirm": "Удалить заказ {0} полностью? Это нельзя отменить: состав, история и чат заказа исчезнут, статистика пересчитается.",
+  "app.admin_product_create.submit": "Создать товар",
+  "app.admin_product_create.media_add": "Добавить фото или видео",
+  "app.admin_product_create.media_empty": "Фото и видео ещё не выбраны",
+  "app.admin_product_create.variant_add": "Добавить фасовку",
+  "app.admin_product_create.variant_remove": "Убрать фасовку",
+  "app.admin_product_create.variant_photo": "Фото фасовки",
+  "app.admin_product_create.too_big": "Файл «{0}» слишком большой — уменьшите или снимите короче",
+  "app.admin_product_create.uploading_media": "Загружаем медиа…",
+  "app.admin_product_create.uploading_variants": "Добавляем фасовки…",
+  "app.admin_product_create.created": "Товар создан"
 }

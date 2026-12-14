@@ -46,7 +46,7 @@ export function AdminProductsScreen() {
             onClick={() => setStockOpen(true)}>
             {t("app.admin_products_screen.321")}
           </Button>
-          <Button size="sm" icon={<Plus size={18} />} onClick={() => setAdding(true)}>
+          <Button size="sm" icon={<Plus size={18} />} onClick={() => router.navigate("/admin/products/new")}>
             {t("app.admin_categories_screen.194")}
           </Button>
         </div>
@@ -95,8 +95,7 @@ export function AdminProductsScreen() {
           </div>
         )}
       />
-      {adding ? <AddProductModal onClose={() => setAdding(false)} onCreated={(id) => { setAdding(false); reload(); router.navigate(`/admin/product/${encodeURIComponent(id)}`); }} /> : null}
-      {stockOpen ? <StockModal onClose={() => setStockOpen(false)} /> : null}
+            {stockOpen ? <StockModal onClose={() => setStockOpen(false)} /> : null}
     </AdminShell>
   );
 }
