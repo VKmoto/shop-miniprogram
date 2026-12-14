@@ -137,7 +137,9 @@ function EditBody({
     setMediaDragId(null);
     if (!wasDragging || !draggedId) return;
     try {
-      await api.ownerReorderMedia(draggedId, (mediaRef.current ?? []).map((m) => m.id));
+      // Первый аргумент — id ТОВАРА (владелец медиа), а не id перетаскиваемой
+      // плитки; раньше сюда уходил mediaId → 404 и порядок «откатывался».
+      await api.ownerReorderMedia(id, (mediaRef.current ?? []).map((m) => m.id));
       hapticNotify("success");
       onSaved();
     } catch {
