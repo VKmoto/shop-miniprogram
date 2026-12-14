@@ -550,8 +550,13 @@ async def v1_order_create(request: web.Request) -> web.Response:
     from shop.services import orders as orders_svc
 
     customer = payload.get("customer") or {}
+    replay = False
     try:
         async with request.app[DB_KEY].session() as session:
+            from shop.db.models import MiniAppAttempt
+
+            existing_attempt = await session.get(MiniAppAttempt, attempt_key)
+            replay = bool(existing_attempt and existing_attempt.order_number)
             order = await orders_svc.create_manual_order(
                 session,
                 customer_name=str(customer.get("name") or ""),
@@ -581,6 +586,29 @@ async def v1_order_create(request: web.Request) -> web.Response:
         if isinstance(exc, OrderError):
             return _err(400, "checkout_failed", str(exc))
         raise
+
+    # Уведомляем владелицу о новом заказе агента (как и о заказе покупателя).
+    # Повтор с тем же idempotency_key и заказы из песочницы не плодят пуши.
+    if not replay and not auth.settings.sandbox:
+        try:
+            from shop import config
+            from shop.api.dispatcher import DISPATCHER_KEY
+            from shop.bot.notify import notify_owner
+
+            owner_platform = ""
+            if config.TELEGRAM_BOT_TOKEN and config.TELEGRAM_OWNER_ID:
+                owner_platform = "telegram"
+            elif config.MAX_BOT_TOKEN and config.MAX_OWNER_ID:
+                owner_platform = "max"
+            if owner_platform:
+                await notify_owner(
+                    request.app[DISPATCHER_KEY], request.app[DB_KEY],
+                    platform=owner_platform, order_number=number,
+                )
+        except Exception:  # noqa: BLE001 — уведомление не должно ломать создание
+            from shop import config
+
+            config.logger.exception("не удалось уведомить владельца о заказе агента %s", number)
 
     return web.json_response({
         "number": number,
