@@ -57,7 +57,11 @@ export function AdminProductCreateScreen() {
 
   const priceOk = PRICE_RE.test(price.trim());
   const variantsOk = variants.every((v) => v.label.trim().length > 0 && PRICE_RE.test(v.price.trim()));
-  const valid = title.trim().length >= 2 && priceOk && variantsOk;
+  // Если есть фасовки — цена и остаток задаются у них (как в редактировании),
+  // цену товара берём минимальную. Без фасовок цена обязательна, остаток — нет:
+  // пустое поле означает «под заказ».
+  const valid =
+    title.trim().length >= 2 && variantsOk && (variants.length > 0 || priceOk);
 
   const previews = useMemo(
     () => files.map((f) => ({ file: f, url: f.type.startsWith("image/") ? URL.createObjectURL(f) : "" })),
@@ -90,12 +94,17 @@ export function AdminProductCreateScreen() {
     setBusy(true);
     setProgress(0);
     try {
+      const variantPrices = variants.map((v) => Number(v.price.trim()));
+      const basePrice = variants.length > 0
+        ? String(Math.min(...variantPrices))
+        : price.trim();
       const created = await api.ownerCreateProduct({
         title: title.trim(),
         description: description.trim(),
-        price: price.trim(),
+        price: basePrice,
         category_id: categoryId,
-        stock: stock.trim() === "" ? null : Number(stock.trim()),
+        // Остаток необязателен: пусто — товар «под заказ» (stock = null).
+        stock: variants.length > 0 || stock.trim() === "" ? null : Number(stock.trim()),
       });
       const pid = created.id;
 
@@ -147,9 +156,23 @@ export function AdminProductCreateScreen() {
             emptyLabel={categories === undefined ? t("app.profile_screen.157") : t("app.admin_product_edit_screen.295")}
           />
           <Field label={t("app.admin_product_edit_screen.296")} value={description} onChange={setDescription} multiline />
-          <Field label={t("app.admin_product_edit_screen.297")} required inputMode="decimal" value={price} onChange={setPrice}
-            error={price && !priceOk ? t("app.admin_product_edit_screen.298") : undefined} />
-          <Field label={t("app.admin_product_edit_screen.299")} inputMode="numeric" value={stock} onChange={setStock} />
+          {variants.length === 0 ? (
+            <>
+              <Field label={t("app.admin_product_edit_screen.297")} required inputMode="decimal" value={price} onChange={setPrice}
+                error={price && !priceOk ? t("app.admin_product_edit_screen.298") : undefined} />
+              <Field
+                label={t("app.admin_product_edit_screen.299")}
+                hint={t("app.admin_product_create.stock_optional")}
+                inputMode="numeric"
+                value={stock}
+                onChange={setStock}
+              />
+            </>
+          ) : (
+            <div className="muted" style={{ fontSize: 13 }}>
+              {t("app.admin_product_edit_screen.300")}
+            </div>
+          )}
         </div>
 
         <div className="card stack" style={{ padding: 14, gap: 10 }}>
