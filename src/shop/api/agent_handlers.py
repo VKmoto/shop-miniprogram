@@ -590,7 +590,7 @@ async def v1_order_create(request: web.Request) -> web.Response:
             "Продавец подтвердит заказ",
             "Оплата — переводом; реквизиты придут в чат заказа",
         ],
-        "chat_url": f"/app/#/order/{number}/chat",
+        "chat_url": f"/app/#/order/{__import__('urllib.parse', fromlist=['quote']).quote(number, safe='')}/chat",
     })
 
 

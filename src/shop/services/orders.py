@@ -372,10 +372,17 @@ async def create_manual_order(
         session.add(OrderItemChecklist(order_item_id=oi.id, done=False))
     session.add(OrderStatusHistory(
         order_id=order.id, from_status="", to_status=OrderStatus.NEW.value,
-        actor="owner", note="ручной заказ",
+        actor="owner" if agent_id is None else "agent",
+        note="Ручной заказ" if agent_id is None else "Заказ от агента",
     ))
     await session.flush()
-    return await get_order(session, order.number)
+    finished = await get_order(session, order.number)
+    if attempt_id:
+        # Без этой отметки повтор с тем же ключом создавал второй заказ:
+        # _reserve_attempt находил попытку с пустым номером и продолжал оформление.
+        await _finish_attempt(session, attempt_id, order.number)
+        await session.flush()
+    return finished
 
 
 async def change_status(

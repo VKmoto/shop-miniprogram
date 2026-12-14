@@ -1,6 +1,8 @@
 """Интеграционные тесты агентских заказов и чата."""
 from __future__ import annotations
 
+from urllib.parse import quote
+
 import pytest
 import pytest_asyncio
 from aiohttp.test_utils import TestClient, TestServer
@@ -103,7 +105,7 @@ async def test_order_creation_is_idempotent_and_marks_agent(client):
     assert (await r2.json())["number"] == first["number"]
 
     # заказ виден агенту и помечен его id
-    r = await client.get(f"/v1/orders/{first['number']}", headers=_bearer(token))
+    r = await client.get(f"/v1/orders/{quote(first['number'], safe='')}", headers=_bearer(token))
     assert r.status == 200
     order = await r.json()
     assert order["items"][0]["title"] == "Мёд (1 кг)"
@@ -131,14 +133,14 @@ async def test_chat_send_and_read_marks_agent(client):
     }, headers=_bearer(token))
     number = (await r.json())["number"]
 
-    r = await client.post(f"/v1/orders/{number}/messages", json={"text": "Здравствуйте!"},
+    r = await client.post(f"/v1/orders/{quote(number, safe='')}/messages", json={"text": "Здравствуйте!"},
                           headers=_bearer(token))
     assert r.status == 200, await r.text()
     sent = await r.json()
     assert sent["agent"]["id"] == agent["id"]
     assert sent["author"] == "buyer"
 
-    r = await client.get(f"/v1/orders/{number}/messages", headers=_bearer(token))
+    r = await client.get(f"/v1/orders/{quote(number, safe='')}/messages", headers=_bearer(token))
     assert r.status == 200
     data = await r.json()
     assert any(m.get("agent", {}).get("name") for m in data["messages"])
@@ -155,5 +157,5 @@ async def test_buyer_agent_cannot_read_foreign_order(client):
     }, headers=_bearer(token_a))
     number = (await r.json())["number"]
 
-    r = await client.get(f"/v1/orders/{number}", headers=_bearer(token_b))
+    r = await client.get(f"/v1/orders/{quote(number, safe='')}", headers=_bearer(token_b))
     assert r.status == 404
