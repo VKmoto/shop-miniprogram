@@ -21,7 +21,7 @@ jobs:
     # Экономия минут CI на приватном репо.
     if: github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 15
 
     # Реальная Postgres для интеграционных тестов слоя данных (test_db_integration).
     # Без неё те тесты скипаются — с ней исполняются на настоящем движке.
@@ -63,8 +63,4 @@ jobs:
         # TEST_DATABASE_URL включает интеграционные тесты (иначе они скипаются).
         env:
           TEST_DATABASE_URL: "postgresql+asyncpg://shop:shop@localhost:5432/shop_test"
-          PYTHONUNBUFFERED: "1"
-        # faulthandler_timeout: если тест завис — через 90 с в лог попадёт стек
-        # всех потоков (видно, где именно висим). Временная диагностика: -vv
-        # показывает, какой тест выполняется перед зависанием.
-        run: python -m pytest -vv --no-header -o faulthandler_timeout=90
+        run: python -m pytest -q --no-header

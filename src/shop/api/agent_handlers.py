@@ -629,21 +629,16 @@ async def v1_order_get(request: web.Request) -> web.Response:
 
 
 # ------------------------------------------------------------------ чат
-async def _order_for_chat(request: web.Request, auth: Any) -> tuple[Any, Any]:
-    """Заказ и сессия для чата: покупательский агент — только свои заказы."""
+async def _order_for_chat(request: web.Request, auth: Any, session: Any) -> Any:
+    """Заказ для чата: покупательский агент — только свои заказы."""
     from shop.services import orders as orders_svc
 
-    database = request.app[DB_KEY]
-    session = database.session()
-    session_obj = await session.__aenter__()
-    order = await orders_svc.get_order(session_obj, request.match_info["number"])
+    order = await orders_svc.get_order(session, request.match_info["number"])
     if order is None:
-        await session.__aexit__(None, None, None)
-        return None, None
+        return None
     if "orders:status" not in auth.scopes and order.agent_id != auth.agent.id:
-        await session.__aexit__(None, None, None)
-        return None, None
-    return order, session_obj
+        return None
+    return order
 
 
 async def v1_chat_messages(request: web.Request) -> web.Response:
@@ -652,20 +647,19 @@ async def v1_chat_messages(request: web.Request) -> web.Response:
         return problem
     if not auth.can("chat:read"):
         return _err(403, "forbidden", "Нет права читать чат")
-    order, session_obj = await _order_for_chat(request, auth)
-    if order is None:
-        return _err(404, "not_found", "Заказ не найден")
-    try:
-        from shop.db import chat_repo
-        from shop.services import chat as chat_svc
+    from shop.db import chat_repo
+    from shop.services import chat as chat_svc
 
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        order = await _order_for_chat(request, auth, session)
+        if order is None:
+            return _err(404, "not_found", "Заказ не найден")
         after = request.query.get("after_id")
-        rows = await chat_repo.list_messages(session_obj, order.id)
+        rows = await chat_repo.list_messages(session, order.id)
         if after and after.isdigit():
             rows = [m for m in rows if int(m.id) > int(after)]
         return web.json_response({"messages": [chat_svc.message_view(m) for m in rows[-200:]]})
-    finally:
-        await session_obj.__aexit__(None, None, None)
 
 
 async def v1_chat_send(request: web.Request) -> web.Response:
@@ -683,22 +677,21 @@ async def v1_chat_send(request: web.Request) -> web.Response:
     text = str(body.get("text") or "").strip()
     if not text:
         return _err(400, "empty_message", "Пустое сообщение")
-    order, session_obj = await _order_for_chat(request, auth)
-    if order is None:
-        return _err(404, "not_found", "Заказ не найден")
-    try:
-        from shop.services import chat as chat_svc
+    from shop.services import chat as chat_svc
 
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        order = await _order_for_chat(request, auth, session)
+        if order is None:
+            return _err(404, "not_found", "Заказ не найден")
         author = "owner" if auth.kind == "owner" else "buyer"
         message = await chat_svc.add_user_message(
-            session_obj, order, author=author, text=text[:4000],
+            session, order, author=author, text=text[:4000],
             author_id=f"agent:{auth.agent.id}",
             agent_id=int(auth.agent.id), agent_name=auth.agent.name or "Ассистент",
         )
-        await session_obj.flush()
+        await session.flush()
         return web.json_response(chat_svc.message_view(message))
-    finally:
-        await session_obj.__aexit__(None, None, None)
 
 
 def setup_agent_routes(app: web.Application) -> None:
