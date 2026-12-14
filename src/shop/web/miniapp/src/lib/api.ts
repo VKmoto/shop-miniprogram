@@ -355,6 +355,9 @@ export const api = {
     );
   },
 
+  ownerOrderDelete: (number: string) =>
+    del<{ ok: boolean }>(`/api/owner/orders/${encodeURIComponent(number)}`),
+
   ownerOrder: (number: string) =>
     request<OwnerOrderFull>(`/api/owner/orders/${encodeURIComponent(number)}`),
 
@@ -409,6 +412,12 @@ export const api = {
     post<{ ok: boolean; filename: string; to: string }>("/api/owner/stock/send", {}),  ownerProduct: (id: string) =>
     request<OwnerProduct>(`/api/owner/products/${encodeURIComponent(id)}`),
 
+  ownerReorderMedia: (productId: string, ids: string[]) =>
+    post<{ ok: boolean; count: number }>(
+      `/api/owner/products/${encodeURIComponent(productId)}/media/reorder`,
+      { ids },
+    ),
+
   // --- фасовки товара ---
   ownerAddVariant: (productId: string, payload: {
     label: string; price: string; stock: number | null;
@@ -428,6 +437,9 @@ export const api = {
       { method: "POST", body: form },
     );
   },
+
+  ownerReorderProducts: (ids: string[]) =>
+    post<{ ok: boolean; count: number }>("/api/owner/products/reorder", { ids }),
 
   ownerCreateProduct: (payload: {
     title: string;

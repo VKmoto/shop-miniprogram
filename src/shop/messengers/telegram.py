@@ -138,12 +138,20 @@ class TelegramAdapter:
             return MediaRef(kind="photo", tg_file_id=photo.file_id)
         if kind == "video":
             msg = await self.bot.send_video(chat, video=file, supports_streaming=True)
-            # Telegram сам делает первый кадр — сохраним его как постер видео,
-            # чтобы в списках и в каталоге была миниатюра, а не пустое место.
-            thumb = getattr(getattr(msg, "video", None), "thumbnail", None)
+            video = getattr(msg, "video", None)
+            if video is None:
+                # Telegram не перекодирует mov: такой файл он может вернуть
+                # документом. Брать его как видео нельзя — плеер в мини-аппе
+                # его не покажет. Говорим честно, что делать.
+                raise ValueError(
+                    "Telegram не принял это видео как ролик (MOV он не перекодирует). "
+                    "Загрузите MP4 или загрузите MOV через MAX"
+                )
+            # Telegram сам делает первый кадр — сохраним его как постер видео.
+            thumb = getattr(video, "thumbnail", None)
             poster = getattr(thumb, "file_id", None)
             return MediaRef(
-                kind="video", tg_file_id=msg.video.file_id,
+                kind="video", tg_file_id=video.file_id,
                 poster_tg_file_id=poster,
             )
         raise ValueError(f"неизвестный тип медиа: {kind}")

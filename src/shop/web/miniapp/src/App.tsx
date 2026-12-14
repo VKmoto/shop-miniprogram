@@ -32,6 +32,7 @@ const AdminOrderDetailScreen = lazy(() => import("./screens/owner/AdminOrderDeta
 const AdminNewOrderScreen = lazy(() => import("./screens/owner/AdminNewOrderScreen").then((m) => ({ default: m.AdminNewOrderScreen })));
 const AdminProductsScreen = lazy(() => import("./screens/owner/AdminProductsScreen").then((m) => ({ default: m.AdminProductsScreen })));
 const AdminProductEditScreen = lazy(() => import("./screens/owner/AdminProductEditScreen").then((m) => ({ default: m.AdminProductEditScreen })));
+const AdminProductCreateScreen = lazy(() => import("./screens/owner/AdminProductCreateScreen").then((m) => ({ default: m.AdminProductCreateScreen })));
 const AdminCategoriesScreen = lazy(() => import("./screens/owner/AdminCategoriesScreen").then((m) => ({ default: m.AdminCategoriesScreen })));
 const AdminPaymentDetailsScreen = lazy(() => import("./screens/owner/AdminPaymentDetailsScreen").then((m) => ({ default: m.AdminPaymentDetailsScreen })));
 const AdminSettingsScreen = lazy(() => import("./screens/owner/AdminSettingsScreen").then((m) => ({ default: m.AdminSettingsScreen })));
@@ -142,6 +143,7 @@ function Routes() {
   if ((m = matchRoute("/admin/order/:number/chat", path))) return <OwnerGate><ChatScreen number={m.number} me="owner" /></OwnerGate>;
   if ((m = matchRoute("/admin/order/:number", path))) return <OwnerGate><AdminOrderDetailScreen number={m.number} /></OwnerGate>;
   if (path === "/admin/products") return <OwnerGate><AdminProductsScreen /></OwnerGate>;
+  if (path === "/admin/products/new") return <OwnerGate><AdminProductCreateScreen /></OwnerGate>;
   if ((m = matchRoute("/admin/product/:id", path))) return <OwnerGate><AdminProductEditScreen id={m.id} /></OwnerGate>;
   if (path === "/admin/categories") return <OwnerGate><AdminCategoriesScreen /></OwnerGate>;
   if (path === "/admin/promo") return <OwnerGate><AdminPromoScreen /></OwnerGate>;

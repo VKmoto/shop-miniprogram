@@ -418,10 +418,14 @@ async def catalog(request: web.Request) -> web.Response:
             "offset": offset,
             "limit": limit,
         }
-    catalog_cache.set(cache_key, payload)
     # Пока покупатель смотрит список, в фоне получаем ссылки MAX на фото этих
     # товаров: открытие карточки уже не будет ждать по секунде за каждое фото.
-    from shop.media.proxy import warm_media_urls_async
+    from shop.media.proxy import apply_direct_max_photos, warm_media_urls_async
+
+    # Максимально быстро: если MAX успел отдать ссылки, отдаём CDN-адреса прямо
+    # в каталоге (браузер не ходит на наш /media); иначе останется /media/{id}.
+    await apply_direct_max_photos(request.app, payload)
+    catalog_cache.set(cache_key, payload)
 
     warm_media_urls_async(
         request.app,
@@ -443,7 +447,10 @@ async def product(request: web.Request) -> web.Response:
         await _load_product_media(session, p)
         payload = S.product_full(p)
     # прогреваем ссылки на фото, пока экран рисуется
-    from shop.media.proxy import warm_media_urls_async
+    from shop.media.proxy import apply_direct_max_photos, warm_media_urls_async
+
+    # фото MAX отдаём прямыми CDN-ссылками (быстрее: без лишнего запроса к нам)
+    await apply_direct_max_photos(request.app, payload)
 
     photo_ids: list[int] = [
         int(m["id"]) for m in payload.get("media", []) if m.get("kind") == "photo"
@@ -1311,6 +1318,19 @@ async def owner_order_detail(request: web.Request) -> web.Response:
         return web.json_response(S.owner_order_full(order))
 
 
+async def owner_order_delete(request: web.Request) -> web.Response:
+    """DELETE /api/owner/orders/{number} — удалить заказ полностью (любой статус)."""
+    await _require_owner(request)
+    number = request.match_info["number"]
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        order = await orders_svc.get_order(session, number)
+        if order is None:
+            return _err(404, "not_found", "Заказ не найден")
+        await orders_svc.delete_order(session, order)
+        return web.json_response({"ok": True, "number": number})
+
+
 async def owner_order_status(request: web.Request) -> web.Response:
     await _require_owner(request)
     number = request.match_info["number"]
@@ -1439,6 +1459,19 @@ async def owner_manual_order(request: web.Request) -> web.Response:
     await _require_owner(request)
     body = await _json_body(request)
     database = request.app[DB_KEY]
+    # id товаров/фасовок фронт присылает строками (так они приходят из JSON
+    # каталога); в БД это числа — иначе asyncpg падает на типе параметра.
+    items: list[dict] = []
+    for row in body.get("items") or []:
+        pid = _int(row.get("product_id"))
+        qty = _int(row.get("qty"), 1)
+        if pid is None or qty is None or qty < 1:
+            return _err(400, "bad_order", "Некорректная позиция заказа")
+        items.append({
+            "product_id": pid,
+            "variant_id": _int(row.get("variant_id")),
+            "qty": qty,
+        })
     async with database.session() as session:
         try:
             order = await orders_svc.create_manual_order(
@@ -1447,7 +1480,7 @@ async def owner_manual_order(request: web.Request) -> web.Response:
                 customer_phone=str(body.get("customer_phone") or ""),
                 platform=str(body.get("platform") or "other"),
                 source=str(body.get("source") or "phone"),
-                items=body.get("items") or [],
+                items=items,
                 delivery=body.get("delivery") or {},
             )
         except (CartError, orders_svc.OrderError) as exc:
@@ -1456,6 +1489,26 @@ async def owner_manual_order(request: web.Request) -> web.Response:
 
 
 # ---- owner: products
+async def owner_reorder_products(request: web.Request) -> web.Response:
+    """POST /api/owner/products/reorder — новый порядок товаров (drag-and-drop)."""
+    await _require_owner(request)
+    body = await _json_body(request)
+    raw = body.get("ids")
+    if not isinstance(raw, list) or not raw:
+        return _err(400, "bad_request", "Нужен список id товаров")
+    ids: list[int] = []
+    for value in raw:
+        pid = _int(value)
+        if pid is not None:
+            ids.append(pid)
+    if not ids:
+        return _err(400, "bad_request", "Нужен список id товаров")
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        await catalog_repo.reorder_products(session, ids)
+    return web.json_response({"ok": True, "count": len(ids)})
+
+
 async def owner_products(request: web.Request) -> web.Response:
     await _require_owner(request)
     database = request.app[DB_KEY]
@@ -1491,10 +1544,18 @@ async def owner_create_product(request: web.Request) -> web.Response:
         return _err(400, "bad_request", "Некорректная цена")
     database = request.app[DB_KEY]
     async with database.session() as session:
+        from sqlalchemy import func as sa_func, select as sa_select
+
+        from shop.db.models import Product as ProductModel
+
+        next_pos = int((await session.scalar(
+            sa_select(sa_func.coalesce(sa_func.max(ProductModel.position), -1))
+        )) or -1) + 1
         p = Product(
             title=title, description=str(body.get("description") or ""),
             price=price, stock=_int(body.get("stock")),
             category_id=_int(body.get("category_id")), is_active=True,
+            position=next_pos,
         )
         session.add(p)
         await session.flush()
@@ -1810,6 +1871,38 @@ async def owner_variant_media(request: web.Request) -> web.Response:
     return web.json_response(info)
 
 
+async def owner_reorder_media(request: web.Request) -> web.Response:
+    """POST /api/owner/products/{id}/media/reorder — новый порядок медиа."""
+    await _require_owner(request)
+    pid = _int(request.match_info["id"])
+    body = await _json_body(request)
+    raw = body.get("ids")
+    if pid is None or not isinstance(raw, list):
+        return _err(400, "bad_request", "Нужен список id медиа")
+    ids = [mid for mid in (_int(v) for v in raw) if mid is not None]
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        from sqlalchemy import select
+
+        from shop.db import media_repo
+        from shop.db.models import ProductMedia
+
+        all_ids = [
+            int(mid) for mid in (await session.scalars(
+                select(ProductMedia.id)
+                .where(ProductMedia.product_id == pid)
+                .order_by(ProductMedia.sort_order, ProductMedia.id)
+            )).all()
+        ]
+        if not all_ids:
+            return _err(404, "not_found", "У товара нет медиа")
+        # Сначала присланные (в их порядке), затем остальные — как были.
+        ordered = [mid for mid in ids if mid in all_ids]
+        ordered += [mid for mid in all_ids if mid not in ordered]
+        await media_repo.reorder(session, pid, ordered)
+    return web.json_response({"ok": True, "count": len(ordered)})
+
+
 async def owner_delete_media(request: web.Request) -> web.Response:
     """DELETE /api/owner/media/{id} — убрать строку медиа из карточки."""
     from shop.media.upload import delete_media
@@ -2077,7 +2170,9 @@ def setup_api_routes(app: web.Application) -> None:
     add("POST", "/api/owner/orders/{number}/items", owner_order_add_item)
     add("PATCH", "/api/owner/orders/{number}/items/{item_id}", owner_order_set_item)
     add("DELETE", "/api/owner/orders/{number}/items/{item_id}", owner_order_remove_item)
+    add("DELETE", "/api/owner/orders/{number}", owner_order_delete)
     add("GET", "/api/owner/products", owner_products)
+    add("POST", "/api/owner/products/reorder", owner_reorder_products)
     add("GET", "/api/owner/stock", owner_stock)
     add("POST", "/api/owner/stock/send", owner_stock_send)
     add("POST", "/api/owner/products", owner_create_product)
@@ -2114,6 +2209,7 @@ def setup_api_routes(app: web.Application) -> None:
     add("POST", "/api/owner/uploads/{id}/finish", owner_upload_finish)
     add("DELETE", "/api/owner/uploads/{id}", owner_upload_cancel)
     add("DELETE", "/api/owner/media/{id}", owner_delete_media)
+    add("POST", "/api/owner/products/{id}/media/reorder", owner_reorder_media)
     add("GET", "/media/{id}", media)
 
 

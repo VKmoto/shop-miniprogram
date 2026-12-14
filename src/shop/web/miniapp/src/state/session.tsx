@@ -13,6 +13,7 @@ import {
 import { api, ApiRequestError } from "../lib/api";
 import { describeError, type FriendlyError } from "../lib/errors";
 import type { Me } from "../lib/types";
+import { ensureHostInitData } from "../lib/host";
 
 interface SessionValue {
   me: Me | null;
@@ -33,8 +34,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    api
-      .me()
+    ensureHostInitData()
+      .then(() => api.me())
       .then((res) => {
         if (!cancelled) setMe(res);
       })

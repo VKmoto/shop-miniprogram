@@ -40,8 +40,12 @@ _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 # HEIC/HEIF: 'ftyp' на смещении 4 + бренд among these.
 _HEIC_BRANDS = (b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevm", b"mif1", b"msf1")
 # Видео mp4/h264: 'ftyp' на смещении 4 + бренд контейнера (эвристика по brand).
+# MOV с iPhone — это тот же ISO-BMFF-контейнер с брендом "qt  " (QuickTime).
+# MAX принимает MP4/MOV/MKV/WEBM и сам перекодирует в mp4; разрешаем и MOV,
+# чтобы владелице не приходилось конвертировать видео с iPhone.
 _MP4_BRANDS = (b"isom", b"iso2", b"iso4", b"iso5", b"iso6", b"avc1", b"mp41",
-               b"mp42", b"mp4v", b"dash", b"M4V ", b"M4A ", b"free")
+               b"mp42", b"mp4v", b"dash", b"M4V ", b"M4A ", b"free", b"qt  ")
+_MOV_BRANDS = (b"qt  ",)
 
 
 def _split_input(
@@ -165,6 +169,8 @@ def detect_content_type(data: Union[bytes, bytearray]) -> str:
         return "image/webp"
     if _looks_heic(head):
         return "image/heic"
+    if _ftyp_brand(head) in _MOV_BRANDS:
+        return "video/quicktime"
     if _looks_mp4(head):
         return "video/mp4"
     return "application/octet-stream"

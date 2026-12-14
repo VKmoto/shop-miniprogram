@@ -145,6 +145,21 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
     }
   };
 
+  const deleteOrder = async () => {
+    if (!window.confirm(t("app.admin_order_detail_screen.delete_confirm", { "0": order.number }))) return;
+    setBusy(true);
+    try {
+      await api.ownerOrderDelete(order.number);
+      hapticNotify("success");
+      navigate("/admin/orders", { replace: true });
+    } catch (e) {
+      hapticNotify("error");
+      alert(e instanceof Error ? e.message : t("app.errors.55"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const saveTracking = async () => {
     setBusy(true);
     try {
@@ -402,6 +417,18 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
             {h.note ? <div className="muted">«{h.note}»</div> : null}
           </div>
         ))}
+      </div>
+
+      <div className="card stack" style={{ padding: 16, gap: 8 }}>
+        <Button
+          variant="danger"
+          block
+          icon={<Trash size={18} />}
+          disabled={busy}
+          onClick={() => void deleteOrder()}
+        >
+          {t("app.admin_order_detail_screen.delete")}
+        </Button>
       </div>
     </div>
   );

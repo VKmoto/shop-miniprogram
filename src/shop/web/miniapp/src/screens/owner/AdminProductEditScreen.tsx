@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Upload, Trash, Camera, Plus, PlayCircle } from "@phosphor-icons/react";
 import { api, MEDIA_LIMITS_MB, uploadProductMedia } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
@@ -77,6 +77,94 @@ function EditBody({
   // место и не понимает, что случилось.
   const [broken, setBroken] = useState<string[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
+  // Порядок медиа: долгое нажатие + перетаскивание. Порядок сохраняется на
+  // сервере (sort_order) и применяется в каталоге/карточке (там уже сортировка
+  // по sort_order). Первое медиа — обложка.
+  const [media, setMedia] = useState(initial.media);
+  useEffect(() => {
+    setMedia(initial.media);
+  }, [initial]);
+  const mediaRef = useRef(media);
+  mediaRef.current = media;
+  const [mediaDragId, setMediaDragId] = useState<string | null>(null);
+  const mediaDragRef = useRef<string | null>(null);
+  const mediaPressRef = useRef<{ timer: number; x: number; y: number } | null>(null);
+  const mediaMovedRef = useRef(false);
+
+  const cancelMediaPress = () => {
+    if (mediaPressRef.current) {
+      window.clearTimeout(mediaPressRef.current.timer);
+      mediaPressRef.current = null;
+    }
+  };
+
+  const blockMediaTouch = (ev: TouchEvent) => {
+    if (mediaDragRef.current) ev.preventDefault();
+  };
+
+  const onMediaMove = (ev: PointerEvent) => {
+    const press = mediaPressRef.current;
+    if (!mediaDragRef.current) {
+      if (press && Math.abs(ev.clientY - press.y) > 10) cancelMediaPress();
+      return;
+    }
+    ev.preventDefault();
+    mediaMovedRef.current = true;
+    const el = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
+    const targetId = el?.closest("[data-media-id]")?.getAttribute("data-media-id") ?? null;
+    const list = mediaRef.current;
+    const id = mediaDragRef.current;
+    if (!list || !targetId || targetId === id) return;
+    const from = list.findIndex((m) => m.id === id);
+    const to = list.findIndex((m) => m.id === targetId);
+    if (from < 0 || to < 0 || from === to) return;
+    const next = [...list];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    mediaRef.current = next;
+    setMedia(next);
+  };
+
+  const onMediaUp = async () => {
+    window.removeEventListener("pointermove", onMediaMove);
+    window.removeEventListener("pointerup", onMediaUp);
+    window.removeEventListener("pointercancel", onMediaUp);
+    window.removeEventListener("touchmove", blockMediaTouch);
+    cancelMediaPress();
+    const draggedId = mediaDragRef.current;
+    const wasDragging = Boolean(draggedId) && mediaMovedRef.current;
+    mediaDragRef.current = null;
+    setMediaDragId(null);
+    if (!wasDragging || !draggedId) return;
+    try {
+      await api.ownerReorderMedia(draggedId, (mediaRef.current ?? []).map((m) => m.id));
+      hapticNotify("success");
+      onSaved();
+    } catch {
+      hapticNotify("error");
+      onSaved();
+    }
+  };
+
+  const beginMediaPress = (ev: React.PointerEvent, mediaId: string) => {
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    cancelMediaPress();
+    mediaMovedRef.current = false;
+    const x = ev.clientX;
+    const y = ev.clientY;
+    const timer = window.setTimeout(() => {
+      mediaPressRef.current = null;
+      mediaDragRef.current = mediaId;
+      setMediaDragId(mediaId);
+      hapticNotify("warning");
+    }, 450);
+    mediaPressRef.current = { timer, x, y };
+    window.addEventListener("pointermove", onMediaMove, { passive: false });
+    window.addEventListener("pointerup", onMediaUp);
+    window.addEventListener("pointercancel", onMediaUp);
+    window.addEventListener("touchmove", blockMediaTouch, { passive: false });
+  };
+
   const router = useRouter();
   const { data: categories } = useApi(() => api.ownerCategories(), []);
 
@@ -217,12 +305,26 @@ function EditBody({
       <div className="card stack" style={{ padding: 14, gap: 10 }}>
         <div className="section-title" style={{ marginBottom: 0 }}>{t("app.admin_product_edit_screen.301")}</div>
         <div className="muted" style={{ fontSize: 12 }}>{t("app.admin_product_edit_screen.limits_hint")}        </div>
-        {initial.media.length === 0 ? <div className="muted" style={{ fontSize: 14 }}>{t("app.admin_product_edit_screen.302")}</div> : null}
+        {media.length === 0 ? <div className="muted" style={{ fontSize: 14 }}>{t("app.admin_product_edit_screen.302")}</div> : null}
+        <div className="muted" style={{ fontSize: 12 }}>{t("app.admin_product_edit_screen.reorder_hint")}</div>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-          {initial.media.map((m) => {
+          {media.map((m) => {
             const variantLabel = (m as { variant_label?: string }).variant_label;
             return (
-              <div key={m.id} style={{ position: "relative", width: 84, height: 84, borderRadius: "var(--radius-sm)", overflow: "hidden", background: "var(--surface-2)" }}>
+              <div
+                key={m.id}
+                data-media-id={m.id}
+                onPointerDown={(e) => beginMediaPress(e, m.id)}
+                style={{
+                  position: "relative", width: 84, height: 84,
+                  borderRadius: "var(--radius-sm)", overflow: "hidden",
+                  background: "var(--surface-2)",
+                  opacity: mediaDragId === m.id ? 0.55 : 1,
+                  transform: mediaDragId === m.id ? "scale(1.05)" : undefined,
+                  transition: "transform 120ms ease, opacity 120ms ease",
+                  touchAction: mediaDragId === m.id ? "none" : "pan-y",
+                }}
+              >
                 {m.kind === "photo" ? (
                   <img src={m.url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }}
                     onError={() => setBroken((prev) => (prev.includes(m.id) ? prev : [...prev, m.id]))} />
@@ -263,6 +365,7 @@ function EditBody({
                   </div>
                 ) : null}
                 <button type="button" aria-label={t("app.admin_product_edit_screen.304")} className="pressable"
+                  onPointerDown={(e) => e.stopPropagation()}
                   onClick={async () => { try { await api.ownerDeleteMedia(m.id); onSaved(); } catch { hapticNotify("error"); } }}
                   style={{ position: "absolute", top: 2, right: 2, width: 28, height: 28, border: 0, borderRadius: 6, background: "rgba(0,0,0,0.55)", color: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
                   <Trash size={16} />

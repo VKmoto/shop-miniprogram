@@ -53,6 +53,10 @@ def test_admin_chunks_are_built_and_imported_lazily():
     assets = MINIAPP / "dist" / "assets"
     if not assets.is_dir():
         return
+    newest_src = max(p.stat().st_mtime for p in _iter_text_files())
+    newest_dist = max(p.stat().st_mtime for p in assets.glob("*.js"))
+    if newest_dist < newest_src:
+        return  # бандл устарел — его пересоберёт CI
     built = {p.name.split("-")[0] for p in assets.glob("*.js")}
     missing = [s for s in lazy_targets if s not in built]
     assert not missing, (
