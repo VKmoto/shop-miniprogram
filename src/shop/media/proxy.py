@@ -24,7 +24,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Optional, Union
+from typing import Any, Callable, Optional, Sequence, Union
 
 from shop.db import catalog_repo
 from shop.media.limits import detect_content_type
@@ -866,6 +866,148 @@ async def fetch_media_bytes(
 
     return None
 
+
+# ------------------------------------------------------------------ прямые ссылки MAX
+async def direct_max_photo_urls(
+    app_or_deps: Any,
+    media_ids: Sequence[int],
+    *,
+    timeout: float = 1.2,
+) -> dict[int, str]:
+    """Свежие прямые ссылки MAX для фото из списка id.
+
+    Зачем: каталог раньше отдавал `/media/{id}`, и покупатель на каждое фото
+    делал лишний запрос к нашему серверу (он отвечал 302 на CDN MAX). Теперь
+    API отдаёт сам CDN-адрес, и браузер грузит фото напрямую с MAX.
+
+    Правила:
+    - только фото (kind="photo") и только медиа, загруженное в MAX (есть
+      max_token и нет tg_file_id — иначе у Telegram-покупателя родной путь);
+    - нужен messenger_mid: по нему GET /messages возвращает актуальный url;
+    - один запрос GET /messages на все mid страницы (MAX умеет пачкой),
+      общий таймаут — если MAX не успел, просто отдаём /media/{id} как раньше;
+    - свежие ссылки кладём в тот же `_url_cache`, что и `/media/{id}`.
+    """
+    import asyncio
+    import time
+
+    deps = _deps_from_app(app_or_deps)
+    ids: list[int] = []
+    for value in media_ids or []:
+        try:
+            mid = int(value)
+        except (TypeError, ValueError):
+            continue
+        if mid not in ids:
+            ids.append(mid)
+    if not ids:
+        return {}
+    now = time.monotonic()
+    out: dict[int, str] = {}
+    rows = []
+    async with deps.database.session() as session:
+        for mid in ids:
+            hit = _url_cache.get((mid, "telegram", "photo")) or _url_cache.get((mid, "max", "photo"))
+            if hit and hit[0] > now:
+                out[mid] = hit[1]
+                continue
+            media = await catalog_repo.get_media(session, mid)
+            if media is None or getattr(media, "is_broken", False):
+                continue
+            if getattr(media, "kind", "photo") != "photo":
+                continue
+            token = getattr(media, "max_token", None)
+            tg_file_id = getattr(media, "tg_file_id", None)
+            msg_mid = getattr(media, "messenger_mid", None)
+            if not token or tg_file_id or not msg_mid:
+                continue
+            rows.append((mid, str(token), str(msg_mid)))
+
+    if not rows or deps.max_client is None:
+        return out
+    getter = getattr(deps.max_client, "get_messages", None)
+    if not callable(getter):
+        return out
+    mids = list({msg_mid for _, _, msg_mid in rows})
+    try:
+        messages = await asyncio.wait_for(getter(mids), timeout=timeout)
+    except Exception:  # noqa: BLE001 — не успели/ошибка: останется /media
+        return out
+    by_mid: dict[str, dict] = {}
+    for msg in messages or []:
+        if not isinstance(msg, dict):
+            continue
+        body = msg.get("body") if isinstance(msg.get("body"), dict) else msg
+        candidate = body.get("mid") or msg.get("mid") or body.get("message_id") or msg.get("id")
+        if candidate is not None:
+            by_mid[str(candidate)] = msg
+    for media_id, token, msg_mid in rows:
+        msg = by_mid.get(msg_mid)
+        if msg is None:
+            continue
+        url = _pick_attachment_url([msg], token, "photo")
+        if not url:
+            continue
+        _cache_url(media_id, "telegram", "photo", url)
+        _cache_url(media_id, "max", "photo", url)
+        out[media_id] = url
+    return out
+
+
+def _media_id_from_url(value: Any) -> int | None:
+    if not isinstance(value, str) or not value.startswith("/media/"):
+        return None
+    tail = value.split("?", 1)[0][len("/media/"):]
+    return int(tail) if tail.isdigit() else None
+
+
+def _walk_media_dicts(node: Any):
+    if isinstance(node, dict):
+        yield node
+        for value in node.values():
+            yield from _walk_media_dicts(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _walk_media_dicts(item)
+
+
+async def apply_direct_max_photos(
+    app_or_deps: Any,
+    payload: Any,
+    *,
+    timeout: float = 1.2,
+) -> Any:
+    """Заменить `/media/{id}` фото MAX на прямые CDN-ссылки прямо в ответе API.
+
+    Видео не трогаем: CDN MAX режет браузерный User-Agent, ролик играет через
+    наш поток. У видео заменяется только `poster_url` (это фото-строка).
+    """
+    ids: list[int] = []
+    for d in _walk_media_dicts(payload):
+        if d.get("kind") == "photo":
+            mid = _media_id_from_url(d.get("url")) or _media_id_from_url(d.get("thumbnail_url"))
+            if mid and mid not in ids:
+                ids.append(mid)
+        for key in ("poster_url", "thumbnail_url", "url"):
+            mid = _media_id_from_url(d.get(key))
+            if mid and mid not in ids:
+                ids.append(mid)
+    if not ids:
+        return payload
+    direct = await direct_max_photo_urls(app_or_deps, ids, timeout=timeout)
+    if not direct:
+        return payload
+    for d in _walk_media_dicts(payload):
+        if d.get("kind") == "photo":
+            mid = _media_id_from_url(d.get("url")) or _media_id_from_url(d.get("thumbnail_url"))
+            if mid in direct:
+                d["url"] = direct[mid]
+                d["thumbnail_url"] = direct[mid]
+        for key in ("poster_url", "thumbnail_url", "url"):
+            mid = _media_id_from_url(d.get(key))
+            if mid in direct:
+                d[key] = direct[mid]
+    return payload
 
 # ------------------------------------------------------------------ фото в чате
 # Отдельный кэш: ключ — id сообщения чата, а не id строки ProductMedia (у фото

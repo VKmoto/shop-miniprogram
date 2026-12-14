@@ -418,10 +418,14 @@ async def catalog(request: web.Request) -> web.Response:
             "offset": offset,
             "limit": limit,
         }
-    catalog_cache.set(cache_key, payload)
     # Пока покупатель смотрит список, в фоне получаем ссылки MAX на фото этих
     # товаров: открытие карточки уже не будет ждать по секунде за каждое фото.
-    from shop.media.proxy import warm_media_urls_async
+    from shop.media.proxy import apply_direct_max_photos, warm_media_urls_async
+
+    # Максимально быстро: если MAX успел отдать ссылки, отдаём CDN-адреса прямо
+    # в каталоге (браузер не ходит на наш /media); иначе останется /media/{id}.
+    await apply_direct_max_photos(request.app, payload)
+    catalog_cache.set(cache_key, payload)
 
     warm_media_urls_async(
         request.app,
@@ -443,7 +447,10 @@ async def product(request: web.Request) -> web.Response:
         await _load_product_media(session, p)
         payload = S.product_full(p)
     # прогреваем ссылки на фото, пока экран рисуется
-    from shop.media.proxy import warm_media_urls_async
+    from shop.media.proxy import apply_direct_max_photos, warm_media_urls_async
+
+    # фото MAX отдаём прямыми CDN-ссылками (быстрее: без лишнего запроса к нам)
+    await apply_direct_max_photos(request.app, payload)
 
     photo_ids: list[int] = [
         int(m["id"]) for m in payload.get("media", []) if m.get("kind") == "photo"

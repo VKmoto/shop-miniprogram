@@ -14,6 +14,8 @@ import pytest
 
 from shop.media.proxy import (
     MediaDeps,
+    apply_direct_max_photos,
+    direct_max_photo_urls,
     RedirectInfo,
     clear_cache,
     fetch_max_url,
@@ -537,3 +539,92 @@ def test_stream_slots_have_emergency_cap():
         assert proxy.try_acquire_stream() is True
     finally:
         proxy.reset_stream_slots()
+
+
+# ==================== прямые ссылки MAX в каталоге ====================
+
+class DirectMaxClient:
+    """Фейковый MAX: пачкой отдаёт сообщения с payload.url для фото."""
+
+    def __init__(self):
+        self.calls = []
+
+    async def get_messages(self, message_ids):
+        self.calls.append(list(message_ids))
+        return [
+            {
+                "body": {
+                    "mid": mid,
+                    "attachments": [
+                        {"type": "image", "payload": {"token": f"t{mid}", "url": f"https://cdn.max/{mid}.jpg"}}
+                    ],
+                }
+            }
+            for mid in message_ids
+        ]
+
+
+async def test_direct_max_photo_urls_returns_cdn_links():
+    db = FakeDatabase({
+        9101: media_row(id=9101, max_token="t9101", messenger_mid="m9101"),
+        9102: media_row(id=9102, max_token="t9102", messenger_mid="m9102"),
+    })
+    client = DirectMaxClient()
+    deps = MediaDeps(database=db, max_client=client)
+    got = await direct_max_photo_urls(deps, [9101, 9102])
+    assert got == {
+        9101: "https://cdn.max/m9101.jpg",
+        9102: "https://cdn.max/m9102.jpg",
+    }
+    # один запрос к MAX на пачку, а не по запросу на фото
+    assert len(client.calls) == 1
+
+
+async def test_direct_max_photo_urls_skips_tg_and_video():
+    db = FakeDatabase({
+        9201: media_row(id=9201, tg_file_id=TG_ID, max_token=MAX_TOK, messenger_mid="m9201"),
+        9202: media_row(id=9202, max_token=MAX_TOK, messenger_mid="m9202", kind="video"),
+        9203: media_row(id=9203, max_token=MAX_TOK, messenger_mid=None),
+    })
+    client = DirectMaxClient()
+    deps = MediaDeps(database=db, max_client=client)
+    assert await direct_max_photo_urls(deps, [9201, 9202, 9203]) == {}
+    assert client.calls == []
+
+
+async def test_apply_direct_max_photos_rewrites_photo_and_poster_not_video():
+    db = FakeDatabase({
+        9301: media_row(id=9301, max_token="t9301", messenger_mid="m9301"),
+        9302: media_row(id=9302, max_token="t9302", messenger_mid="m9302"),
+        9303: media_row(id=9303, max_token="t9303", messenger_mid="m9303", kind="video"),
+    })
+    deps = MediaDeps(database=db, max_client=DirectMaxClient())
+    payload = {
+        "products": [{
+            "id": "1",
+            "media": [
+                {"id": "9301", "kind": "photo", "url": "/media/9301", "thumbnail_url": "/media/9301"},
+                {"id": "9303", "kind": "video", "url": "/media/9303",
+                 "thumbnail_url": "/media/9303", "poster_url": "/media/9302"},
+            ],
+        }],
+    }
+    await apply_direct_max_photos(deps, payload)
+    media = payload["products"][0]["media"]
+    assert media[0]["url"] == "https://cdn.max/m9301.jpg"
+    assert media[0]["thumbnail_url"] == "https://cdn.max/m9301.jpg"
+    # видео не трогаем — играет через наш поток (CDN режет браузерный UA)
+    assert media[1]["url"] == "/media/9303"
+    assert media[1]["poster_url"] == "https://cdn.max/m9302.jpg"
+
+
+async def test_apply_direct_max_photos_falls_back_when_max_fails():
+    class BrokenClient:
+        async def get_messages(self, message_ids):
+            raise RuntimeError("max down")
+
+    db = FakeDatabase({9401: media_row(id=9401, max_token="t9401", messenger_mid="m9401")})
+    deps = MediaDeps(database=db, max_client=BrokenClient())
+    payload = {"media": [{"id": "9401", "kind": "photo", "url": "/media/9401"}]}
+    await apply_direct_max_photos(deps, payload)
+    assert payload["media"][0]["url"] == "/media/9401"
