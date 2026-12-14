@@ -86,13 +86,15 @@ def _meta(auth: Any) -> dict[str, Any]:
         "currency": "RUB",
         "money_format": "integer_minor_units",
         "openapi": "/v1/openapi.json",
+        "mcp": "/mcp",
         "agent": _agent_payload(auth),
         "capabilities": {
             "catalog": True,
-            "orders_draft": False,     # появится в следующем шаге ветки
-            "orders_create": False,
-            "chat": False,
+            "orders_draft": True,
+            "orders_create": True,
+            "chat": True,
             "events": False,
+            "mcp": True,
         },
         "limits": {
             "requests_per_minute": auth.settings.max_messages_per_minute,
@@ -694,6 +696,266 @@ async def v1_chat_send(request: web.Request) -> web.Response:
         return web.json_response(chat_svc.message_view(message))
 
 
+# ------------------------------------------------------------------ MCP
+class _SubRequest:
+    """Лёгкая подмена aiohttp-Request: MCP-инструмент вызывает ту же ручку /v1.
+
+    Так бизнес-логика не дублируется: MCP — только тонкий транспорт поверх
+    уже проверенных HTTP-ручек (права, лимиты, валидация, формат денег).
+    """
+
+    def __init__(self, base: web.Request, *, body: Any = None,
+                 query: Any = None, match_info: Any = None) -> None:
+        self.app = base.app
+        self.headers = base.headers
+        self._body = body if body is not None else {}
+        self.query = {str(k): str(v) for k, v in (query or {}).items()}
+        self.match_info = dict(match_info or {})
+
+    async def text(self) -> str:
+        import json
+
+        return json.dumps(self._body, ensure_ascii=False)
+
+
+_MCP_TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "search_catalog",
+        "description": "Поиск товаров в каталоге магазина: цены в копейках, наличие, медиа.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Поисковая строка"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 60},
+                "offset": {"type": "integer", "minimum": 0},
+                "category_id": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "get_product",
+        "description": "Карточка товара с фасовками, ценами в копейках и медиа.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"product_id": {"type": "string"}},
+            "required": ["product_id"],
+        },
+    },
+    {
+        "name": "create_draft",
+        "description": "Рассчитать состав и итог заказа. Ничего не создаёт; возвращает подписанный draft_id (30 мин).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "product_id": {"type": "string"},
+                            "variant_id": {"type": "string"},
+                            "qty": {"type": "integer", "minimum": 1},
+                        },
+                        "required": ["product_id", "qty"],
+                    },
+                },
+                "customer": {"type": "object"},
+                "delivery": {"type": "object"},
+                "note": {"type": "string"},
+            },
+            "required": ["items"],
+        },
+    },
+    {
+        "name": "create_order",
+        "description": "Создать заказ из черновика. При require_confirmation нужен confirmation от человека.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "draft_id": {"type": "string"},
+                "idempotency_key": {"type": "string"},
+                "confirmation": {"type": "object"},
+            },
+            "required": ["draft_id"],
+        },
+    },
+    {
+        "name": "get_order",
+        "description": "Статус, состав, итог и история заказа.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"number": {"type": "string"}},
+            "required": ["number"],
+        },
+    },
+    {
+        "name": "list_messages",
+        "description": "Сообщения чата заказа (по возрастанию времени).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "number": {"type": "string"},
+                "after_id": {"type": "string"},
+            },
+            "required": ["number"],
+        },
+    },
+    {
+        "name": "send_message",
+        "description": "Отправить сообщение в чат заказа (с пометкой, что пишет ассистент).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "number": {"type": "string"},
+                "text": {"type": "string"},
+                "client_msg_id": {"type": "string"},
+                "agent": {"type": "object"},
+            },
+            "required": ["number", "text"],
+        },
+    },
+]
+
+
+async def _mcp_tool_call(request: web.Request, name: str, arguments: Any) -> Any:
+    args = arguments if isinstance(arguments, dict) else {}
+
+    def _need(*fields: str) -> None:
+        missing = [f for f in fields if args.get(f) in (None, "")]
+        if missing:
+            raise ValueError(f"Не хватает аргумента: {', '.join(missing)}")
+
+    if name == "search_catalog":
+        query = {
+            "query": args.get("query") or args.get("q") or "",
+            "limit": args.get("limit"),
+            "offset": args.get("offset"),
+            "category_id": args.get("category_id"),
+        }
+        sub = _SubRequest(
+            request,
+            query={k: v for k, v in query.items() if v not in (None, "")},
+        )
+        return await v1_catalog(sub)
+    if name == "get_product":
+        _need("product_id")
+        return await v1_product(_SubRequest(request, match_info={"id": str(args["product_id"])}))
+    if name == "create_draft":
+        return await v1_order_draft(_SubRequest(request, body=args))
+    if name == "create_order":
+        return await v1_order_create(_SubRequest(request, body=args))
+    if name == "get_order":
+        _need("number")
+        return await v1_order_get(_SubRequest(request, match_info={"number": str(args["number"])}))
+    if name == "list_messages":
+        _need("number")
+        q = {"after_id": args["after_id"]} if args.get("after_id") is not None else {}
+        return await v1_chat_messages(
+            _SubRequest(request, match_info={"number": str(args["number"])}, query=q)
+        )
+    if name == "send_message":
+        _need("number", "text")
+        body = {
+            "text": args.get("text"),
+            "client_msg_id": args.get("client_msg_id"),
+            "agent": args.get("agent"),
+        }
+        return await v1_chat_send(
+            _SubRequest(request, match_info={"number": str(args["number"])}, body=body)
+        )
+    raise ValueError(f"Неизвестный инструмент: {name}")
+
+
+def _mcp_error(req_id: Any, code: int, message: str, *, status: int = 200) -> web.Response:
+    return web.json_response(
+        {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}},
+        status=status,
+    )
+
+
+def _mcp_tool_result(resp: web.Response) -> dict[str, Any]:
+    import json
+
+    text = getattr(resp, "text", None)
+    if not isinstance(text, str):
+        text = ""
+    result: dict[str, Any] = {
+        "content": [{"type": "text", "text": text}],
+        "isError": int(getattr(resp, "status", 200)) >= 400,
+    }
+    try:
+        parsed = json.loads(text)
+    except Exception:  # noqa: BLE001
+        parsed = None
+    if isinstance(parsed, dict):
+        result["structuredContent"] = parsed
+    return result
+
+
+async def mcp_endpoint(request: web.Request) -> web.Response:
+    """POST /mcp — MCP (JSON-RPC 2.0) поверх агентского API `/v1`.
+
+    Поддерживаются методы MCP: initialize, notifications/initialized, ping,
+    tools/list, tools/call. Транспорт — обычный HTTP POST с JSON; заголовок
+    Authorization: Bearer <токен агента> обязателен.
+    """
+    import json
+
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return _mcp_error(None, -32700, "Parse error")
+    if not isinstance(body, dict):
+        return _mcp_error(None, -32600, "Invalid Request")
+    req_id = body.get("id")
+    auth, problem = await _auth(request)
+    if problem is not None:
+        status = int(getattr(problem, "status", 401))
+        return _mcp_error(
+            req_id, -32001,
+            {401: "unauthorized", 403: "forbidden", 429: "rate_limited"}.get(status, "error"),
+            status=status,
+        )
+    method = str(body.get("method") or "")
+    params = body.get("params") if isinstance(body.get("params"), dict) else {}
+
+    if method == "initialize":
+        protocol = str(params.get("protocolVersion") or "2025-03-26")
+        return web.json_response({
+            "jsonrpc": "2.0", "id": req_id,
+            "result": {
+                "protocolVersion": protocol,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": "RawFerma", "version": "1.0"},
+            },
+        })
+    if method == "notifications/initialized" or method.startswith("notifications/"):
+        return web.Response(status=202)
+    if method == "ping":
+        return web.json_response({"jsonrpc": "2.0", "id": req_id, "result": {}})
+    if method == "tools/list":
+        return web.json_response({"jsonrpc": "2.0", "id": req_id, "result": {"tools": _MCP_TOOLS}})
+    if method == "tools/call":
+        name = str(params.get("name") or "")
+        arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+        try:
+            resp = await _mcp_tool_call(request, name, arguments)
+        except ValueError as exc:
+            return _mcp_error(req_id, -32602, str(exc))
+        except Exception as exc:  # noqa: BLE001 — ошибка инструмента не должна рвать MCP
+            return web.json_response({
+                "jsonrpc": "2.0", "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps(
+                        {"error": {"code": "tool_failed", "message": str(exc)}}, ensure_ascii=False
+                    )}],
+                    "isError": True,
+                },
+            })
+        return web.json_response({"jsonrpc": "2.0", "id": req_id, "result": _mcp_tool_result(resp)})
+    return _mcp_error(req_id, -32601, f"Метод не поддерживается: {method}")
+
+
 def setup_agent_routes(app: web.Application) -> None:
     """Регистрирует /v1/* и админские ручки агентов."""
     app.router.add_get("/v1/meta", v1_meta)
@@ -705,6 +967,8 @@ def setup_agent_routes(app: web.Application) -> None:
     app.router.add_get("/v1/orders/{number}", v1_order_get)
     app.router.add_get("/v1/orders/{number}/messages", v1_chat_messages)
     app.router.add_post("/v1/orders/{number}/messages", v1_chat_send)
+    # MCP (JSON-RPC 2.0) поверх тех же ручек: удобно подключать ИИ-клиенты.
+    app.router.add_post("/mcp", mcp_endpoint)
 
     app.router.add_get("/api/owner/agents/settings", owner_agent_settings_get)
     app.router.add_patch("/api/owner/agents/settings", owner_agent_settings_patch)

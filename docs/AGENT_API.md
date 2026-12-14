@@ -97,9 +97,13 @@
 
 ## MCP
 
-`POST /mcp` (JSON-RPC 2.0): `initialize`, `tools/list`, `tools/call`.
+`POST /mcp` (JSON-RPC 2.0): `initialize`, `notifications/initialized`, `ping`,
+`tools/list`, `tools/call`. Авторизация — тот же `Authorization: Bearer <токен>`.
+MCP — тонкий транспорт поверх ручек `/v1` (права, лимиты, формат денег те же).
 Инструменты: `search_catalog`, `get_product`, `create_draft`, `create_order`,
-`get_order`, `list_messages`, `send_message`.
+`get_order`, `list_messages`, `send_message`. Ответ `tools/call` — MCP-формат
+`content[{type:"text",text:<JSON>}]` + `isError`; ошибки аргументов возвращаются
+JSON-RPC `-32602`, неизвестный метод — `-32601`.
 
 ## Безопасность
 
@@ -128,6 +132,6 @@
 - [x] черновик и создание заказа (с фасовками, confirmation, Idempotency-Key, agent_id)
 - [x] чат (чтение/отправка, пометка агента, лимит частоты)
 - [x] админ-экран (тумблеры + список агентов + создание/отзыв)
-- [ ] MCP
+- [x] MCP (`POST /mcp`: initialize, tools/list, tools/call)
 - [ ] SSE-события
 - [ ] песочница (сейчас только флаг и пометка `source`; отдельного контура нет)
