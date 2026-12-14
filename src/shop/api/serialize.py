@@ -75,7 +75,11 @@ def _variants_view(p: Product, media_fn, *, only_active: bool = True) -> list[di
             for m in getattr(v, "media", [])
             if getattr(m, "is_poster", False) and getattr(m, "poster_for_id", None)
         }
-        for m in getattr(v, "media", []):
+        variant_media = sorted(
+            getattr(v, "media", []),
+            key=lambda x: (int(getattr(x, "sort_order", 0) or 0), int(x.id)),
+        )
+        for m in variant_media:
             if m.is_broken or getattr(m, "is_poster", False):
                 continue
             # отдаём ОБА поля: галерея товара читает url, карточки — thumbnail_url.

@@ -1864,6 +1864,38 @@ async def owner_variant_media(request: web.Request) -> web.Response:
     return web.json_response(info)
 
 
+async def owner_reorder_media(request: web.Request) -> web.Response:
+    """POST /api/owner/products/{id}/media/reorder — новый порядок медиа."""
+    await _require_owner(request)
+    pid = _int(request.match_info["id"])
+    body = await _json_body(request)
+    raw = body.get("ids")
+    if pid is None or not isinstance(raw, list):
+        return _err(400, "bad_request", "Нужен список id медиа")
+    ids = [mid for mid in (_int(v) for v in raw) if mid is not None]
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        from sqlalchemy import select
+
+        from shop.db import media_repo
+        from shop.db.models import ProductMedia
+
+        all_ids = [
+            int(mid) for mid in (await session.scalars(
+                select(ProductMedia.id)
+                .where(ProductMedia.product_id == pid)
+                .order_by(ProductMedia.sort_order, ProductMedia.id)
+            )).all()
+        ]
+        if not all_ids:
+            return _err(404, "not_found", "У товара нет медиа")
+        # Сначала присланные (в их порядке), затем остальные — как были.
+        ordered = [mid for mid in ids if mid in all_ids]
+        ordered += [mid for mid in all_ids if mid not in ordered]
+        await media_repo.reorder(session, pid, ordered)
+    return web.json_response({"ok": True, "count": len(ordered)})
+
+
 async def owner_delete_media(request: web.Request) -> web.Response:
     """DELETE /api/owner/media/{id} — убрать строку медиа из карточки."""
     from shop.media.upload import delete_media
@@ -2170,6 +2202,7 @@ def setup_api_routes(app: web.Application) -> None:
     add("POST", "/api/owner/uploads/{id}/finish", owner_upload_finish)
     add("DELETE", "/api/owner/uploads/{id}", owner_upload_cancel)
     add("DELETE", "/api/owner/media/{id}", owner_delete_media)
+    add("POST", "/api/owner/products/{id}/media/reorder", owner_reorder_media)
     add("GET", "/media/{id}", media)
 
 
