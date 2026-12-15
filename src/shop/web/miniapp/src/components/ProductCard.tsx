@@ -11,7 +11,8 @@ import { t } from "../lib/i18n";
 interface ProductCardProps {
   product: CatalogProduct;
   onOpen: (id: string) => void;
-  onAdd: (id: string) => void;
+  /** variantId — самая дешёвая фасовка (если у товара есть фасовки). */
+  onAdd: (id: string, variantId?: string) => void;
   inCart: number;
   disabled?: boolean;
 }
@@ -335,7 +336,7 @@ export function ProductCard({ product, onOpen, onAdd, inCart, disabled }: Produc
             disabled={disabled}
             onClick={() => {
               hapticImpact("light");
-              onAdd(product.id);
+              onAdd(product.id, product.default_variant_id || undefined);
             }}
             aria-label={t("app.product_card.40", { "0": product.title })}
             style={{

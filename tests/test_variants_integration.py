@@ -57,13 +57,22 @@ async def _product_with_variants(client) -> tuple[str, str, str]:
 
 
 async def test_catalog_shows_price_from_and_variants(client):
-    pid, _, _ = await _product_with_variants(client)
+    pid, v100, _ = await _product_with_variants(client)
 
     r = await client.get("/api/catalog", headers=_hdr(BUYER))
     assert r.status == 200, await r.text()
     card = next(p for p in (await r.json())["products"] if p["id"] == pid)
     assert card["has_variants"] is True
     assert card["price"] == "350.00"
+    # быстрый «+» в каталоге добавляет именно самую дешёвую фасовку,
+    # чтобы в корзине была видна её подпись (а не только цена)
+    assert card["default_variant_id"] == v100
+    r = await client.post("/api/cart/add", json={
+        "product_id": pid, "variant_id": card["default_variant_id"], "qty": 1,
+    }, headers=_hdr(BUYER))
+    assert r.status == 200, await r.text()
+    cart = await r.json()
+    assert cart["items"][0]["variant_label"] == "100 г"
 
     r = await client.get(f"/api/product/{pid}", headers=_hdr(BUYER))
     product = await r.json()

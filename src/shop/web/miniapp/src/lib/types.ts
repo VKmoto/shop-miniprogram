@@ -43,6 +43,8 @@ export interface CatalogProduct {
   price: string;
   /** true — у товара есть фасовки, price = минимальная («от …») */
   has_variants?: boolean;
+  /** id самой дешёвой активной фасовки — её добавляет быстрая кнопка «+». */
+  default_variant_id?: string;
   category_id: string;
   media: MediaRef[];
 }
