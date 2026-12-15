@@ -159,7 +159,48 @@ async def test_checkout_persists_contact_shared_in_db(client):
     }, headers=_hdr(BUYER))
     # перечитываем роль СВЕЖИМ запросом — contact_shared должен быть True из БД
     r = await client.get("/api/me", headers=_hdr(BUYER))
-    assert (await r.json())["contact_shared"] is True
+    me = await r.json()
+    assert me["contact_shared"] is True
+    # и телефон прошлого заказа доступен для подстановки в форму
+    assert me["last_phone"] == "+7"
+
+
+async def test_delivery_phone_and_custom_labels(client):
+    """Текстовый вариант доставки (Озон): свои подписи адреса/телефона и отдельный телефон."""
+    options = [{
+        "id": "d-ozon", "label": "Озон", "approx_price": "500.00",
+        "note": "", "kind": "text",
+        "address_label": "Адрес удобного ПВЗ",
+        "phone_label": "Номер телефона, привязанный к личному кабинету Озон",
+    }]
+    r = await client.patch("/api/owner/settings", json={"delivery_options": options},
+                           headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+    r = await client.get("/api/delivery-options")
+    ozon = next(o for o in await r.json() if o["id"] == "d-ozon")
+    assert ozon["address_label"] == options[0]["address_label"]
+    assert ozon["phone_label"] == options[0]["phone_label"]
+
+    pid = await _mk_product(client)
+    await client.post("/api/cart/add", json={"product_id": int(pid), "qty": 1},
+                      headers=_hdr(BUYER))
+    r = await client.post("/api/orders/checkout", json={
+        "delivery": {
+            "name": "Аня", "phone": "+7 900 000-00-00",
+            "address": "ПВЗ Озон, Тверская 1", "comment": "",
+            "option_id": "d-ozon",
+            "delivery_phone": "+7 999 111-22-33",
+            "delivery_phone_label": options[0]["phone_label"],
+        },
+        "consent_contact": True, "attempt_id": "api-ozon-1",
+    }, headers=_hdr(BUYER))
+    assert r.status == 200, await r.text()
+    number = (await r.json())["order_number"]
+    r = await client.get(f"/api/owner/orders/{urllib.parse.quote(number)}", headers=_hdr(OWNER))
+    order = await r.json()
+    assert order["delivery"]["delivery_phone"] == "+7 999 111-22-33"
+    assert order["delivery"]["delivery_phone_label"] == options[0]["phone_label"]
+
 
 
 async def test_timeline_contact_hidden_until_approved(client):

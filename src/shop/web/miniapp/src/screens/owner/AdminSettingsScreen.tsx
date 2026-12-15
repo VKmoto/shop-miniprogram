@@ -219,6 +219,25 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
             </label>
             <Field label={t("app.admin_settings_screen.393")} inputMode="decimal" value={o.approx_price} onChange={(v) => update(i, { approx_price: v })} />
             <Field label={t("app.admin_settings_screen.394")} value={o.note ?? ""} onChange={(v) => update(i, { note: v })} />
+            {/* Для способов без каталога ПВЗ (Озон, курьер, «Другое»-подобные)
+                спрашиваем адрес и отдельный телефон; подписи полей — свои. */}
+            {!["pickup", "pochta", "cdek", "fivepost"].includes(o.kind ?? "") ? (
+              <>
+                <div className="muted" style={{ fontSize: 12 }}>
+                  {t("app.admin_settings_screen.delivery_labels_hint")}
+                </div>
+                <Field
+                  label={t("app.admin_settings_screen.delivery_address_label")}
+                  value={o.address_label ?? ""}
+                  onChange={(v) => update(i, { address_label: v })}
+                />
+                <Field
+                  label={t("app.admin_settings_screen.delivery_phone_label")}
+                  value={o.phone_label ?? ""}
+                  onChange={(v) => update(i, { phone_label: v })}
+                />
+              </>
+            ) : null}
             <button type="button" className="pressable" style={{ alignSelf: "flex-start", display: "inline-flex", alignItems: "center", gap: 6, minHeight: 44, padding: "0 10px", border: 0, background: "transparent", color: "var(--danger)", fontWeight: 600, cursor: "pointer" }}
               onClick={() => setOptions((opts) => opts.filter((_, j) => j !== i))}>
               <Trash size={16} /> {t("app.admin_payment_details_screen.282")}

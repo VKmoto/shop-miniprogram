@@ -8,6 +8,8 @@ export interface Me {
   role: Role;
   display_name: string;
   contact_shared: boolean;
+  /** Телефон из последнего заказа (для подстановки в оформление). */
+  last_phone?: string;
 }
 
 export interface MediaRef {
@@ -165,6 +167,9 @@ export interface CheckoutDelivery {
   comment: string;
   option_id?: string;
   tracking?: string;
+  /** Отдельный телефон для доставки (например, привязанный к Озон). */
+  delivery_phone?: string;
+  delivery_phone_label?: string;
   /** Выбранный ПВЗ (для служб с выбором точками); address тогда = адрес точки. */
   point?: DeliveryPoint;
 }
@@ -225,6 +230,9 @@ export interface Delivery {
   comment: string;
   option_id?: string;
   tracking?: string;
+  /** Отдельный телефон для доставки (если спрашивался у покупателя). */
+  delivery_phone?: string;
+  delivery_phone_label?: string;
   /** Выбранный ПВЗ (для служб с выбором точками). */
   point?: DeliveryPoint;
 }
@@ -300,6 +308,10 @@ export interface DeliveryOption {
   note?: string;
   /** text — адрес словами; служебные — мини-апп показывает выбор ПВЗ кнопками. */
   kind?: DeliveryKind;
+  /** Подпись поля адреса для текстовых вариантов (правит владелица). */
+  address_label?: string;
+  /** Подпись поля телефона для текстовых вариантов (правит владелица). */
+  phone_label?: string;
 }
 
 /** Карточка пункта выдачи от службы доставки (единый вид всех трёх служб). */

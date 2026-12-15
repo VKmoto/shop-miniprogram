@@ -233,6 +233,15 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
         ) : (
           <div>{order.delivery.address}</div>
         )}
+        {order.delivery.delivery_phone ? (
+          <div style={{ fontSize: 14 }}>
+            {order.delivery.delivery_phone_label || t("app.admin_order_detail_screen.delivery_phone")}
+            {": "}
+            <a href={`tel:${order.delivery.delivery_phone}`} style={{ color: "var(--primary)", fontWeight: 600, textDecoration: "none" }}>
+              {order.delivery.delivery_phone}
+            </a>
+          </div>
+        ) : null}
         {order.delivery.comment ? <div className="muted" style={{ fontSize: 14 }}>«{order.delivery.comment}»</div> : null}
       </div>
 

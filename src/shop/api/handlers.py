@@ -376,8 +376,26 @@ async def _cart_view(session, account_id: int) -> dict:
 # ------------------------------------------------------------------ buyer: identity & catalog
 async def me(request: web.Request) -> web.Response:
     a = await _authenticate(request)
-    return web.json_response({"role": a.role, "display_name": a.display_name,
-                              "contact_shared": bool(a.account.contact_shared)})
+    # Телефон из последнего заказа — подсказка для оформления (покупатель может
+    # изменить его прямо в форме). Нужен для авто-заполнения адреса/телефона.
+    last_phone = ""
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        from sqlalchemy import select
+
+        from shop.db.models import Order
+
+        last_phone = (await session.scalar(
+            select(Order.customer_phone)
+            .where(Order.account_id == a.account.id, Order.customer_phone != "")
+            .order_by(Order.created_at.desc(), Order.id.desc())
+            .limit(1)
+        )) or ""
+    return web.json_response({
+        "role": a.role, "display_name": a.display_name,
+        "contact_shared": bool(a.account.contact_shared),
+        "last_phone": last_phone,
+    })
 
 
 async def _load_product_media(session, product) -> None:
@@ -918,7 +936,10 @@ async def delivery_options(request: web.Request) -> web.Response:
         opts = delivery_options_or_default(val.get("delivery_options"))
     # наружу — только публичные поля (вдруг админка когда-нить хранит служебное)
     out = [
-        {k: o.get(k, "") for k in ("id", "label", "approx_price", "note", "kind")}
+        {k: o.get(k, "") for k in (
+            "id", "label", "approx_price", "note", "kind",
+            "address_label", "phone_label",
+        )}
         for o in opts if isinstance(o, dict) and o.get("id")
     ]
     return web.json_response(out)

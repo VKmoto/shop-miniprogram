@@ -505,5 +505,10 @@
   "app.admin_product_edit_screen.reorder_hint": "Долгое нажатие — перетащите фото или видео. Первое медиа — обложка; порядок сохраняется и в каталоге.",
   "promo.link_line": "🛍 Открыть магазин: {link}",
   "app.admin_product_edit_screen.choose_category": "Выберите раздел",
-  "app.admin_product_create.no_categories": "Сначала создайте раздел в «Разделах» — без раздела товар не сохранится."
+  "app.admin_product_create.no_categories": "Сначала создайте раздел в «Разделах» — без раздела товар не сохранится.",
+  "app.checkout_screen.delivery_phone": "Телефон для доставки",
+  "app.admin_settings_screen.delivery_labels_hint": "Для вариантов без выбора ПВЗ (например, Озон, курьер) покупатель увидит поля адреса и отдельного телефона. Пустая подпись — стандартная.",
+  "app.admin_settings_screen.delivery_address_label": "Подпись поля «Адрес»",
+  "app.admin_settings_screen.delivery_phone_label": "Подпись поля «Телефон»",
+  "app.admin_order_detail_screen.delivery_phone": "Телефон для доставки"
 }

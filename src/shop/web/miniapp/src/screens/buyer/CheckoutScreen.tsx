@@ -5,6 +5,7 @@ import { formatMoney, uuid } from "../../lib/format";
 import { hapticNotify } from "../../lib/host";
 import { useRouter } from "../../router";
 import { useCart } from "../../state/cart";
+import { useSession } from "../../state/session";
 import { TopBar } from "../../components/TopBar";
 import { Button } from "../../components/Button";
 import { Field } from "../../components/Field";
@@ -20,27 +21,31 @@ interface FormState {
   name: string;
   phone: string;
   address: string;
+  deliveryPhone: string;
   comment: string;
 }
 
-const initialForm: FormState = { name: "", phone: "", address: "", comment: "" };
+const initialForm: FormState = { name: "", phone: "", address: "", deliveryPhone: "", comment: "" };
 
 const validators: Record<keyof FormState, (v: string) => string | null> = {
   name: (v) => (v.trim().length < 2 ? t("app.checkout_screen.111") : null),
   phone: (v) => (v.replace(/\D/g, "").length < 10 ? t("app.checkout_screen.112") : null),
   address: (v) => (v.trim().length < 5 ? t("app.checkout_screen.113") : null),
+  deliveryPhone: (v) => (v.replace(/\D/g, "").length < 10 ? t("app.checkout_screen.112") : null),
   comment: () => null,
 };
 
 export function CheckoutScreen() {
   const router = useRouter();
   const { cart, clear } = useCart();
+  const { me } = useSession();
 
   const [form, setForm] = useState<FormState>(initialForm);
   const [touched, setTouched] = useState<Record<keyof FormState, boolean>>({
     name: false,
     phone: false,
     address: false,
+    deliveryPhone: false,
     comment: false,
   });
   const [optionId, setOptionId] = useState<string | undefined>(undefined);
@@ -68,6 +73,19 @@ export function CheckoutScreen() {
     };
   }, []);
 
+  // Телефон из прошлых заказов подставляем в оба поля (контактный и для
+  // доставки). Покупатель всегда может исправить значение вручную; уже
+  // введённый текст не перетираем.
+  useEffect(() => {
+    const last = (me?.last_phone || "").trim();
+    if (!last) return;
+    setForm((f) => ({
+      ...f,
+      phone: f.phone || last,
+      deliveryPhone: f.deliveryPhone || last,
+    }));
+  }, [me]);
+
   const set = useCallback(
     (key: keyof FormState) => (v: string) => setForm((f) => ({ ...f, [key]: v })),
     [],
@@ -93,10 +111,17 @@ export function CheckoutScreen() {
   // или «Другое». Раньше поле адреса стояло выше выбора способа и дублировалось
   // вторым полем внутри способа — приходилось вводить адрес дважды.
   const needsAddress = !pointMode && !pickupMode && (!!selectedOption || isOther);
+  // Подписи полей адреса и телефона для текстовых способов доставки: владелица
+  // может задать свои в настройках (например, для Озон), иначе — общие тексты.
+  const addressLabel = isOther
+    ? t("app.checkout_screen.125")
+    : (selectedOption?.address_label?.trim() || t("app.checkout_screen.126"));
+  const deliveryPhoneLabel =
+    selectedOption?.phone_label?.trim() || t("app.checkout_screen.delivery_phone");
 
   const isValid = useMemo(() => {
     const keys: (keyof FormState)[] = needsAddress
-      ? (["name", "phone", "address", "comment"] as (keyof FormState)[])
+      ? (["name", "phone", "address", "deliveryPhone", "comment"] as (keyof FormState)[])
       : (["name", "phone", "comment"] as (keyof FormState)[]);
     const fieldsOk = keys.every((k) => !validators[k](form[k]));
     // Способ обязателен; для ПВЗ нужна выбранная точка, для текстовых — адрес.
@@ -109,7 +134,7 @@ export function CheckoutScreen() {
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    setTouched({ name: true, phone: true, address: true, comment: true });
+    setTouched({ name: true, phone: true, address: true, deliveryPhone: true, comment: true });
     if (!isValid || submitting) return; // double-submit guard
     setSubmitting(true);
     setSubmitError(null);
@@ -126,6 +151,8 @@ export function CheckoutScreen() {
                 ? t("app.data.70")
                 : form.address.trim(),
           comment: form.comment.trim(),
+          delivery_phone: needsAddress ? form.deliveryPhone.trim() : undefined,
+          delivery_phone_label: needsAddress ? deliveryPhoneLabel : undefined,
           option_id: optionId,
           point: pointMode ? selectedPoint ?? undefined : undefined,
         },
@@ -278,7 +305,7 @@ export function CheckoutScreen() {
           {needsAddress ? (
             <div style={{ borderTop: "1px solid var(--border)", marginTop: 4, paddingTop: 12 }}>
               <Field
-                label={isOther ? t("app.checkout_screen.125") : t("app.checkout_screen.126")}
+                label={addressLabel}
                 required
                 multiline={isOther}
                 value={form.address}
@@ -292,6 +319,20 @@ export function CheckoutScreen() {
                     : t("app.checkout_screen.128")
                 }
                 hint={isOther ? t("app.checkout_screen.129") : undefined}
+              />
+              {/* Отдельный телефон для доставки: у Озон он может отличаться от
+                  контактного (привязан к личному кабинету). Подпись задаётся
+                  владелицей в настройках варианта доставки. */}
+              <Field
+                label={deliveryPhoneLabel}
+                required
+                value={form.deliveryPhone}
+                onChange={set("deliveryPhone")}
+                inputMode="tel"
+                autoComplete="tel"
+                error={fieldError("deliveryPhone")}
+                validate={validators.deliveryPhone}
+                placeholder="+7 900 000-00-00"
               />
             </div>
           ) : null}
