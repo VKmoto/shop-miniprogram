@@ -35,9 +35,13 @@ async def client():
 
 
 async def _product_with_variants(client) -> tuple[str, str, str]:
+    r = await client.post("/api/owner/categories", json={"name": "Шоколад"},
+                          headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+    category_id = (await r.json())["id"]
     r = await client.post("/api/owner/products", json={
         "title": "Шоколад ручной работы", "description": "", "price": "350.00",
-        "category_id": None, "stock": None,
+        "category_id": category_id, "stock": None,
     }, headers=_hdr(OWNER))
     assert r.status == 200, await r.text()
     pid = (await r.json())["id"]

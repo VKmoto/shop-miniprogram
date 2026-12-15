@@ -184,13 +184,39 @@ async def test_delete_category_with_product_in_cart(client):
 
 async def test_delete_product_with_cart_item(client):
     """Тот же FK-баг для одиночного товара из карточки."""
-    pid = await _mk_product(client, "Пастила", None)
+    cid = await _mk_cat(client, "Пастила")
+    pid = await _mk_product(client, "Пастила", cid)
     await client.post("/api/cart/add", json={"product_id": int(pid), "qty": 1},
                       headers=_hdr(BUYER))
     r = await client.delete(f"/api/owner/products/{pid}", headers=_hdr(OWNER))
     assert r.status == 200, await r.text()
     cart = await (await client.get("/api/cart", headers=_hdr(BUYER))).json()
     assert cart["items_count"] == 0
+
+
+async def test_product_creation_requires_category(client):
+    r = await client.post("/api/owner/products", json={
+        "title": "Без раздела", "description": "", "price": "100.00",
+        "category_id": None, "stock": None,
+    }, headers=_hdr(OWNER))
+    assert r.status == 400
+    assert (await r.json())["error"]["code"] == "category_required"
+
+    r = await client.post("/api/owner/products", json={
+        "title": "Чужой раздел", "description": "", "price": "100.00",
+        "category_id": "999999", "stock": None,
+    }, headers=_hdr(OWNER))
+    assert r.status == 400
+    assert (await r.json())["error"]["code"] == "bad_category"
+
+
+async def test_product_cannot_lose_category(client):
+    cid = await _mk_cat(client, "Мёд")
+    pid = await _mk_product(client, "Липовый", cid)
+    r = await client.patch(f"/api/owner/products/{pid}",
+                           json={"category_id": None}, headers=_hdr(OWNER))
+    assert r.status == 400
+    assert (await r.json())["error"]["code"] == "category_required"
 
 
 async def test_buyer_cannot_touch_categories(client):

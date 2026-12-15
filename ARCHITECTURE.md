@@ -281,15 +281,16 @@ hash       = HEX(HMAC_SHA256(secret_key, sorted "k=v" joined "\n"))   # без h
 | `POST /api/owner/products/{id}/media`, `DELETE /api/owner/media/{id}` | владелец | загрузка/удаление медиа | 🟢 |
 | `POST /api/owner/orders/manual` | владелец | ручной заказ | 🟢 |
 | `POST /api/owner/orders/{n}/status|tracking|checklist/{id}` | владелец | статус-машина, трек, чек-лист | 🟢 |
-| `GET/POST /api/owner/promo`, `PATCH/DELETE /api/owner/promo/{id}` | владелец | CRUD промо-сообщений (текст+обложка+кнопка «Открыть магазин») | 🟢 |
+| `GET/POST /api/owner/promo`, `PATCH/DELETE /api/owner/promo/{id}` | владелец | CRUD промо-сообщений (текст+обложка+ссылка на бота) | 🟢 |
 | `POST /api/owner/promo/{id}/send-me` | владелец | отправить промо себе в бота (TG — перешлёт сама) | 🟢 |
 | `POST /api/owner/promo/{id}/publish` | владелец | пост+pin промо в явный список MAX-чатов | 🟢 |
 | `PUT /api/owner/promo/{id}/targets` | владелец | задать список MAX-чатов для постинга | 🟢 |
 | `GET /legal`, `/legal/{doc}` | все | юридические документы (белый список) | 🔵 |
 | `GET /app/*` | все | статика мини-аппа (React SPA из `web/miniapp/dist`, коммитится в repo; сборка — GitHub Actions `build.yml`) | 🟢 |
 
-**Атрибуция источника (промо).** Deep-link кнопки «Открыть магазин» несёт
-`startapp=promo_<код>`; он приходит в подписанном `initData.start_param`. Бэкенд
+**Атрибуция источника (промо).** В тексте промо-сообщения — ссылка на бота
+(`t.me/<бот>?startapp=promo_<код>` / `max.ru/<бот>?startapp=promo_<код>`);
+`startapp` приходит в подписанном `initData.start_param`. Бэкенд
 в `checkout` резолвит его через `services.promo.resolve_promo_source_from_db`
 (только АКТИВНЫЙ код) в `Order.source`; иначе `source="miniapp"`. Front `start_param`
 НЕ передаёт — атрибут нельзя подделать (поле входит в HMAC-подпись initData).

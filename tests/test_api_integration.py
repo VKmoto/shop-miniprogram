@@ -70,9 +70,13 @@ def _hdr(user_id: int) -> dict:
 
 
 async def _mk_product(client, price="120.50"):
+    r = await client.post("/api/owner/categories", json={"name": "Мёд"},
+                          headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+    category_id = (await r.json())["id"]
     r = await client.post("/api/owner/products", json={
         "title": "Мёд гречишный", "description": "0,5 л", "price": price,
-        "category_id": None, "stock": None,
+        "category_id": category_id, "stock": None,
     }, headers=_hdr(OWNER))
     assert r.status == 200, await r.text()
     return (await r.json())["id"]

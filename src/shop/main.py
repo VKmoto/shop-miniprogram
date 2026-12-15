@@ -178,6 +178,20 @@ def main() -> None:
     app.on_startup.append(_start_scheduler)
     app.on_shutdown.insert(0, _stop_scheduler)  # раньше очистки диспетчера/БД
 
+    async def _backfill_categories(_app):
+        """Старые товары без раздела → первый попавшийся раздел (один раз при старте)."""
+        try:
+            from shop.db import catalog_repo
+
+            async with _app[DB_KEY].session() as session:
+                moved = await catalog_repo.assign_missing_product_categories(session)
+            if moved:
+                config.logger.info("товары без раздела: присвоено %s позициям", moved)
+        except Exception:  # noqa: BLE001 — разметка не должна ронять старт
+            config.logger.exception("не удалось присвоить разделы товарам без раздела")
+
+    app.on_startup.append(_backfill_categories)
+
     # Очистка (stop воркеров, клиенты /media, движок БД) — в on_shutdown у create_app.
     web.run_app(app, host="0.0.0.0", port=config.PORT)
 

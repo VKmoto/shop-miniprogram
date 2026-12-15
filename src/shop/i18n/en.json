@@ -51,11 +51,12 @@
   "unit.hour.one": "hour",
   "unit.hour.few": "hours",
   "unit.hour.many": "hours",
-  "promo.default_text": "🍯 Take a look at our healthy-food shop!\nHoney, dried herbs, pastila and chocolate of our own production — press the button below and place an order.",
+  "promo.default_text": "🍯 Welcome to our healthy food shop!\nHoney, dried herbs, pastila and chocolate — open the link below to place an order.",
   "app.web_login_button": "💻 Log in on desktop",
   "web_login.title": "Log in to the store on desktop",
   "web_login.code_line": "Code: {code}",
   "web_login.ttl": "The code is valid for {minutes} minutes and works once.",
   "web_login.howto": "1. Tap “Copy code” below — the code goes to your clipboard.\n2. Open {url} on your computer\n3. Paste the code into “Code from the bot” and tap “Log in”.",
-  "web_login.copy_button": "Copy code"
+  "web_login.copy_button": "Copy code",
+  "promo.link_line": "🛍 Open the shop: {link}"
 }
