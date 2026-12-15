@@ -308,6 +308,7 @@ def owner_order_full(o: Order) -> dict:
         "customer_phone": _s(o.customer_phone),
         "customer_name": _s(o.customer_name),
         "tracking": tracking or None,
+        "paid": bool(getattr(o, "paid", False)),
     }
 
 

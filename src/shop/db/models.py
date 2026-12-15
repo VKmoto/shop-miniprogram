@@ -199,6 +199,7 @@ class Order(Base):
     customer_phone: Mapped[str] = mapped_column(String(32), default="")
     delivery: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)  # ФИО/адрес/вариант
     comment: Mapped[str] = mapped_column(Text, default="")
+    paid: Mapped[bool] = mapped_column(Boolean, default=False)
     total: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
     checkout_token: Mapped[Optional[str]] = mapped_column(String(64), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)

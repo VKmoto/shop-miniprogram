@@ -510,5 +510,9 @@
   "app.admin_settings_screen.delivery_labels_hint": "Для вариантов без выбора ПВЗ (например, Озон, курьер) покупатель увидит поля адреса и отдельного телефона. Пустая подпись — стандартная.",
   "app.admin_settings_screen.delivery_address_label": "Подпись поля «Адрес»",
   "app.admin_settings_screen.delivery_phone_label": "Подпись поля «Телефон»",
-  "app.admin_order_detail_screen.delivery_phone": "Телефон для доставки"
+  "app.admin_order_detail_screen.delivery_phone": "Телефон для доставки",
+  "chat.tracking_message": "📦 Трек-номер вашего заказа: {tracking}",
+  "app.chat_thread.delete": "Удалить сообщение",
+  "app.chat_thread.delete_confirm": "Удалить это сообщение?",
+  "app.admin_order_detail_screen.paid": "Оплачено"
 }

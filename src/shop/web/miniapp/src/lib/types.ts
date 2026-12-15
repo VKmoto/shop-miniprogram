@@ -148,7 +148,7 @@ export interface OrderTimeline {
  *  служебные реплики (не в bubble). created_at — ISO. */
 export interface ChatMessage {
   id: string;
-  author: "buyer" | "owner";
+  author: "buyer" | "owner" | "system";
   text: string;
   is_system: boolean;
   created_at: string;
@@ -266,6 +266,8 @@ export interface OwnerOrderFull {
   customer_phone: string;
   customer_name: string;
   tracking: string | null;
+  /** Отметка владелицы «Оплачено» (покупателю не показывается). */
+  paid: boolean;
 }
 
 export interface OwnerProduct {

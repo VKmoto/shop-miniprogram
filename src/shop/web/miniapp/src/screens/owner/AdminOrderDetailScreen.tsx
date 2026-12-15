@@ -79,6 +79,10 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
   const navigate = useRouter().navigate;
   const [busy, setBusy] = useState(false);
   const [tracking, setTracking] = useState(order.tracking ?? "");
+  const [paid, setPaid] = useState(order.paid);
+  useEffect(() => {
+    setPaid(order.paid);
+  }, [order]);
   // Чек-лист сборки — всплывающее окно, а не блок в ленте: во время сборки
   // владелице нужен только список позиций с галочками и кнопка «Готово».
   const [checklistOpen, setChecklistOpen] = useState(false);
@@ -171,6 +175,23 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
     }
   };
 
+  const togglePaid = async (next: boolean) => {
+    if (busy) return;
+    // Оптимистично: галочка встаёт сразу, при ошибке откатываем.
+    setPaid(next);
+    setBusy(true);
+    try {
+      await api.ownerOrderPaid(order.number, next);
+      hapticNotify("success");
+    } catch (e) {
+      setPaid(!next);
+      hapticNotify("error");
+      if (e instanceof ApiRequestError && e.message) alert(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const toggleChecklist = async (itemId: string, done: boolean) => {
     // Оптимистично: галочка встаёт сразу, окно не закрывается и не мигает.
     setItems((prev) =>
@@ -201,6 +222,20 @@ function Body({ order, onReload }: { order: OwnerOrderFull; onReload: () => void
         <div className="muted" style={{ fontSize: 13, marginTop: 8 }}>
           {t("app.admin_order_detail_screen.240")} {formatDateTime(order.created_at)}
         </div>
+        {/* Отметка только для владелицы: покупателю не транслируется. */}
+        <label
+          className="row"
+          style={{ gap: 8, marginTop: 12, fontWeight: 600, cursor: busy ? "default" : "pointer" }}
+        >
+          <input
+            type="checkbox"
+            checked={paid}
+            disabled={busy}
+            onChange={(e) => void togglePaid(e.target.checked)}
+            style={{ width: 22, height: 22, accentColor: "var(--primary)" }}
+          />
+          {t("app.admin_order_detail_screen.paid")}
+        </label>
       </div>
 
       <div className="card stack" style={{ padding: 16, gap: 10 }}>

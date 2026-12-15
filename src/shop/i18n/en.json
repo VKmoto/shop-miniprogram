@@ -58,5 +58,6 @@
   "web_login.ttl": "The code is valid for {minutes} minutes and works once.",
   "web_login.howto": "1. Tap “Copy code” below — the code goes to your clipboard.\n2. Open {url} on your computer\n3. Paste the code into “Code from the bot” and tap “Log in”.",
   "web_login.copy_button": "Copy code",
-  "promo.link_line": "🛍 Open the shop: {link}"
+  "promo.link_line": "🛍 Open the shop: {link}",
+  "chat.tracking_message": "📦 Your order tracking number: {tracking}"
 }

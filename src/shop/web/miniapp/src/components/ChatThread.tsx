@@ -9,6 +9,7 @@ import {
   ImageSquare,
   PaperPlaneRight,
   Receipt,
+  Trash,
 } from "@phosphor-icons/react";
 import { api, ApiRequestError } from "../lib/api";
 import { formatDateTimeShort } from "../lib/format";
@@ -153,6 +154,25 @@ export function ChatThread({ number, me, fill = false }: ChatThreadProps) {
     }
   }, [append, busy, draft, number]);
 
+  const removeMessage = useCallback(
+    async (id: string) => {
+      if (busy) return;
+      if (!window.confirm(t("app.chat_thread.delete_confirm"))) return;
+      setBusy(true);
+      try {
+        await api.orderDeleteMessage(number, id);
+        setMessages((prev) => (prev ? prev.filter((m) => m.id !== id) : prev));
+        hapticNotify("success");
+      } catch (e) {
+        hapticNotify("error");
+        if (e instanceof ApiRequestError && e.message) alert(e.message);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, number],
+  );
+
   const sendPayment = useCallback(async () => {
     if (busy) return;
     setBusy(true);
@@ -244,7 +264,14 @@ export function ChatThread({ number, me, fill = false }: ChatThreadProps) {
           m.is_system ? (
             <SystemBubble key={m.id} text={m.text} createdAt={m.created_at} />
           ) : (
-            <Bubble key={m.id} text={m.text} photoUrl={m.photo_url} mine={m.author === me} createdAt={m.created_at} />
+            <Bubble
+              key={m.id}
+              text={m.text}
+              photoUrl={m.photo_url}
+              mine={m.author === me}
+              createdAt={m.created_at}
+              onDelete={m.author === me ? () => void removeMessage(m.id) : undefined}
+            />
           ),
         )}
       </div>
@@ -401,7 +428,9 @@ export function ChatThread({ number, me, fill = false }: ChatThreadProps) {
   );
 }
 
-function Bubble({ text, photoUrl, mine, createdAt }: { text: string; photoUrl?: string; mine: boolean; createdAt: string }) {
+function Bubble({ text, photoUrl, mine, createdAt, onDelete }: {
+  text: string; photoUrl?: string; mine: boolean; createdAt: string; onDelete?: () => void;
+}) {
   return (
     <div style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start" }}>
       <div
@@ -440,11 +469,34 @@ function Bubble({ text, photoUrl, mine, createdAt }: { text: string; photoUrl?: 
             marginTop: 4,
             fontSize: 11,
             opacity: 0.7,
-            textAlign: "right",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "flex-end",
+            gap: 8,
             fontVariantNumeric: "tabular-nums",
           }}
         >
-          {formatDateTimeShort(createdAt)}
+          <span>{formatDateTimeShort(createdAt)}</span>
+          {onDelete ? (
+            <button
+              type="button"
+              aria-label={t("app.chat_thread.delete")}
+              title={t("app.chat_thread.delete")}
+              onClick={onDelete}
+              style={{
+                border: 0,
+                background: "transparent",
+                color: "inherit",
+                padding: 2,
+                display: "inline-flex",
+                alignItems: "center",
+                cursor: "pointer",
+                opacity: 0.85,
+              }}
+            >
+              <Trash size={13} />
+            </button>
+          ) : null}
         </div>
       </div>
     </div>

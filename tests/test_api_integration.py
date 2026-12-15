@@ -404,6 +404,83 @@ async def test_chat_pushes_go_to_the_right_side(client, monkeypatch):
     assert pushes[2]["to_owner"] is False and pushes[2]["chat_id"] == str(BUYER)
 
 
+async def test_chat_delete_own_message(client):
+    number = await _mk_order(client, attempt="chat-att-del")
+    qn = urllib.parse.quote(number)
+
+    r = await client.post(f"/api/orders/{qn}/messages",
+                          json={"text": "моё сообщение"}, headers=_hdr(OWNER))
+    owner_msg = await r.json()
+    r = await client.post(f"/api/orders/{qn}/messages",
+                          json={"text": "сообщение покупателя"}, headers=_hdr(BUYER))
+    buyer_msg = await r.json()
+    r = await client.get(f"/api/orders/{qn}/messages", headers=_hdr(OWNER))
+    system_id = (await r.json())["messages"][0]["id"]
+
+    # владелица удаляет своё сообщение
+    r = await client.delete(f"/api/orders/{qn}/messages/{owner_msg['id']}",
+                            headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+    r = await client.get(f"/api/orders/{qn}/messages", headers=_hdr(BUYER))
+    ids = [m["id"] for m in (await r.json())["messages"]]
+    assert owner_msg["id"] not in ids
+
+    # чужое и служебное удалить нельзя
+    r = await client.delete(f"/api/orders/{qn}/messages/{buyer_msg['id']}",
+                            headers=_hdr(OWNER))
+    assert r.status == 403
+    r = await client.delete(f"/api/orders/{qn}/messages/{system_id}",
+                            headers=_hdr(OWNER))
+    assert r.status == 400
+    # покупатель удаляет своё
+    r = await client.delete(f"/api/orders/{qn}/messages/{buyer_msg['id']}",
+                            headers=_hdr(BUYER))
+    assert r.status == 200
+
+
+async def test_tracking_adds_system_message_to_chat(client):
+    number = await _mk_order(client, attempt="chat-att-trk")
+    qn = urllib.parse.quote(number)
+    r = await client.post(f"/api/owner/orders/{qn}/tracking",
+                          json={"tracking": "TRACK-123"}, headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+    r = await client.get(f"/api/orders/{qn}/messages", headers=_hdr(BUYER))
+    msgs = (await r.json())["messages"]
+    track_msgs = [m for m in msgs if m["is_system"] and "TRACK-123" in m["text"]]
+    assert len(track_msgs) == 1
+    # повторное сохранение того же номера не дублирует сообщение
+    await client.post(f"/api/owner/orders/{qn}/tracking",
+                      json={"tracking": "TRACK-123"}, headers=_hdr(OWNER))
+    r = await client.get(f"/api/orders/{qn}/messages", headers=_hdr(BUYER))
+    assert len([m for m in (await r.json())["messages"] if "TRACK-123" in m["text"]]) == 1
+    # смена номера — новое служебное сообщение
+    await client.post(f"/api/owner/orders/{qn}/tracking",
+                      json={"tracking": "TRACK-456"}, headers=_hdr(OWNER))
+    r = await client.get(f"/api/orders/{qn}/messages", headers=_hdr(BUYER))
+    texts = [m["text"] for m in (await r.json())["messages"]]
+    assert any("TRACK-456" in t for t in texts)
+    assert any("TRACK-123" in t for t in texts)
+
+
+async def test_owner_paid_checkbox_persists_and_is_hidden_from_buyer(client):
+    number = await _mk_order(client, attempt="chat-att-paid")
+    qn = urllib.parse.quote(number)
+    r = await client.get(f"/api/owner/orders/{qn}", headers=_hdr(OWNER))
+    order = await r.json()
+    assert order["paid"] is False
+    r = await client.patch(f"/api/owner/orders/{qn}/paid", json={"paid": True},
+                           headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+    r = await client.get(f"/api/owner/orders/{qn}", headers=_hdr(OWNER))
+    assert (await r.json())["paid"] is True
+    # покупатель не видит флаг и не может его менять
+    r = await client.get(f"/api/orders/{qn}/timeline", headers=_hdr(BUYER))
+    assert "paid" not in await r.json()
+    r = await client.patch(f"/api/owner/orders/{qn}/paid", json={"paid": False},
+                           headers=_hdr(BUYER))
+    assert r.status == 403
+
+
 # ---------------- owner stats (регрессия: раньте period=total, repeat=0, clients=new)
 async def _order_as(client, uid: int, *, price: str, attempt: str) -> str:
     """Товар → корзина → checkout от произвольного покупателя; вернуть номер заказа."""

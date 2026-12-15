@@ -704,6 +704,33 @@ async def order_messages_post(request: web.Request) -> web.Response:
     return web.json_response(view)
 
 
+async def order_message_delete(request: web.Request) -> web.Response:
+    """DELETE /api/orders/{number}/messages/{message_id} — удалить своё сообщение.
+
+    Удалять можно только собственные неслужебные сообщения (владелица — свои,
+    покупатель — свои в своём заказе). Служебные карточки/трек-номер не трогаем.
+    """
+    a = await _authenticate(request)
+    number = request.match_info["number"]
+    message_id = _int(request.match_info.get("message_id"))
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        order = await orders_svc.get_order(session, number)
+        if order is None or (a.role != "owner" and order.account_id != a.account.id):
+            return _err(404, "not_found", "Заказ не найден")
+        msg = await chat_repo.get_message(session, message_id) if message_id else None
+        if msg is None or msg.order_id != order.id:
+            return _err(404, "not_found", "Сообщение не найдено")
+        if msg.is_system:
+            return _err(400, "system_message", "Служебное сообщение удалить нельзя")
+        author = "owner" if a.role == "owner" else "buyer"
+        if msg.author != author:
+            return _err(403, "forbidden", "Можно удалить только своё сообщение")
+        await session.delete(msg)
+        await session.flush()
+    return web.json_response({"ok": True})
+
+
 async def order_message_photo(request: web.Request) -> web.Response:
     """POST /api/orders/{number}/messages/photo (multipart: file) — фото в чат.
 
@@ -1339,6 +1366,23 @@ async def owner_order_detail(request: web.Request) -> web.Response:
         return web.json_response(S.owner_order_full(order))
 
 
+async def owner_order_paid(request: web.Request) -> web.Response:
+    """PATCH /api/owner/orders/{number}/paid — отметка «Оплачено» (только владелица)."""
+    await _require_owner(request)
+    number = request.match_info["number"]
+    body = await _json_body(request)
+    paid = bool(body.get("paid"))
+    database = request.app[DB_KEY]
+    async with database.session() as session:
+        order = await orders_svc.get_order(session, number)
+        if order is None:
+            return _err(404, "not_found", "Заказ не найден")
+        order.paid = paid
+        await session.flush()
+    invalidate_all()
+    return web.json_response({"ok": True, "paid": paid})
+
+
 async def owner_order_delete(request: web.Request) -> web.Response:
     """DELETE /api/owner/orders/{number} — удалить заказ полностью (любой статус)."""
     await _require_owner(request)
@@ -1376,13 +1420,30 @@ async def owner_order_tracking(request: web.Request) -> web.Response:
     await _require_owner(request)
     number = request.match_info["number"]
     body = await _json_body(request)
+    new_tracking = str(body.get("tracking") or "").strip()
     database = request.app[DB_KEY]
+    push = None
     async with database.session() as session:
         order = await orders_svc.get_order(session, number)
         if order is None:
             return _err(404, "not_found", "Заказ не найден")
-        await orders_svc.set_tracking(session, order, str(body.get("tracking") or ""))
-        return web.json_response({"ok": True})
+        old_tracking = str((order.delivery or {}).get("tracking") or "").strip()
+        await orders_svc.set_tracking(session, order, new_tracking)
+        # Покупателю в чат — служебное сообщение с трек-номером (только когда
+        # номер действительно появился/изменился, чтобы не дублировать).
+        if new_tracking and new_tracking != old_tracking:
+            await chat_svc.add_tracking_message(session, order, tracking=new_tracking)
+            push = await _chat_push_targets(session, order, author="owner")
+    if push is not None:
+        platform, chat_id = push
+        try:
+            await notify_chat_reply(
+                request.app[DISPATCHER_KEY], platform=platform, chat_id=chat_id,
+                order_number=number, to_owner=False,
+            )
+        except Exception:
+            logger.exception("не удалось отправить пуш о трек-номере %s", number)
+    return web.json_response({"ok": True})
 
 
 async def owner_checklist(request: web.Request) -> web.Response:
@@ -2186,6 +2247,7 @@ def setup_api_routes(app: web.Application) -> None:
     # чат заказа (покупатель видит свой, владелец — любой): GET список + POST сообщение
     add("GET", "/api/orders/{number}/messages", order_messages_get)
     add("POST", "/api/orders/{number}/messages", order_messages_post)
+    add("DELETE", "/api/orders/{number}/messages/{message_id}", order_message_delete)
     # фото в чат: загрузка (initData) и отдача байтов (подписанный токен, <img>)
     add("POST", "/api/orders/{number}/messages/photo", order_message_photo)
     add("GET", "/api/chat/photo/{id}", chat_photo)
@@ -2199,6 +2261,7 @@ def setup_api_routes(app: web.Application) -> None:
     add("POST", "/api/owner/orders/manual", owner_manual_order)
     add("POST", "/api/owner/orders/{number}/status", owner_order_status)
     add("POST", "/api/owner/orders/{number}/tracking", owner_order_tracking)
+    add("PATCH", "/api/owner/orders/{number}/paid", owner_order_paid)
     add("POST", "/api/owner/orders/{number}/payment-details", owner_send_payment_details)
     add("POST", "/api/owner/orders/{number}/checklist/{item_id}", owner_checklist)
     # правка состава заказа (добавить/убрать/изменить количество)
