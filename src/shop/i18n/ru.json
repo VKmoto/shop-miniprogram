@@ -560,5 +560,7 @@
   "app.agents_screen.title": "Ассистенты (агенты)",
   "app.agents_screen.api_docs": "Контракт: /v1/openapi.json · MCP: POST /mcp",
   "app.agents_screen.saved": "Сохранено",
-  "app.agents_screen.bad_limit": "Введите целое число больше нуля"
+  "app.agents_screen.bad_limit": "Введите целое число больше нуля",
+  "billing.warning_3d": "Напоминание: оплата хостинга магазина «{name}» ожидается до {date}. После этой даты магазин будет отключён.",
+  "billing.warning_24h": "Срок оплаты хостинга магазина «{name}» истекает {date}. После этого магазин будет отключён."
 }

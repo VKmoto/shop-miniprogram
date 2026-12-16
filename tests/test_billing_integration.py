@@ -9,6 +9,7 @@ import pytest_asyncio
 from sqlalchemy import select
 
 from shop.control.billing import add_month, add_year, assign_plan, mark_invoice_paid
+from shop.control.billing_worker import BillingWorker
 from shop.control.models import ControlBase, Invoice, Payment, Subscription, Tenant
 from shop.control.registry import create_plan
 from shop.db.session import Database
@@ -95,4 +96,33 @@ async def test_free_and_yearly_modes(db):
         assert invoice is not None
         assert invoice.amount == 10800
         assert invoice.status == "open"
+
+
+async def test_billing_worker_warnings_and_suspension(db, monkeypatch):
+    monkeypatch.setenv("CONTROL_DATABASE_URL", TEST_URL)
+    base = datetime(2026, 12, 16, tzinfo=timezone.utc)
+    async with db.session() as session:
+        tenant = Tenant(slug="linda", name="Linda", subdomain="linda", status="active")
+        session.add(tenant)
+        plan = await create_plan(session, code="start", name="Старт", price_month="1000")
+        await session.flush()
+        await assign_plan(session, tenant, plan, now=base, mode="monthly")
+        invoice = await session.scalar(select(Invoice).where(Invoice.tenant_id == tenant.id))
+        due = invoice.due_at
+        invoice_id = invoice.id
+
+    worker = BillingWorker(runtime=None)
+    result = await worker.tick(now=due - timedelta(days=2))
+    assert result["notices"] == 1 and result["suspended"] == 0
+    async with db.session() as session:
+        assert (await session.get(Invoice, invoice_id)).warning_3d_at is not None
+    result = await worker.tick(now=due - timedelta(hours=12))
+    assert result["notices"] == 1
+    async with db.session() as session:
+        assert (await session.get(Invoice, invoice_id)).warning_24h_at is not None
+    result = await worker.tick(now=due + timedelta(minutes=1))
+    assert result["suspended"] == 1
+    async with db.session() as session:
+        tenant = await session.scalar(select(Tenant).where(Tenant.id == (await session.get(Invoice, invoice_id)).tenant_id))
+        assert tenant.status == "suspended"
 

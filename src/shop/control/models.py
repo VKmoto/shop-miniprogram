@@ -223,6 +223,8 @@ class Invoice(ControlBase):
     issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     due_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     paid_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    warning_3d_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    warning_24h_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     provider: Mapped[Optional[str]] = mapped_column(String(32))
     provider_invoice_id: Mapped[Optional[str]] = mapped_column(String(128))
     description: Mapped[Optional[str]] = mapped_column(Text)
