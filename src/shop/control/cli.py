@@ -120,6 +120,55 @@ async def _migrate_tenants() -> int:
         await legacy.dispose()
 
 
+async def _create_admin(args) -> int:
+    """Создать/обновить администратора панели. Пароль — из ADMIN_PASSWORD или getpass."""
+    import getpass
+    import os
+
+    from sqlalchemy import select
+
+    from shop.control.auth import (
+        generate_totp_secret,
+        hash_password,
+        totp_uri,
+    )
+    from shop.control.crypto import SecretBox
+    from shop.control.models import AdminUser, AuditLog
+    from shop.control.settings import platform_master_key
+
+    login = (args.login or os.getenv("ADMIN_LOGIN") or "admin").strip() or "admin"
+    password = os.getenv("ADMIN_PASSWORD") or ""
+    if not password:
+        password = getpass.getpass("Пароль администратора: ")
+    if len(password) < 8:
+        print("Пароль должен быть не короче 8 символов", file=sys.stderr)
+        return 1
+    secret = (os.getenv("ADMIN_TOTP_SECRET") or "").strip() or generate_totp_secret()
+    database = control_database()
+    try:
+        async with database.session() as session:
+            user = await session.scalar(select(AdminUser).where(AdminUser.login == login))
+            if user is None:
+                user = AdminUser(login=login, password_hash=hash_password(password))
+                session.add(user)
+            else:
+                user.password_hash = hash_password(password)
+            user.totp_secret_enc = SecretBox(platform_master_key()).encrypt(secret)
+            user.is_active = True
+            session.add(AuditLog(
+                actor="cli", action="admin.upsert", target=login,
+                details={"kind": "password+totp"}, ip=None,
+            ))
+            await session.flush()
+    finally:
+        await database.dispose()
+    print(f"admin login: {login}")
+    print(f"TOTP secret: {secret}")
+    print(f"TOTP URI: {totp_uri(login, secret)}")
+    print("Пароль не выводится; он взят из ADMIN_PASSWORD или введён вами.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     parser = argparse.ArgumentParser(prog="shop.control.cli")
@@ -134,6 +183,10 @@ def main(argv: list[str] | None = None) -> int:
         "migrate-tenants",
         help="накатить tenant-миграции на все активные магазины",
     )
+    admin_parser = sub.add_parser(
+        "create-admin", help="создать/обновить администратора панели (пароль из ADMIN_PASSWORD)"
+    )
+    admin_parser.add_argument("--login", default="")
     args = parser.parse_args(argv)
     try:
         if args.command == "migrate":
@@ -144,6 +197,8 @@ def main(argv: list[str] | None = None) -> int:
             return asyncio.run(_list_tenants())
         if args.command == "migrate-tenants":
             return asyncio.run(_migrate_tenants())
+        if args.command == "create-admin":
+            return asyncio.run(_create_admin(args))
     except Exception as exc:  # noqa: BLE001 — CLI отдаёт понятную ошибку и код 1
         print(f"Ошибка: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

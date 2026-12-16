@@ -51,6 +51,21 @@ class AdminUser(ControlBase):
     last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
 
+class AdminSession(ControlBase):
+    """Серверная сессия браузерной панели хостера."""
+
+    __tablename__ = "admin_sessions"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("admin_users.id", ondelete="CASCADE")
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    csrf_token: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class Plan(ControlBase):
     """Тариф: набор функций и лимитов, цена за месяц."""
 

@@ -24,7 +24,7 @@ from shop.control.registry import (
     get_tenant_primary_host,
     list_tenants,
 )
-from shop.control.settings import platform_domain, platform_master_key
+from shop.control.settings import admin_host, platform_domain, platform_master_key
 from shop.control.crypto import SecretBox
 from shop.db.session import Database
 from shop.media.lazy import LazyTGDownload
@@ -293,7 +293,8 @@ class TenantRuntime:
 
     async def _middleware(self, request: web.Request, handler) -> web.StreamResponse:
         # Внутренний healthcheck контейнера ходит на / с Host 127.0.0.1.
-        if request.path == "/":
+        # Панель хостера живёт на отдельном admin-хосте и не является tenant-ом.
+        if request.path == "/" or _normalize_host(request.host) == admin_host():
             return await handler(request)
         match = _SLUG_PATH_RE.match(request.path)
         ctx: Optional[TenantContext]

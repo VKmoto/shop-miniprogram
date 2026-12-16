@@ -53,6 +53,11 @@ async def _timing_middleware(request: web.Request, handler):
 
 
 async def handle_health(request: web.Request) -> web.Response:
+    from shop.control.settings import admin_host
+
+    host = (request.host or "").split(":", 1)[0].strip().lower()
+    if host == admin_host():
+        raise web.HTTPFound("/admin/")
     return web.Response(text="ok")
 
 
@@ -153,6 +158,9 @@ def create_app(dispatcher: Dispatcher | None = None,
 
     setup_agent_routes(app)
     setup_miniapp_routes(app)  # /app — React SPA из web/miniapp/dist (коммитится в repo)
+    from shop.control.panel import setup_panel_routes
+
+    setup_panel_routes(app)
     return app
 
 

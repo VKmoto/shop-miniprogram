@@ -29,3 +29,13 @@ def platform_master_key() -> str:
 def platform_domain() -> str:
     """Базовый домен платформы для поддоменов магазинов."""
     return (os.getenv("PLATFORM_DOMAIN") or "aikeybot.ru").strip().strip(".")
+
+
+def admin_host() -> str:
+    """Домен браузерной панели хостера."""
+    return (os.getenv("PLATFORM_ADMIN_HOST") or "admin.aikeybot.ru").strip().lower()
+
+
+def hooks_host() -> str:
+    """Домен централизованного приёма вебхуков ботов."""
+    return (os.getenv("PLATFORM_HOOKS_HOST") or "hooks.aikeybot.ru").strip().lower()
