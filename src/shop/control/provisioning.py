@@ -20,7 +20,7 @@ import aiohttp
 from sqlalchemy import select
 
 from shop import config
-from shop.control.crypto import SecretBox, SecretBoxError
+from shop.control.crypto import SecretBox
 from shop.control.db import control_database
 from shop.control.models import ProvisioningJob, Tenant, TenantBot
 from shop.control.registry import get_tenant_bots, get_tenant_primary_host
@@ -113,8 +113,6 @@ async def ensure_tenant_database(
                 tenant.db_host = tenant.db_host or host
                 tenant.db_port = tenant.db_port or port
             db_name, db_user = tenant.db_name, tenant.db_user
-            db_host = tenant.db_host or _admin_parts()[0]
-            db_port = int(tenant.db_port or _admin_parts()[1])
     finally:
         await database.dispose()
 

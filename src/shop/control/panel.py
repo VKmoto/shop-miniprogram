@@ -9,14 +9,13 @@ from __future__ import annotations
 import html
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
 from urllib.parse import quote
 
 from aiohttp import web
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 
 from shop.control.auth import (
-    hash_password,
     new_csrf_token,
     new_session_token,
     token_hash,
@@ -30,6 +29,8 @@ from shop.control.models import (
     AdminSession,
     AdminUser,
     AuditLog,
+    BackupRun,
+    ControlOutbox,
     Invoice,
     Plan,
     ProvisioningJob,
@@ -47,7 +48,9 @@ from shop.control.registry import (
     list_tenants,
     validate_slug,
 )
+from shop.control.provisioning import build_tenant_db_url
 from shop.control.settings import admin_host, platform_domain, platform_master_key
+from shop.db.session import Database
 
 COOKIE = "shop_admin_session"
 SESSION_TTL_S = 12 * 3600
@@ -311,6 +314,7 @@ def _dashboard_html(rows: list[dict[str, Any]], csrf: str, notice: str = "", err
                 actions.append(("retry", "Повторить provisioning", ""))
             action_html = (
                 f"<a href=\"/admin/tenants/{_e(t.slug)}/billing\">Биллинг</a> "
+                f"<a href=\"/admin/tenants/{_e(t.slug)}/health\">Состояние</a> "
             )
             for action, label, cls in actions:
                 action_html += (
@@ -344,7 +348,7 @@ async def dashboard(request: web.Request) -> web.Response:
     return _html("Магазины", _dashboard_html(rows, session.csrf_token, notice, error), csrf=session.csrf_token)
 
 
-async def _require_admin(request: web.Request, *, require_csrf: bool = False) -> tuple[AdminUser, AdminSession, dict]:
+async def _require_admin(request: web.Request, *, require_csrf: bool = False) -> tuple[AdminUser, AdminSession, Mapping[str, Any]]:
     _admin_only(request)
     current = await _session_for(request)
     if current is None:
@@ -366,7 +370,6 @@ async def create_tenant_handler(request: web.Request) -> web.Response:
     user, session, form = await _require_admin(request, require_csrf=True)
     slug_raw = str(form.get("slug") or "")
     name = str(form.get("name") or "").strip()
-    error = ""
     bots: list[BotSpec] = []
     try:
         slug = validate_slug(slug_raw)
@@ -536,7 +539,7 @@ async def create_plan_handler(request: web.Request) -> web.Response:
         database = control_database()
         try:
             async with database.session() as db_session:
-                plan = await create_plan(
+                await create_plan(
                     db_session, code=code, name=name, price_month=price,
                     features={"agent_api": bool(form.get("agent_api"))},
                 )
@@ -544,7 +547,6 @@ async def create_plan_handler(request: web.Request) -> web.Response:
                     actor=user.login, action="plan.create", target=code,
                     ip=request.remote, details={"price": str(price)},
                 ))
-                plan_id = plan.id
         finally:
             await database.dispose()
     except Exception as exc:  # noqa: BLE001
@@ -597,7 +599,7 @@ async def tenant_billing_page(request: web.Request) -> web.Response:
                     f"{_e(p.name)} — {_e(p.price_month)} {_e(p.currency)}/мес</option>"
                     for p in plans
                 )
-                selected = f"<option value=\"\">— выбрать тариф —</option>" if subscription is None else ""
+                selected = "<option value=\"\">— выбрать тариф —</option>" if subscription is None else ""
                 current_mode = tenant.billing_mode or "free"
                 radios = "".join(
                     "<label style=\"font-weight:400;display:inline-block;margin-right:14px\">"
@@ -690,6 +692,113 @@ async def mark_invoice_paid_handler(request: web.Request) -> web.Response:
     return _redirect(f"/admin/tenants/{slug}/billing?notice=" + quote("Оплата отмечена"))
 
 
+async def tenant_health_page(request: web.Request) -> web.Response:
+    _admin_only(request)
+    current = await _session_for(request)
+    if current is None:
+        return _redirect("/admin/login")
+    _user, admin_session = current
+    slug = str(request.match_info.get("slug") or "")
+    database = control_database()
+    try:
+        async with database.session() as db_session:
+            tenant = await get_tenant_by_slug(db_session, slug)
+            if tenant is None:
+                raise web.HTTPNotFound(text="tenant not found")
+            bots = await get_tenant_bots(db_session, tenant.id)
+            subscription = await db_session.scalar(
+                select(Subscription).where(Subscription.tenant_id == tenant.id).order_by(Subscription.id.desc())
+            )
+            plan = await db_session.get(Plan, subscription.plan_id) if subscription and subscription.plan_id else None
+            backups = list((await db_session.scalars(
+                select(BackupRun).where(BackupRun.tenant_id == tenant.id).order_by(BackupRun.id.desc()).limit(8)
+            )).all())
+            control_events = list((await db_session.scalars(
+                select(ControlOutbox).where(ControlOutbox.tenant_id == tenant.id)
+                .order_by(ControlOutbox.id.desc()).limit(8)
+            )).all())
+            tenant_db_error = ""
+            migration = "—"
+            outbox_counts: list[tuple[str, int]] = []
+            webhook_inbox_count: Any = "—"
+            if tenant.db_name and tenant.db_user and tenant.db_password_enc:
+                try:
+                    password = SecretBox(platform_master_key()).decrypt(tenant.db_password_enc)
+                    url = build_tenant_db_url(
+                        tenant.db_host or "postgres", int(tenant.db_port or 5432),
+                        tenant.db_name, tenant.db_user, password,
+                    )
+                    tenant_database = Database(url)
+                    try:
+                        async with tenant_database._engine.connect() as conn:
+                            migration = str((await conn.execute(text("SELECT version_num FROM alembic_version"))).scalar_one_or_none() or "—")
+                            outbox_counts = [
+                                (str(row[0]), int(row[1]))
+                                for row in (await conn.execute(text(
+                                    "SELECT status, count(*) FROM outbox_events GROUP BY status ORDER BY status"
+                                ))).all()
+                            ]
+                            webhook_inbox_count = (await conn.execute(text("SELECT count(*) FROM webhook_inbox"))).scalar_one()
+                    finally:
+                        await tenant_database.dispose()
+                except Exception as exc:  # noqa: BLE001
+                    tenant_db_error = type(exc).__name__
+            parts = [
+                f"<p><a href=\"/admin/\">← Магазины</a> · "
+                f"<a href=\"/admin/tenants/{_e(slug)}/billing\">Биллинг</a></p>",
+                f"<h1>Состояние: {_e(tenant.name)}</h1>",
+                f"<p class=\"muted\">{_e(tenant.slug)} · <span class=\"pill\">{_e(tenant.status)}</span></p>",
+            ]
+            if subscription is not None:
+                parts.append(
+                    "<div class=\"card\"><b>Подписка:</b> "
+                    f"{_e(plan.name if plan else '—')} · {_e(subscription.status)} · "
+                    f"режим {_e(tenant.billing_mode or 'free')} · до {_e(_fmt_dt(subscription.period_end))}</div>"
+                )
+            parts.append("<h2>Боты и вебхуки</h2><table><thead><tr><th>Платформа</th><th>Бот</th><th>Bot ID</th><th>Вебхук</th></tr></thead><tbody>")
+            for bot in bots:
+                parts.append(
+                    f"<tr><td>{_e(bot.platform)}</td><td>{_e(bot.bot_username or '—')}</td>"
+                    f"<td>{_e(bot.bot_id or '—')}</td><td><span class=\"pill\">{_e(bot.webhook_status or '—')}</span></td></tr>"
+                )
+            if not bots:
+                parts.append("<tr><td colspan=\"4\" class=\"muted\">Ботов нет.</td></tr>")
+            parts.append("</tbody></table>")
+            parts.append(
+                "<h2>База и очередь</h2><div class=\"card\">"
+                f"<div>База: <code>{_e(tenant.db_name or '—')}</code> · миграция: <b>{_e(migration)}</b></div>"
+                f"<div>Входящие вебхуки: <b>{_e(webhook_inbox_count)}</b></div>"
+                f"<div>Outbox tenant DB: {_e(', '.join(f'{k}: {v}' for k, v in outbox_counts) or '—')}</div>"
+                + (f"<div class=\"error\">Не удалось прочитать tenant DB: {_e(tenant_db_error)}</div>" if tenant_db_error else "")
+                + "</div>"
+            )
+            parts.append("<h2>Control outbox</h2><table><thead><tr><th>ID</th><th>Событие</th><th>Статус</th><th>Попытки</th><th>Ошибка</th></tr></thead><tbody>")
+            for event in control_events:
+                parts.append(
+                    f"<tr><td>{_e(event.id)}</td><td>{_e(event.event_type)}</td>"
+                    f"<td><span class=\"pill\">{_e(event.status)}</span></td><td>{_e(event.attempts)}</td>"
+                    f"<td>{_e(str(event.last_error or '')[:200])}</td></tr>"
+                )
+            if not control_events:
+                parts.append("<tr><td colspan=\"5\" class=\"muted\">Событий нет.</td></tr>")
+            parts.append("</tbody></table>")
+            parts.append("<h2>Бэкапы</h2><table><thead><tr><th>ID</th><th>Статус</th><th>Размер</th><th>Начало</th><th>Путь / ошибка</th></tr></thead><tbody>")
+            for run in backups:
+                detail = run.path if run.status == "success" else (run.error or "")
+                parts.append(
+                    f"<tr><td>{_e(run.id)}</td><td><span class=\"pill\">{_e(run.status)}</span></td>"
+                    f"<td>{_e(run.size_bytes or '—')}</td><td>{_e(_fmt_dt(run.started_at))}</td>"
+                    f"<td>{_e(str(detail)[:200])}</td></tr>"
+                )
+            if not backups:
+                parts.append("<tr><td colspan=\"5\" class=\"muted\">Бэкапов пока нет.</td></tr>")
+            parts.append("</tbody></table>")
+            html_body = "".join(parts)
+    finally:
+        await database.dispose()
+    return _html("Состояние", html_body, csrf=admin_session.csrf_token)
+
+
 def setup_panel_routes(app: web.Application) -> None:
     app.router.add_get("/admin", dashboard)
     app.router.add_get("/admin/", dashboard)
@@ -703,3 +812,4 @@ def setup_panel_routes(app: web.Application) -> None:
     app.router.add_get("/admin/tenants/{slug}/billing", tenant_billing_page)
     app.router.add_post("/admin/tenants/{slug}/billing/assign", assign_plan_handler)
     app.router.add_post("/admin/invoices/{id}/paid", mark_invoice_paid_handler)
+    app.router.add_get("/admin/tenants/{slug}/health", tenant_health_page)
