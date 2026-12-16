@@ -365,6 +365,7 @@ class ProvisioningWorker:
                 actor="worker", action="tenant.provisioned", tenant_id=tenant_id,
                 target=tenant_slug, details={"host": primary_host}, ip=None,
             ))
+            await session.commit()
         finally:
             await database.dispose()
 
