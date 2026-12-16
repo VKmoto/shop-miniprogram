@@ -14,7 +14,11 @@ from __future__ import annotations
 import hashlib
 import hmac
 
-from shop import config
+from shop.tenant_runtime import (
+    max_bot_token,
+    telegram_bot_token,
+    webhook_secret as active_webhook_secret,
+)
 
 
 def _signing_key() -> bytes:
@@ -23,7 +27,7 @@ def _signing_key() -> bytes:
     В проде всегда есть хотя бы TELEGRAM_BOT_TOKEN или MAX_BOT_TOKEN. Откат на
     WEBHOOK_SECRET, затем на константу — только чтобы не падать на стенде.
     """
-    for cand in (config.TELEGRAM_BOT_TOKEN, config.MAX_BOT_TOKEN, config.WEBHOOK_SECRET):
+    for cand in (telegram_bot_token(), max_bot_token(), active_webhook_secret()):
         if cand:
             return str(cand).encode("utf-8")
     return b"shop-miniprogram-chat-photo"

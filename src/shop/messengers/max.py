@@ -13,7 +13,7 @@ import json
 import logging
 from typing import Optional
 
-from shop.config import MAX_BOT_TOKEN, MAX_OWNER_ID
+from shop.tenant_runtime import max_bot_token, max_owner_id
 from shop.messengers.base import (
     ButtonSpec,
     MediaRef,
@@ -149,7 +149,7 @@ def normalize_max_update(raw: dict) -> Optional[NormalizedUpdate]:
         return NormalizedUpdate(
             kind="message", platform="max", chat_id=chat_ref, user_id=user_id,
             text=text, message_id=str(body.get("mid") or ""),
-            is_owner=bool(user_id) and user_id == str(MAX_OWNER_ID),
+            is_owner=bool(user_id) and user_id == str(max_owner_id()),
         )
     if ev == "message_callback":
         cb = raw.get("callback", {}) or {}
@@ -176,7 +176,7 @@ def normalize_max_update(raw: dict) -> Optional[NormalizedUpdate]:
             chat_id=chat_id, user_id=user_id,
             data=data, callback_id=str(cb.get("callback_id") or ""),
             message_id=str(msg.get("body", {}).get("mid") or ""),
-            is_owner=bool(user_id) and user_id == str(MAX_OWNER_ID),
+            is_owner=bool(user_id) and user_id == str(max_owner_id()),
         )
     if ev in ("bot_started", "bot_added"):
         # Формат из документации: {"update_type":"bot_started","timestamp":…,
@@ -195,7 +195,7 @@ def normalize_max_update(raw: dict) -> Optional[NormalizedUpdate]:
         return NormalizedUpdate(
             kind="started", platform="max",
             chat_id=chat_ref, user_id=user_id,
-            is_owner=bool(user_id) and user_id == str(MAX_OWNER_ID),
+            is_owner=bool(user_id) and user_id == str(max_owner_id()),
         )
     return None
 
@@ -211,8 +211,8 @@ class MaxAdapter:
         except (TypeError, ValueError):
             return 0
 
-    def __init__(self) -> None:
-        self.client = MaxAPI(MAX_BOT_TOKEN)
+    def __init__(self, token: Optional[str] = None) -> None:
+        self.client = MaxAPI(token or max_bot_token())
 
     async def close(self) -> None:
         await self.client.close()

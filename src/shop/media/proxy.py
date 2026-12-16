@@ -28,30 +28,43 @@ from typing import Any, Callable, Optional, Sequence, Union
 
 from shop.db import catalog_repo
 from shop.media.limits import detect_content_type
+from shop.tenant_runtime import tenant_cache_key
 
 logger = logging.getLogger("shop.media.proxy")
+
+
+def _media_key(media_id: int) -> str:
+    return tenant_cache_key(f"media:{media_id}")
+
+
+def _url_key(media_id: int, platform: str, kind: str) -> str:
+    return tenant_cache_key(f"url:{media_id}:{platform}:{kind}")
+
+
+def _chat_key(message_id: int) -> str:
+    return tenant_cache_key(f"chat:{message_id}")
 
 # Кэш скачанных TG-байт: media_id -> (истёк_в, data, content_type).
 # TTL короткий: файл по file_id неизменен, но держать 10 МБ × N в памяти
 # подолгу не стоит; 5 минут сглаживают «карusel» одного товара.
 _TG_CACHE_TTL_S = 300.0
 _TG_CACHE_MAX = 64
-_tg_cache: dict[int, tuple[float, bytes, str]] = {}
+_tg_cache: dict[str, tuple[float, bytes, str]] = {}
 
 # Строки, для которых уже пытались создать сообщение-носитель (не чаще раза
 # за процесс: иначе каждый показ фото спамил бы чат владелицы).
-_heal_attempted: set[int] = set()
+_heal_attempted: set[str] = set()
 
 # mid, которые мы восстановили в этом процессе. Даже если запись в БД не дойдёт,
 # следующий показ того же видео в этом контейнере найдёт сообщение-носитель.
-_mid_cache: dict[int, str] = {}
+_mid_cache: dict[str, str] = {}
 # Видео-токены, найденные в сообщениях (они отличаются от токена /uploads).
-_video_token_cache: dict[int, str] = {}
+_video_token_cache: dict[str, str] = {}
 # Ссылки MAX, полученные за последние ~1.5 минуты: каждое обращение к API стоит
 # около секунды, а у товара бывает 5-10 фото — без кэша карточка открывалась
 # секундами. Ссылки короткоживущие, поэтому TTL небольшой.
 _URL_CACHE_TTL_S = 90.0
-_url_cache: dict[tuple[int, str, str], tuple[float, str]] = {}
+_url_cache: dict[str, tuple[float, str]] = {}
 
 # Глобальные ограничители параллельности (на процесс):
 #  - видеопотоки: каждый занимает полосу и задачу, 3 — компромисс для 4-5 человек;
@@ -123,7 +136,7 @@ def _cache_url(media_id: int, platform: str, kind: str, url: str) -> None:
     """Запомнить ссылку MAX на ~1.5 минуты (у неё есть свой срок жизни)."""
     if len(_url_cache) > 512:
         _url_cache.clear()
-    _url_cache[(media_id, platform, kind)] = (time.monotonic() + _URL_CACHE_TTL_S, url)
+    _url_cache[_url_key(media_id, platform, kind)] = (time.monotonic() + _URL_CACHE_TTL_S, url)
 
 
 def clear_cache() -> None:
@@ -543,6 +556,13 @@ def _deps_from_app(app_or_deps: Any) -> MediaDeps:
     get = getattr(app_or_deps, "get", None)
     if callable(get):
         try:
+            router = get("media_deps_router", None)
+        except TypeError:
+            router = None
+        current = getattr(router, "current", None)
+        if callable(current):
+            return current()
+        try:
             deps = get("media_deps", None)
         except TypeError:   # aiohttp ругается на строковый ключ рядом с AppKey
             deps = None
@@ -569,9 +589,10 @@ async def _heal_max_mid(deps: "MediaDeps", media_id: int, token: str) -> Optiona
     Пробуем один раз на строку за процесс: если MAX не дал mid, второй заход
     только засорит чат владелицы.
     """
-    if media_id in _heal_attempted:
+    heal_key = _media_key(media_id)
+    if heal_key in _heal_attempted:
         return None
-    _heal_attempted.add(media_id)
+    _heal_attempted.add(heal_key)
     sender = getattr(deps.max_client, "send_photo_message", None)
     if not callable(sender):
         return None
@@ -607,9 +628,10 @@ async def _heal_max_video_mid(
     загруженных до появления этого пути): по mid прокси найдёт ссылку через
     GET /messages, как у фото. Одна попытка на строку за процесс.
     """
-    if media_id in _heal_attempted:
+    heal_key = _media_key(media_id)
+    if heal_key in _heal_attempted:
         return None
-    _heal_attempted.add(media_id)
+    _heal_attempted.add(heal_key)
     sender = getattr(deps.max_client, "send_video_message", None)
     if not callable(sender):
         return None
@@ -636,9 +658,9 @@ async def _heal_max_video_mid(
                 messenger_mid=mid,
                 max_token=video_token or None,
             )
-        _mid_cache[media_id] = mid
+        _mid_cache[_media_key(media_id)] = mid
         if video_token:
-            _video_token_cache[media_id] = video_token
+            _video_token_cache[_media_key(media_id)] = video_token
         logger.info(
             "медиа %s: сообщение-носитель создано (mid=%s, видео-токен=%s, запись=%s)",
             media_id, mid, "да" if video_token else "нет", saved,
@@ -763,8 +785,9 @@ async def fetch_media_bytes(
         # Видео в кэш не кладём: 50 МБ × несколько роликов — это память,
         # которой на хостинге мало. Фото кэшируем как раньше.
         cacheable = deps.use_cache and getattr(media, "kind", "photo") != "video"
+        cache_key = _media_key(media_id)
         if cacheable:
-            hit = _tg_cache.get(media_id)
+            hit = _tg_cache.get(cache_key)
             if hit and hit[0] > time.monotonic():
                 return hit[1], hit[2]
         if deps.tg_bot is None:
@@ -786,27 +809,27 @@ async def fetch_media_bytes(
         if cacheable:
             if len(_tg_cache) >= _TG_CACHE_MAX:
                 _tg_cache.clear()
-            _tg_cache[media_id] = (time.monotonic() + _TG_CACHE_TTL_S, data, content_type)
+            _tg_cache[cache_key] = (time.monotonic() + _TG_CACHE_TTL_S, data, content_type)
         return data, content_type
 
     # 3) MAX: только редирект на свежую ссылку (она протухает — кэш вреден).
     if mode == "max_token":
         kind_now = getattr(media, "kind", "photo")
-        cache_key = (media_id, platform, kind_now)
-        cached_hit = _url_cache.get(cache_key)
+        url_key = _url_key(media_id, platform, kind_now)
+        cached_hit = _url_cache.get(url_key)
         if cached_hit and cached_hit[0] > time.monotonic():
             url_cached = cached_hit[1]
             if kind_now == "video":
                 return StreamInfo(url=url_cached)
             return RedirectInfo(url=url_cached)
-        token = _video_token_cache.get(media_id) or plan["token"]
+        token = _video_token_cache.get(_media_key(media_id)) or plan["token"]
         if deps.max_client is None:
             return None
         # Фото ищется через GET /messages по message_id сообщения-носителя
         # (messenger_mid из БД). Видео — через GET /videos/{token}. Порядок
         # внутри fetch_max_url: сначала messages, потом videos (на фото-токен
         # /videos отвечает 400 «Invalid video token»).
-        mid = getattr(media, "messenger_mid", None) or _mid_cache.get(media_id)
+        mid = getattr(media, "messenger_mid", None) or _mid_cache.get(_media_key(media_id))
         kind = getattr(media, "kind", "photo")
         if not mid and kind == "photo":
             mid = await _heal_max_mid(deps, media_id, token)
@@ -907,7 +930,9 @@ async def direct_max_photo_urls(
     rows = []
     async with deps.database.session() as session:
         for mid in ids:
-            hit = _url_cache.get((mid, "telegram", "photo")) or _url_cache.get((mid, "max", "photo"))
+            hit = _url_cache.get(_url_key(mid, "telegram", "photo")) or _url_cache.get(
+                _url_key(mid, "max", "photo")
+            )
             if hit and hit[0] > now:
                 out[mid] = hit[1]
                 continue
@@ -1013,7 +1038,7 @@ async def apply_direct_max_photos(
 # ------------------------------------------------------------------ фото в чате
 # Отдельный кэш: ключ — id сообщения чата, а не id строки ProductMedia (у фото
 # чата нет своей таблицы, идентификатор лежит прямо в OrderMessage).
-_chat_photo_cache: dict[int, tuple[float, bytes, str]] = {}
+_chat_photo_cache: dict[str, tuple[float, bytes, str]] = {}
 
 
 def clear_chat_photo_cache() -> None:
@@ -1039,7 +1064,8 @@ async def fetch_chat_photo(
 
     if mode == "tg_file":
         file_id = plan["file_id"]
-        hit = _chat_photo_cache.get(message_id)
+        chat_key = _chat_key(message_id)
+        hit = _chat_photo_cache.get(chat_key)
         if hit and hit[0] > time.monotonic():
             return hit[1], hit[2]
         if deps.tg_bot is None:
@@ -1053,7 +1079,7 @@ async def fetch_chat_photo(
         content_type = detect_content_type(data)
         if len(_chat_photo_cache) >= _TG_CACHE_MAX:
             _chat_photo_cache.clear()
-        _chat_photo_cache[message_id] = (time.monotonic() + _TG_CACHE_TTL_S, data, content_type)
+        _chat_photo_cache[chat_key] = (time.monotonic() + _TG_CACHE_TTL_S, data, content_type)
         return data, content_type
 
     if mode == "max_token":

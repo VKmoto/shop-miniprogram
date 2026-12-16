@@ -30,7 +30,12 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from shop.config import TELEGRAM_BOT_TOKEN, TELEGRAM_OWNER_ID, TELEGRAM_PROXY, WEBHOOK_URL
+from shop.config import TELEGRAM_PROXY
+from shop.tenant_runtime import (
+    telegram_bot_token,
+    telegram_owner_id,
+    webhook_url as active_webhook_url,
+)
 
 logger = logging.getLogger("shop.tg")
 from shop.messengers.base import (
@@ -42,8 +47,9 @@ from shop.messengers.base import (
 )
 
 
-def _markup(rows: list[list[ButtonSpec]]) -> InlineKeyboardMarkup:
+def _markup(rows: list[list[ButtonSpec]], webhook_url: Optional[str] = None) -> InlineKeyboardMarkup:
     validate_rows(rows)
+    base = (webhook_url or active_webhook_url()).rstrip("/")
     kb_rows: list[list[InlineKeyboardButton]] = []
     for row in rows:
         line: list[InlineKeyboardButton] = []
@@ -53,7 +59,7 @@ def _markup(rows: list[list[ButtonSpec]]) -> InlineKeyboardMarkup:
             elif b.kind == "link":
                 line.append(InlineKeyboardButton(text=b.text, url=b.url))
             elif b.kind == "web_app":
-                url = b.url or f"{WEBHOOK_URL.rstrip('/')}/app/{b.app_path.lstrip('/')}"
+                url = b.url or f"{base}/app/{b.app_path.lstrip('/')}"
                 line.append(InlineKeyboardButton(text=b.text, web_app=WebAppInfo(url=url)))
             elif b.kind == "request_contact":
                 line.append(InlineKeyboardButton(text=b.text, request_contact=True))
@@ -69,9 +75,10 @@ def _markup(rows: list[list[ButtonSpec]]) -> InlineKeyboardMarkup:
 class TelegramAdapter:
     platform = "telegram"
 
-    def __init__(self) -> None:
+    def __init__(self, token: Optional[str] = None, webhook_url: Optional[str] = None) -> None:
         session = AiohttpSession(proxy=TELEGRAM_PROXY) if TELEGRAM_PROXY else None
-        self.bot = Bot(token=TELEGRAM_BOT_TOKEN, session=session)
+        self._webhook_url = (webhook_url or active_webhook_url()).rstrip("/")
+        self.bot = Bot(token=token or telegram_bot_token(), session=session)
 
     async def close(self) -> None:
         await self.bot.session.close()
@@ -81,7 +88,7 @@ class TelegramAdapter:
                         buttons: Optional[list[list[ButtonSpec]]] = None) -> str:
         msg = await self.bot.send_message(
             chat_id=int(chat_id), text=text,
-            reply_markup=_markup(buttons) if buttons else None,
+            reply_markup=_markup(buttons, self._webhook_url) if buttons else None,
             link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
         return str(msg.message_id)
@@ -91,7 +98,7 @@ class TelegramAdapter:
         try:
             await self.bot.edit_message_text(
                 chat_id=int(chat_id), message_id=int(message_id), text=text,
-                reply_markup=_markup(buttons) if buttons else None,
+                reply_markup=_markup(buttons, self._webhook_url) if buttons else None,
             )
             return True
         except TelegramAPIError as exc:
@@ -102,7 +109,7 @@ class TelegramAdapter:
 
     async def send_media(self, chat_id: str, media: MediaRef, caption: str = "",
                          buttons: Optional[list[list[ButtonSpec]]] = None) -> str:
-        kb = _markup(buttons) if buttons else None
+        kb = _markup(buttons, self._webhook_url) if buttons else None
         if media.kind == "photo" and media.tg_file_id:
             msg = await self.bot.send_photo(int(chat_id), photo=media.tg_file_id,
                                             caption=caption or None, reply_markup=kb)
@@ -207,7 +214,7 @@ class TelegramAdapter:
 
 def normalize_telegram_update(raw: dict) -> Optional[NormalizedUpdate]:
     """Update Telegram → NormalizedUpdate. Чистая функция (без сети и self)."""
-    owner = str(TELEGRAM_OWNER_ID)
+    owner = str(telegram_owner_id())
     if "message" in raw and raw["message"]:
         m = raw["message"]
         user = m.get("from") or {}

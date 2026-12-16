@@ -21,6 +21,13 @@ from shop.api.handlers import DB_KEY, _json_body, _load_product_media
 from shop.db import catalog_repo
 from shop.db.models import ApiAgent
 from shop.services import agents as agents_svc
+from shop.tenant_runtime import (
+    feature_enabled,
+    max_bot_token,
+    max_owner_id,
+    telegram_bot_token,
+    telegram_owner_id,
+)
 
 ACCESS_ERRORS = {
     "unauthorized": (401, "unauthorized", "Нужен токен агента"),
@@ -51,6 +58,8 @@ def _money(value: Any) -> dict[str, Any]:
 
 
 async def _auth(request: web.Request) -> tuple[Any, web.Response | None]:
+    if not feature_enabled("agent_api"):
+        return None, _err(403, "feature_disabled", "Агентский API выключен для магазина")
     header = request.headers.get("Authorization", "")
     token = header[7:].strip() if header.lower().startswith("bearer ") else ""
     database = request.app[DB_KEY]
@@ -610,9 +619,9 @@ async def v1_order_create(request: web.Request) -> web.Response:
             from shop.bot.notify import notify_owner
 
             owner_platform = ""
-            if config.TELEGRAM_BOT_TOKEN and config.TELEGRAM_OWNER_ID:
+            if telegram_bot_token() and telegram_owner_id():
                 owner_platform = "telegram"
-            elif config.MAX_BOT_TOKEN and config.MAX_OWNER_ID:
+            elif max_bot_token() and max_owner_id():
                 owner_platform = "max"
             if owner_platform:
                 await notify_owner(

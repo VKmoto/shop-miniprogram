@@ -13,13 +13,13 @@ import json
 import time
 from typing import Any, Optional
 
-from shop import config
+from shop.tenant_runtime import webhook_secret as active_webhook_secret
 
 DRAFT_TTL_S = 30 * 60
 
 
 def _key() -> bytes:
-    secret = config.WEBHOOK_SECRET or "agent-draft-dev-key"
+    secret = active_webhook_secret() or "agent-draft-dev-key"
     return hashlib.sha256(f"agent-draft:{secret}".encode("utf-8")).digest()
 
 

@@ -22,6 +22,12 @@ from typing import Any, Callable, Optional, Sequence
 
 from shop.db import catalog_repo, media_repo
 from shop.media.limits import validate_photo, validate_video
+from shop.tenant_runtime import (
+    max_bot_token,
+    max_owner_id,
+    telegram_bot_token,
+    telegram_owner_id,
+)
 
 logger = logging.getLogger("shop.media.upload")
 
@@ -267,9 +273,7 @@ async def mirror_photo_to_max(
     adapter = None
     try:
         if client is None:
-            from shop import config
-
-            if not config.MAX_BOT_TOKEN:
+            if not max_bot_token():
                 return None
             from shop.messengers.max import MaxAdapter
 
@@ -642,12 +646,10 @@ def _enabled_promo_platforms() -> list[str]:
 
     Тот же критерий включённости, что в services.promo._platform_enabled.
     """
-    from shop import config
-
     out: list[str] = []
-    if config.TELEGRAM_BOT_TOKEN and config.TELEGRAM_OWNER_ID:
+    if telegram_bot_token() and telegram_owner_id():
         out.append("telegram")
-    if config.MAX_BOT_TOKEN and config.MAX_OWNER_ID:
+    if max_bot_token() and max_owner_id():
         out.append("max")
     return out
 

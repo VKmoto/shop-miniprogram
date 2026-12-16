@@ -231,3 +231,13 @@ async def get_tenant_bots(session: AsyncSession, tenant_id) -> list[TenantBot]:
         select(TenantBot).where(TenantBot.tenant_id == tenant_id).order_by(TenantBot.platform)
     )
     return list(result)
+
+
+async def get_tenant_primary_host(session: AsyncSession, tenant_id) -> Optional[str]:
+    domain = await session.scalar(
+        select(TenantDomain).where(
+            TenantDomain.tenant_id == tenant_id,
+            TenantDomain.is_primary.is_(True),
+        )
+    )
+    return domain.hostname if domain is not None else None

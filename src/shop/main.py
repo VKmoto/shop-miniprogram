@@ -25,6 +25,7 @@ from shop.db.session import Database
 from shop.media.lazy import LazyTGDownload
 from shop.media.limits import MAX_REQUEST_BODY_BYTES
 from shop.media.proxy import MediaDeps
+from shop.tenant_runtime import TENANT_RUNTIME_KEY, TenantDatabaseRouter
 
 logger = config.logger
 
@@ -62,29 +63,61 @@ def create_app(dispatcher: Dispatcher | None = None,
     from shop.kit.i18n import set_locale
     set_locale(config.LOCALE)
 
+    legacy_db = database or Database()
+
+    # Мультитенантный рантайм включается флагом (этап 7). Пока флаг выключен,
+    # ни middleware, ни tenant-диспетчеры не создаются.
+    runtime = None
+    if config.MULTITENANT_RUNTIME_ENABLED:
+        from shop.control.runtime import TenantRuntime
+
+        runtime = TenantRuntime(legacy_db, legacy_slug=config.SHOP_LEGACY_SLUG)
+
+    middlewares = [_timing_middleware]
+    if runtime is not None:
+        middlewares.append(runtime.middleware)
+    middlewares.append(api_middleware_errorhandler_factory())
+
     # client_max_size — потолок multipart-тела загрузки (видео до 50 МБ); без него
     # aiohttp обрезает тело на 1 МиБ, и крупные файлы падали бы раньше валидатора.
     app = web.Application(
-        middlewares=[_timing_middleware, api_middleware_errorhandler_factory()],
+        middlewares=middlewares,
         client_max_size=MAX_REQUEST_BODY_BYTES,
     )
     app.router.add_get("/", handle_health)
-    app[DISPATCHER_KEY] = dispatcher or Dispatcher()
-    app[DB_KEY] = database or Database()
+    legacy_dispatcher = dispatcher or Dispatcher()
+    app["legacy_dispatcher"] = legacy_dispatcher
+    if runtime is not None:
+        from shop.control.runtime import TenantDispatcherRouter
+
+        app[DISPATCHER_KEY] = TenantDispatcherRouter(runtime, legacy_dispatcher)
+    else:
+        app[DISPATCHER_KEY] = legacy_dispatcher
+    app[DB_KEY] = TenantDatabaseRouter(legacy_db) if runtime is not None else legacy_db
+    if runtime is not None:
+        app[TENANT_RUNTIME_KEY] = runtime
     # Общая исходящая HTTP-сессия для подбора ПВЗ (shop.services.delivery):
     # лениво создаётся в обработчике _get_http_session при первом запросе —
     # так TestClient получает сессию в своём loop, а прод переиспользует соединения.
     app[HTTP_KEY] = None
     # Прокси /media: ленивые сетевые клиенты (поднимаются при первом запросе),
     # MAX-клиент общий с адаптером через MaxAPI (свой токен).
-    lazy_tg = LazyTGDownload()
-    app[MEDIA_DEPS_KEY] = MediaDeps(database=app[DB_KEY], tg_bot=lazy_tg,
-                                    max_client=None)
+    legacy_lazy_tg = LazyTGDownload()
+    legacy_deps = MediaDeps(database=legacy_db, tg_bot=legacy_lazy_tg, max_client=None)
+    app["legacy_media_deps"] = legacy_deps
+    if runtime is not None:
+        from shop.control.runtime import MediaDepsRouter
+
+        media_router = MediaDepsRouter(runtime, legacy_deps)
+        app[MEDIA_DEPS_KEY] = media_router
+        app["media_deps_router"] = media_router
+    else:
+        app[MEDIA_DEPS_KEY] = legacy_deps
 
     async def _on_startup(_app):
         from shop.messengers.max_client import MaxAPI
         if config.MAX_BOT_TOKEN:
-            _app[MEDIA_DEPS_KEY].max_client = MaxAPI(config.MAX_BOT_TOKEN)
+            _app["legacy_media_deps"].max_client = MaxAPI(config.MAX_BOT_TOKEN)
 
     async def _on_shutdown(_app):
         # отменяем фоновое досоздание постеров, если ещё идёт
@@ -94,10 +127,13 @@ def create_app(dispatcher: Dispatcher | None = None,
         max_photos_task = _app.get("max_photos_task")
         if max_photos_task is not None and not max_photos_task.done():
             max_photos_task.cancel()
+        if runtime is not None:
+            await runtime.close()
         # dispatcher.stop() синхронный (джойнит потоки воркеров) — не await!
         _app[DISPATCHER_KEY].stop()
-        await lazy_tg.close()
-        mc = _app[MEDIA_DEPS_KEY].max_client
+        legacy = _app["legacy_media_deps"]
+        await legacy.tg_bot.close()
+        mc = legacy.max_client
         if mc is not None:
             await mc.close()
         hs = _app.get(HTTP_KEY)
@@ -107,8 +143,8 @@ def create_app(dispatcher: Dispatcher | None = None,
 
     app.on_startup.append(_on_startup)
     app.on_shutdown.append(_on_shutdown)
-    setup_bot(app[DISPATCHER_KEY], app[DB_KEY])
-    setup_webhook_routes(app, app[DISPATCHER_KEY])
+    setup_bot(legacy_dispatcher, app[DB_KEY])
+    setup_webhook_routes(app, legacy_dispatcher, runtime)
     setup_api_routes(app)
     setup_promo_routes(app)
     # Публичный машинный API для внешних агентов (/v1/*) + админские ручки агентов.
@@ -148,7 +184,7 @@ async def _start_media_background_tasks(_app):
                 return
             from shop.media.upload import backfill_max_photos
 
-            deps = _app[MEDIA_DEPS_KEY]
+            deps = _app["legacy_media_deps"]
             while True:
                 moved = await backfill_max_photos(deps, limit=5)
                 if not moved:

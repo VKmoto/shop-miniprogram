@@ -65,6 +65,10 @@ if not TELEGRAM_BOT_TOKEN and not MAX_BOT_TOKEN:
 # === База / кэш ===
 DATABASE_URL = os.getenv("DATABASE_URL")
 REDIS_URL = (os.getenv("REDIS_URL") or "").strip()
+# Мультитенантный рантайм включается только явно (этап 7 — перенос магазина).
+# До этого приложение работает в прежнем single-tenant режиме.
+MULTITENANT_RUNTIME_ENABLED = _env_bool("MULTITENANT_RUNTIME_ENABLED", False)
+SHOP_LEGACY_SLUG = (os.getenv("SHOP_LEGACY_SLUG") or "shop").strip() or "shop"
 _required = {"DATABASE_URL": DATABASE_URL}
 _missing = [k for k, v in _required.items() if not v]
 if _missing:

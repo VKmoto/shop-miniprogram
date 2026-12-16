@@ -6,11 +6,14 @@
 
 Хендлеры регистрируются на Этапе 4 (`on("telegram","message", fn)`); пока
 незарегистрированные события только логируются — сервер обязан оставаться живым.
+
+Для мультитенантности диспетчер может быть создан с tenant-контекстом:
+`tenant` — TenantContext; фабрики адаптеров получают его токены/домен.
 """
 from __future__ import annotations
 
 import logging
-from typing import Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Optional
 
 from aiohttp.web import AppKey
 
@@ -18,6 +21,11 @@ from shop.kit.worker import UpdateWorkers
 from shop.messengers.base import NormalizedUpdate
 from shop.messengers.max import MaxAdapter, normalize_max_update
 from shop.messengers.telegram import TelegramAdapter, normalize_telegram_update
+from shop.tenant_runtime import (
+    current_tenant,
+    reset_current_tenant,
+    set_current_tenant,
+)
 
 logger = logging.getLogger("shop.dispatcher")
 
@@ -25,16 +33,36 @@ Handler = Callable[[object, NormalizedUpdate], Awaitable[None]]
 
 
 class Dispatcher:
-    def __init__(self) -> None:
-        self._workers: dict[str, UpdateWorkers] = {
-            "telegram": UpdateWorkers(TelegramAdapter, max_workers=4, max_pending=128),
-            "max": UpdateWorkers(MaxAdapter, max_workers=2, max_pending=64),
-        }
+    def __init__(
+        self,
+        *,
+        telegram_factory: Optional[Callable[[], Any]] = None,
+        max_factory: Optional[Callable[[], Any]] = None,
+        platforms: Optional[list[str]] = None,
+        tenant: Any = None,
+    ) -> None:
+        self._tenant = tenant
+        enabled = set(platforms) if platforms is not None else {"telegram", "max"}
+        self._workers: dict[str, UpdateWorkers] = {}
+        if "telegram" in enabled:
+            self._workers["telegram"] = UpdateWorkers(
+                telegram_factory or TelegramAdapter, max_workers=4, max_pending=128
+            )
+        if "max" in enabled:
+            self._workers["max"] = UpdateWorkers(
+                max_factory or MaxAdapter, max_workers=2, max_pending=64
+            )
         self._handlers: dict[tuple[str, str], Handler] = {}
 
     # --- регистрация ---
     def on(self, platform: str, kind: str, handler: Handler) -> None:
         self._handlers[(platform, kind)] = handler
+
+    def supports(self, platform: str) -> bool:
+        return platform in self._workers
+
+    def enabled_platforms(self) -> list[str]:
+        return list(self._workers)
 
     # --- жизненный цикл ---
     def start(self) -> None:
@@ -47,24 +75,43 @@ class Dispatcher:
 
     # --- приём из вебхува (главный loop, без I/O) ---
     def submit_telegram(self, raw: dict) -> bool:
-        return self._submit("telegram", normalize_telegram_update(raw))
+        token = set_current_tenant(self._tenant) if self._tenant is not None else None
+        try:
+            upd = normalize_telegram_update(raw)
+        finally:
+            if token is not None:
+                reset_current_tenant(token)
+        return self._submit("telegram", upd)
 
     def submit_max(self, raw: dict) -> bool:
-        return self._submit("max", normalize_max_update(raw))
+        token = set_current_tenant(self._tenant) if self._tenant is not None else None
+        try:
+            upd = normalize_max_update(raw)
+        finally:
+            if token is not None:
+                reset_current_tenant(token)
+        return self._submit("max", upd)
 
     def _submit(self, platform: str, upd: Optional[NormalizedUpdate]) -> bool:
         if upd is None:
             return True   # не наше событие — 200, без повторов
-        return self._workers[platform].submit(self._dispatch, platform, upd)
+        workers = self._workers.get(platform)
+        if workers is None:
+            return False
+        return workers.submit(self._dispatch, platform, upd, self._tenant)
 
     # --- исполнение в воркере (свой loop, свой адаптер) ---
-    async def _dispatch(self, api, platform: str, upd: NormalizedUpdate) -> None:
+    async def _dispatch(self, api, platform: str, upd: NormalizedUpdate, tenant: Any = None) -> None:
         handler = self._handlers.get((platform, upd.kind))
         if handler is None:
             logger.info("нет хендлера %s/%s (чат %s) — пропущено",
                         platform, upd.kind, upd.chat_id)
             return
-        await handler(api, upd)
+        token = set_current_tenant(tenant)
+        try:
+            await handler(api, upd)
+        finally:
+            reset_current_tenant(token)
 
     # --- односторонняя отправка в loop воркера (уведомление владельцу из HTTP) ---
     def submit_notify(self, platform: str, fn) -> bool:
@@ -74,11 +121,22 @@ class Dispatcher:
         обычный вызываемый, получающий адаптер и возвращающий корутину. Это и есть
         безопасный путь отправить сообщение, когда инициатор (HTTP-хенддер
         checkout) сидит в другом loop, чем адаптер.
+
+        Контекст магазина захватывается в момент постановки: глобальный
+        dispatcher может использоваться из HTTP-запроса tenant-хоста.
         """
         workers = self._workers.get(platform)
         if workers is None:
             return False
-        return workers.submit(fn)
+        tenant = self._tenant if self._tenant is not None else current_tenant()
+        return workers.submit(self._run_notify, fn, tenant)
+
+    async def _run_notify(self, api, fn, tenant: Any) -> None:
+        token = set_current_tenant(tenant)
+        try:
+            await fn(api)
+        finally:
+            reset_current_tenant(token)
 
 
 # Ключ приложения для диспетчера. Живёт здесь (а не в main), чтобы и main, и

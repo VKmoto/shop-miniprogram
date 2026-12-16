@@ -47,6 +47,14 @@ from shop.api.dispatcher import DISPATCHER_KEY
 from shop.services import chat as chat_svc
 from shop.services import delivery as delivery_svc
 from shop.services import orders as orders_svc
+from shop.tenant_runtime import (
+    max_bot_token,
+    max_owner_id,
+    telegram_bot_token,
+    telegram_owner_id,
+    tenant_cache_key,
+    web_login_secret,
+)
 
 logger = logging.getLogger("shop.api")
 
@@ -123,10 +131,10 @@ def _verify_init_data(raw: Optional[str]) -> tuple[str, int, str, str, str]:
         raise MiniAppAuthError("нет данных запуска")
     # алгоритм TG и MAX идентичен; пробуем по каждому включённому токену
     candidates = []
-    if config.TELEGRAM_BOT_TOKEN:
-        candidates.append(("telegram", config.TELEGRAM_BOT_TOKEN, config.TELEGRAM_OWNER_ID))
-    if config.MAX_BOT_TOKEN:
-        candidates.append(("max", config.MAX_BOT_TOKEN, config.MAX_OWNER_ID))
+    if telegram_bot_token():
+        candidates.append(("telegram", telegram_bot_token(), telegram_owner_id()))
+    if max_bot_token():
+        candidates.append(("max", max_bot_token(), max_owner_id()))
     last: Optional[MiniAppAuthError] = None
     for platform, token, owner_id in candidates:
         try:
@@ -183,12 +191,8 @@ async def _authenticate(request: web.Request) -> Authed:
 
 # ------------------------------------------------------------------ вход из браузера
 def _web_secret() -> str:
-    """Секрет для подписи cookie-сеанса (не пустой даже без WEBHOOK_SECRET)."""
-    if config.WEBHOOK_SECRET:
-        return config.WEBHOOK_SECRET
-    import hashlib
-
-    return hashlib.sha256((config.TELEGRAM_BOT_TOKEN or "shop").encode()).hexdigest()
+    """Секрет для подписи cookie-сеанса активного магазина (не пустой)."""
+    return web_login_secret()
 
 
 _bot_username_cache: dict[str, tuple[float, str]] = {}
@@ -196,10 +200,11 @@ _bot_username_cache: dict[str, tuple[float, str]] = {}
 
 async def _telegram_username(request: web.Request) -> str:
     """@username бота для виджета входа (кэш на час, getMe — сетевой вызов)."""
-    token = config.TELEGRAM_BOT_TOKEN
+    token = telegram_bot_token()
     if not token:
         return ""
-    hit = _bot_username_cache.get("tg")
+    cache_key = tenant_cache_key("tg")
+    hit = _bot_username_cache.get(cache_key)
     if hit and time.time() - hit[0] < 3600:
         return hit[1]
     username = ""
@@ -213,7 +218,7 @@ async def _telegram_username(request: web.Request) -> str:
         username = str(((data or {}).get("result") or {}).get("username") or "")
     except Exception:  # noqa: BLE001 — вход не должен падать из-за сети
         logger.warning("веб-вход: не удалось получить username бота")
-    _bot_username_cache["tg"] = (time.time(), username)
+    _bot_username_cache[cache_key] = (time.time(), username)
     return username
 
 
@@ -223,7 +228,7 @@ async def web_config(request: web.Request) -> web.Response:
     return web.json_response({
         "bot_username": username,
         # ready=False → виджет не показываем, объясняем причину на экране
-        "ready": bool(username and config.TELEGRAM_BOT_TOKEN),
+        "ready": bool(username and telegram_bot_token()),
     })
 
 
@@ -281,7 +286,7 @@ async def web_auth(request: web.Request) -> web.Response:
     """Принять данные Telegram Login Widget, проверить подпись и выдать сеанс."""
     body = await _json_body(request)
     payload = body.get("payload") if isinstance(body.get("payload"), dict) else body
-    data = verify_widget(payload, config.TELEGRAM_BOT_TOKEN, max_age_s=WIDGET_MAX_AGE_S)
+    data = verify_widget(payload, telegram_bot_token(), max_age_s=WIDGET_MAX_AGE_S)
     if data is None:
         return _err(401, "web_auth_failed",
                     "Не удалось подтвердить вход через Telegram. Попробуйте ещё раз.")
@@ -294,8 +299,9 @@ async def web_auth(request: web.Request) -> web.Response:
         account = await account_repo.upsert_account(
             session, platform="telegram", external_id=user_id, display_name=disp or None
         )
+        tg_owner = telegram_owner_id()
         is_owner = (
-            config.TELEGRAM_OWNER_ID and user_id == str(config.TELEGRAM_OWNER_ID)
+            tg_owner and user_id == str(tg_owner)
         ) or await account_repo.is_owner_account(session, account)
         account_id = int(account.id)
     resp = _web_login_response(request, account, platform="telegram", is_owner=is_owner)
@@ -417,7 +423,7 @@ async def catalog(request: web.Request) -> web.Response:
     offset = max(_int(request.query.get("offset"), 0) or 0, 0)
     query = (request.query.get("q") or "").strip() or None
     category_id = _int(request.query.get("category_id"))
-    cache_key = f"{limit}:{offset}:{query or ''}:{category_id or ''}"
+    cache_key = tenant_cache_key(f"{limit}:{offset}:{query or ''}:{category_id or ''}")
     cached = catalog_cache.get(cache_key)
     if cached is not None:
         return web.json_response(cached)
@@ -1341,7 +1347,7 @@ async def owner_orders(request: web.Request) -> web.Response:
     q = request.query.get("q")
     limit = min(max(_int(request.query.get("limit"), 50) or 50, 1), 100)
     offset = max(_int(request.query.get("offset"), 0) or 0, 0)
-    cache_key = f"{status or ''}:{q or ''}:{limit}:{offset}"
+    cache_key = tenant_cache_key(f"{status or ''}:{q or ''}:{limit}:{offset}")
     cached = orders_cache.get(cache_key)
     if cached is not None:
         return web.json_response(cached)
@@ -1753,12 +1759,13 @@ async def perf_report(request: web.Request) -> web.Response:
     }
 
     now = _time.monotonic()
-    hits = [t for t in _perf_recent.get(a.account.id, []) if now - t < 60.0]
+    perf_key = tenant_cache_key(str(a.account.id))
+    hits = [t for t in _perf_recent.get(perf_key, []) if now - t < 60.0]
     if len(hits) >= 60:
-        _perf_recent[a.account.id] = hits
+        _perf_recent[perf_key] = hits
         return web.json_response({"ok": True})
     hits.append(now)
-    _perf_recent[a.account.id] = hits
+    _perf_recent[perf_key] = hits
 
     message = "perf: %s %s мс (видео: %s, сеть: %s, платформа: %s)"
     if ms >= 1500:

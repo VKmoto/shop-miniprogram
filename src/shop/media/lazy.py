@@ -18,15 +18,22 @@ class LazyTGDownload:
     класс повторяет контракт и поднимает TelegramAdapter при первом обращении.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, token: str | None = None, webhook_url: str | None = None) -> None:
         self._adapter: Optional[Any] = None
         self._lock = asyncio.Lock()
+        self._token = token
+        self._webhook_url = webhook_url
 
     async def _bot(self) -> Any:
         async with self._lock:
             if self._adapter is None:
                 from shop.messengers.telegram import TelegramAdapter
-                self._adapter = TelegramAdapter()
+                if self._token or self._webhook_url:
+                    self._adapter = TelegramAdapter(
+                        token=self._token, webhook_url=self._webhook_url
+                    )
+                else:
+                    self._adapter = TelegramAdapter()
         return self._adapter.bot
 
     async def get_file(self, file_id: str) -> Any:

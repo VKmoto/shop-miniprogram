@@ -18,11 +18,11 @@ from __future__ import annotations
 
 import logging
 
-from shop import config
 from shop.bot.owner_handlers import _full_number  # noqa: F401  (переиспользуем хелпер номера)
 from shop.db import account_repo
 from shop.kit.i18n import status_label, t
 from shop.messengers.base import ButtonSpec
+from shop.tenant_runtime import tenant_cache_key, webhook_url as active_webhook_url
 
 logger = logging.getLogger("shop.bot")
 
@@ -43,13 +43,14 @@ async def _get_me_cached(api) -> tuple[str, str]:
     («Field 'webApp' cannot be null») — из-за этого не приходило приветствие.
     """
     platform = getattr(api, "platform", "") or ""
-    cached = _ME_CACHE.get(platform)
+    cache_key = tenant_cache_key(platform)
+    cached = _ME_CACHE.get(cache_key)
     if cached is not None:
         return cached
     me = await api.get_me()
     pair = (str(me[0]), str(me[1]))
     if pair[1]:
-        _ME_CACHE[platform] = pair
+        _ME_CACHE[cache_key] = pair
     return pair
 
 
@@ -72,7 +73,7 @@ async def build_shop_button(api) -> ButtonSpec:
                 url=f"https://max.ru/{username}?startapp=shop",
             )
         # username неизвестен — ведём на веб-версию, чтобы кнопка не пропала
-        base = (config.WEBHOOK_URL or "").rstrip("/")
+        base = active_webhook_url()
         return ButtonSpec(
             kind="link", text=t("app.shop_button"),
             url=f"{base}/app?startapp=shop" if base else "",
@@ -162,7 +163,7 @@ async def _send_web_login_code(api, upd, *, database) -> None:
             session, platform=upd.platform, external_id=str(upd.user_id),
         )
         code = await web_login_svc.issue_code(session, int(account.id))
-    base = (config.WEBHOOK_URL or "").rstrip("/")
+    base = active_webhook_url()
     url = f"{base}/web/" if base else "/web/"
     text = (
         f"{t('web_login.title')}\n\n"

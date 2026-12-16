@@ -27,6 +27,12 @@ from shop import config
 from shop.api.serialize import money
 from shop.kit.i18n import status_label as _status_label, t
 from shop.messengers.base import ButtonSpec
+from shop.tenant_runtime import (
+    max_owner_id,
+    telegram_owner_id,
+    tenant_cache_key,
+    webhook_url as active_webhook_url,
+)
 
 
 # ------------------------------------------------------------------ номер заказа
@@ -135,13 +141,14 @@ async def _get_me_cached(api) -> tuple[str, str]:
     «Field 'webApp' cannot be null» (реальный прод-инцидент).
     """
     platform = getattr(api, "platform", "") or ""
-    cached = _ME_CACHE.get(platform)
+    cache_key = tenant_cache_key(platform)
+    cached = _ME_CACHE.get(cache_key)
     if cached is not None:
         return cached
     me = await api.get_me()
     pair = (str(me[0]), str(me[1]))
     if pair[1]:   # кэшируем только осмысленный ответ (username получен)
-        _ME_CACHE[platform] = pair
+        _ME_CACHE[cache_key] = pair
     return pair
 
 
@@ -157,7 +164,7 @@ async def build_open_chat_button(
     Для Telegram `api` не нужен (url строится из WEBHOOK_URL).
     """
     sp = f"chat-{_bare(order_number or '')}"
-    base = (config.WEBHOOK_URL or "").rstrip("/")
+    base = active_webhook_url()
     if platform == "max":
         uname = ""
         if api is not None:
@@ -194,8 +201,8 @@ def owner_chat_id(platform: str) -> str:
     """Чат, куда шлём уведомление. TG — id владельца как chat_id;
     MAX — личный диалог «u:<id>» (см. max._route)."""
     if platform == "max":
-        return f"u:{config.MAX_OWNER_ID}"
-    return str(config.TELEGRAM_OWNER_ID)
+        return f"u:{max_owner_id()}"
+    return str(telegram_owner_id())
 
 
 def buyer_chat_id(platform: str, external_id: str) -> str:

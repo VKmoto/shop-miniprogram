@@ -20,11 +20,17 @@ from __future__ import annotations
 import re
 from typing import Any, Optional
 
-from shop import config
 from shop.bot.notify import owner_chat_id
 from shop.db import catalog_repo, promo_repo
 from shop.kit.i18n import t
 from shop.messengers.base import MediaRef
+from shop.tenant_runtime import (
+    max_bot_token,
+    max_owner_id,
+    telegram_bot_token,
+    telegram_owner_id,
+    tenant_cache_key,
+)
 
 # Ленивый кэш (id, username) по платформе — get_me() не дёргаем на каждую сборку
 # (тот же приём, что в buyer_handlers._ME_CACHE).
@@ -119,12 +125,13 @@ def build_promo_text(text: str) -> str:
 # ------------------------------------------------------------------ ссылка (нужен get_me)
 async def _get_me_cached(api) -> tuple[str, str]:
     platform = getattr(api, "platform", "") or ""
-    cached = _ME_CACHE.get(platform)
+    cache_key = tenant_cache_key(platform)
+    cached = _ME_CACHE.get(cache_key)
     if cached is not None:
         return cached
     me = await api.get_me()
     pair = (str(me[0]), str(me[1]))
-    _ME_CACHE[platform] = pair
+    _ME_CACHE[cache_key] = pair
     return pair
 
 
@@ -188,8 +195,8 @@ def _platform_media(ref: Optional[MediaRef], platform: str) -> Optional[MediaRef
 def _platform_enabled(platform: str) -> bool:
     """Включена ли платформа: есть токен и owner-id (иначе некому слать)."""
     if platform == "max":
-        return bool(config.MAX_BOT_TOKEN and config.MAX_OWNER_ID)
-    return bool(config.TELEGRAM_BOT_TOKEN and config.TELEGRAM_OWNER_ID)
+        return bool(max_bot_token() and max_owner_id())
+    return bool(telegram_bot_token() and telegram_owner_id())
 
 
 async def send_promo_to_owner(dispatcher, database, *, promo_id: int) -> bool:
