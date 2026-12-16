@@ -68,6 +68,33 @@ services:
         max-size: "10m"
         max-file: "5"
 
+  # Воркер outbox/scheduler (этап 3). Включается только профилем `tenant`
+  # после включения MULTITENANT_RUNTIME_ENABLED (этап 7):
+  #   docker compose -f docker-compose.vps.yml --profile tenant up -d --build
+  worker:
+    profiles: ["tenant"]
+    build:
+      context: .
+    image: shop-miniapp:latest
+    container_name: shop-worker
+    command: ["python", "-m", "shop.worker"]
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      MULTITENANT_RUNTIME_ENABLED: ${MULTITENANT_RUNTIME_ENABLED:-false}
+    networks:
+      - internal
+      - proxy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
 networks:
   internal:
     external: true

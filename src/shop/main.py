@@ -217,19 +217,23 @@ def main() -> None:
     # Фоновые job'ы (напоминания/очистка/сторож). Стартуем в on_startup — там
     # event loop уже запущен (web.run_app его создаёт), и планировщик поймает
     # именно главный loop aiohttp. create_app остаётся чистым для TestClient.
-    from shop.jobs import setup_jobs
-    scheduler = setup_jobs(dispatcher, app[DB_KEY])
+    # При включённом мультитенантном рантайме периодические задачи ставит
+    # отдельный worker через outbox; legacy-планировщик не запускаем.
+    scheduler = None
+    if not config.MULTITENANT_RUNTIME_ENABLED:
+        from shop.jobs import setup_jobs
+        scheduler = setup_jobs(dispatcher, app[DB_KEY])
 
-    async def _start_scheduler(_app):
-        scheduler.start()
+        async def _start_scheduler(_app):
+            scheduler.start()
 
-    async def _stop_scheduler(_app):
-        # ждём активно, чтобы фоновая задача не осталась висящей; но не дольше
-        # завершения shutdown. Останавливаем ПЕРЕД dispatcher.stop()/dispose().
-        scheduler.shutdown(wait=False)
+        async def _stop_scheduler(_app):
+            # ждём активно, чтобы фоновая задача не осталась висящей; но не дольше
+            # завершения shutdown. Останавливаем ПЕРЕД dispatcher.stop()/dispose().
+            scheduler.shutdown(wait=False)
 
-    app.on_startup.append(_start_scheduler)
-    app.on_shutdown.insert(0, _stop_scheduler)  # раньше очистки диспетчера/БД
+        app.on_startup.append(_start_scheduler)
+        app.on_shutdown.insert(0, _stop_scheduler)  # раньше очистки диспетчера/БД
 
     async def _backfill_categories(_app):
         """Старые товары без раздела → первый попавшийся раздел (один раз при старте)."""

@@ -22,6 +22,7 @@ from shop.control.registry import (
     get_tenant_by_host,
     get_tenant_by_slug,
     get_tenant_primary_host,
+    list_tenants,
 )
 from shop.control.settings import platform_domain, platform_master_key
 from shop.control.crypto import SecretBox
@@ -121,6 +122,28 @@ class TenantRuntime:
         expires = time.monotonic() + _CACHE_TTL_S
         self._by_host[ctx.primary_host] = (expires, ctx)
         self._by_slug[ctx.slug] = (expires, ctx)
+
+    async def active_contexts(self) -> list[TenantContext]:
+        """Контексты всех активных магазинов (для worker/scheduler)."""
+        out: list[TenantContext] = []
+        async with self.control_db.session() as session:
+            tenants = await list_tenants(session)
+            for tenant in tenants:
+                if tenant.status != "active":
+                    continue
+                cached = self._by_slug.get(tenant.slug)
+                if cached is not None and cached[0] > time.monotonic():
+                    out.append(cached[1])
+                    continue
+                try:
+                    ctx = await self._context_from_tenant(session, tenant)
+                except Exception:  # noqa: BLE001 — один магазин не валит worker
+                    logger.exception("tenant runtime: не удалось собрать контекст %s", tenant.slug)
+                    continue
+                if ctx is not None:
+                    self._remember(ctx)
+                    out.append(ctx)
+        return out
 
     async def _context_from_tenant(self, session, tenant) -> Optional[TenantContext]:
         if tenant.status != "active":

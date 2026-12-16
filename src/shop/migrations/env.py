@@ -31,18 +31,31 @@ if config_parser.config_file_name is not None and config_parser.attributes.get(
 
 target_metadata = models.Base.metadata
 
-config_parser.set_main_option("sqlalchemy.url", to_async_url(config.DATABASE_URL))
+# Per-tenant мигратор (этап 3) передаёт URL через attributes["database_url"].
+def _database_url() -> str:
+    return config_parser.attributes.get("database_url") or config.DATABASE_URL
+
+
+config_parser.set_main_option("sqlalchemy.url", to_async_url(_database_url()))
 
 
 def do_run_migrations(connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata)
-    with context.begin_transaction():
-        context.run_migrations()
+    from sqlalchemy import text
+
+    # Один миграционный запуск на tenant DB за раз (advisory-lock сессии).
+    lock_key = 0x73686F705F6D6967
+    connection.execute(text("SELECT pg_advisory_lock(:key)"), {"key": lock_key})
+    try:
+        context.configure(connection=connection, target_metadata=target_metadata)
+        with context.begin_transaction():
+            context.run_migrations()
+    finally:
+        connection.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": lock_key})
 
 
 def run_migrations_offline() -> None:
     context.configure(
-        url=to_async_url(config.DATABASE_URL),
+        url=to_async_url(_database_url()),
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},

@@ -44,14 +44,15 @@ class Dispatcher:
         self._tenant = tenant
         enabled = set(platforms) if platforms is not None else {"telegram", "max"}
         self._workers: dict[str, UpdateWorkers] = {}
+        self._factories: dict[str, Callable[[], Any]] = {}
         if "telegram" in enabled:
-            self._workers["telegram"] = UpdateWorkers(
-                telegram_factory or TelegramAdapter, max_workers=4, max_pending=128
-            )
+            tg_factory = telegram_factory or TelegramAdapter
+            self._factories["telegram"] = tg_factory
+            self._workers["telegram"] = UpdateWorkers(tg_factory, max_workers=4, max_pending=128)
         if "max" in enabled:
-            self._workers["max"] = UpdateWorkers(
-                max_factory or MaxAdapter, max_workers=2, max_pending=64
-            )
+            mx_factory = max_factory or MaxAdapter
+            self._factories["max"] = mx_factory
+            self._workers["max"] = UpdateWorkers(mx_factory, max_workers=2, max_pending=64)
         self._handlers: dict[tuple[str, str], Handler] = {}
 
     # --- регистрация ---
@@ -112,6 +113,48 @@ class Dispatcher:
             await handler(api, upd)
         finally:
             reset_current_tenant(token)
+
+    # --- синхронная обработка в текущем loop (durable outbox worker) ---
+    async def process_now(self, platform: str, raw: dict) -> bool:
+        """Обработать апдейт в ТЕКУЩЕМ loop и дождаться окончания хендлера.
+
+        Нужен outbox-воркеру: событие считается выполненным только после того,
+        как бот-хендлер реально отработал; при падении воркера задача остаётся
+        в outbox и будет взята повторно. Обычный путь HTTP-вебхука по-прежнему
+        использует submit_* и пул потоков.
+        """
+        if platform not in self._handlers_present(platform):
+            return False
+        token = set_current_tenant(self._tenant) if self._tenant is not None else None
+        api = None
+        try:
+            upd = normalize_max_update(raw) if platform == "max" else normalize_telegram_update(raw)
+            if upd is None:
+                return True
+            handler = self._handlers.get((platform, upd.kind))
+            if handler is None:
+                logger.info("нет хендлера %s/%s (чат %s) — пропущено",
+                            platform, upd.kind, upd.chat_id)
+                return True
+            factory = self._factories.get(platform)
+            if factory is None:
+                return False
+            api = factory()
+            await handler(api, upd)
+            return True
+        finally:
+            if api is not None:
+                close = getattr(api, "close", None)
+                if callable(close):
+                    try:
+                        await close()
+                    except Exception:
+                        logger.exception("process_now: не удалось закрыть адаптер")
+            if token is not None:
+                reset_current_tenant(token)
+
+    def _handlers_present(self, platform: str) -> set[str]:
+        return {p for p, _k in self._handlers if p == platform}
 
     # --- односторонняя отправка в loop воркера (уведомление владельцу из HTTP) ---
     def submit_notify(self, platform: str, fn) -> bool:

@@ -93,6 +93,33 @@ async def _list_tenants() -> int:
         await database.dispose()
 
 
+async def _migrate_tenants() -> int:
+    """Накатить tenant-миграции на все активные магазины по одной БД.
+
+    Alembic сам берёт advisory-lock на каждую базу (env.py). При ошибке цикл
+    останавливается: следующая база не мигрируется «вслепую».
+    """
+    from shop.control.runtime import TenantRuntime
+    from shop.db.migrate import upgrade_database
+    from shop.db.session import Database
+
+    legacy = Database()
+    runtime = TenantRuntime(legacy)
+    try:
+        contexts = await runtime.active_contexts()
+        for ctx in contexts:
+            print(f"migrate tenant {ctx.slug}...")
+            ok = await asyncio.to_thread(upgrade_database, ctx.database.url)
+            if not ok:
+                print(f"ошибка миграции tenant {ctx.slug}", file=sys.stderr)
+                return 1
+        print("tenant-миграции применены")
+        return 0
+    finally:
+        await runtime.close()
+        await legacy.dispose()
+
+
 def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     parser = argparse.ArgumentParser(prog="shop.control.cli")
@@ -103,6 +130,10 @@ def main(argv: list[str] | None = None) -> int:
         help="зарегистрировать текущий single-tenant магазин из .env",
     )
     sub.add_parser("list-tenants", help="показать магазины в реестре (без секретов)")
+    sub.add_parser(
+        "migrate-tenants",
+        help="накатить tenant-миграции на все активные магазины",
+    )
     args = parser.parse_args(argv)
     try:
         if args.command == "migrate":
@@ -111,6 +142,8 @@ def main(argv: list[str] | None = None) -> int:
             return asyncio.run(_seed_current_shop())
         if args.command == "list-tenants":
             return asyncio.run(_list_tenants())
+        if args.command == "migrate-tenants":
+            return asyncio.run(_migrate_tenants())
     except Exception as exc:  # noqa: BLE001 — CLI отдаёт понятную ошибку и код 1
         print(f"Ошибка: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

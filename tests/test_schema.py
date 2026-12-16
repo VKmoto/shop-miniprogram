@@ -19,6 +19,8 @@ def test_all_expected_tables_present():
         "product_variants",
         # внешние агенты (ветка feature/agent-api): токен и тип ассистента
         "api_agents",
+        # надёжность мультитенантного рантайма (этап 3)
+        "outbox_events", "webhook_inbox",
     }
     assert set(Base.metadata.tables) == expected
 

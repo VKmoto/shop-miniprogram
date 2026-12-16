@@ -16,8 +16,10 @@ import logging
 from typing import Any
 
 from aiohttp import web
+from sqlalchemy.exc import IntegrityError
 
 from shop.kit.webhook_secret import verify_max_request, verify_telegram_request
+from shop.outbox.ingest import ingest_webhook
 from shop.tenant_runtime import current_tenant
 
 logger = logging.getLogger("shop.api")
@@ -50,11 +52,21 @@ def make_webhook_handler(
             # Уберём, когда структура подтверждена прод-логами.
             logger.info("max webhook: %s", json.dumps(raw, ensure_ascii=False)[:2000])
 
-        target = dispatcher
         if runtime is not None and ctx is not None:
-            target = runtime.get_dispatcher(ctx)
-            if target is None or not getattr(target, "supports", lambda _p: True)(platform):
+            # Durable-путь: сначала inbox+outbox в tenant DB, потом 200.
+            # Обработка — tenant-воркером (с повторами и без потери при рестарте).
+            token = ctx.telegram_token if platform == "telegram" else ctx.max_token
+            if not token:
                 return web.Response(status=404, text="platform disabled")
+            try:
+                async with ctx.database.session() as session:
+                    await ingest_webhook(session, platform, raw)
+            except IntegrityError:
+                # Параллельный дубль того же update — это нормально, отвечаем 200.
+                logger.info("вебхук %s: дубль от %s", platform, request.remote)
+            return web.Response(status=200)
+
+        target = dispatcher
         submit = target.submit_max if platform == "max" else target.submit_telegram
         if not submit(raw):
             # очередь переполнена — попросим доставить позже
