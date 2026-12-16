@@ -113,8 +113,12 @@ async def test_create_tenant_encrypts_and_resolves(db):
 
     # пароль и токены не должны лежать открытым текстом
     async with db.session() as session:
-        row = await session.scalar(Tenant.__table__.select().where(Tenant.slug == "linda"))
-        assert "tenant-db-password" not in str(dict(row._mapping))
+        result = await session.execute(
+            Tenant.__table__.select().where(Tenant.slug == "linda")
+        )
+        row = result.mappings().first()
+        assert row is not None
+        assert "tenant-db-password" not in str(dict(row))
         bot = await session.get(TenantBot, tg.id)
         assert "tg-secret-token" not in str(bot.token_enc)
 
