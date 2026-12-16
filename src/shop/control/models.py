@@ -94,6 +94,8 @@ class Tenant(ControlBase):
     slug: Mapped[str] = mapped_column(String(64), unique=True)
     name: Mapped[str] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(20), default="provisioning")
+    # free | monthly | yearly — выбирается хостером в карточке биллинга
+    billing_mode: Mapped[str] = mapped_column(String(16), default="free")
     plan_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("plans.id", ondelete="SET NULL")
     )

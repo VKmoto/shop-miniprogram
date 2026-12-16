@@ -585,22 +585,38 @@ async def tenant_billing_page(request: web.Request) -> web.Response:
                 parts.append(
                     "<div class=\"card\"><b>Текущая подписка:</b> "
                     f"{_e(plan.name if plan else '—')} · <span class=\"pill\">{_e(subscription.status)}</span>"
+                    f" · режим: <b>{_e(tenant.billing_mode or 'free')}</b>"
                     f"<div class=\"small\">Период: {_e(_fmt_dt(subscription.period_start))} — {_e(_fmt_dt(subscription.period_end))}</div></div>"
                 )
             else:
                 parts.append("<div class=\"card muted\">Подписка ещё не назначена.</div>")
             if plans:
+                current_plan_id = subscription.plan_id if subscription is not None else None
                 options = "".join(
-                    f"<option value=\"{p.id}\">{_e(p.name)} — {_e(p.price_month)} {_e(p.currency)}/мес</option>"
+                    f"<option value=\"{p.id}\"{' selected' if p.id == current_plan_id else ''}>"
+                    f"{_e(p.name)} — {_e(p.price_month)} {_e(p.currency)}/мес</option>"
                     for p in plans
                 )
                 selected = f"<option value=\"\">— выбрать тариф —</option>" if subscription is None else ""
+                current_mode = tenant.billing_mode or "free"
+                radios = "".join(
+                    "<label style=\"font-weight:400;display:inline-block;margin-right:14px\">"
+                    f"<input style=\"width:auto\" type=\"radio\" name=\"mode\" value=\"{value}\""
+                    f"{' checked' if current_mode == value else ''}> {label}</label>"
+                    for value, label in (
+                        ("free", "Бесплатно"),
+                        ("monthly", "Оплата за месяц"),
+                        ("yearly", "Оплата за год"),
+                    )
+                )
                 parts.append(
-                    "<div class=\"card\"><h2>Назначить тариф</h2>"
+                    "<div class=\"card\"><h2>Режим оплаты и тариф</h2>"
                     "<form method=\"post\" action=\"/admin/tenants/" + _e(slug) + "/billing/assign\">"
                     f"<input type=\"hidden\" name=\"{CSRF_FIELD}\" value=\"{_e(session.csrf_token)}\">"
+                    f"<div style=\"margin:8px 0 12px\">{radios}</div>"
                     f"<select name=\"plan_id\">{selected}{options}</select>"
-                    "<p><button class=\"primary\" type=\"submit\">Назначить</button></p></form></div>"
+                    "<p class=\"small\">Бесплатно — счета не выставляются. За месяц — сумма тарифа; за год — 12 × месячная цена со скидкой 10%.</p>"
+                    "<p><button class=\"primary\" type=\"submit\">Применить</button></p></form></div>"
                 )
             parts.append("<h2>Счета</h2><table><thead><tr><th>Номер</th><th>Сумма</th><th>Статус</th><th>Срок</th><th>Оплачен</th><th></th></tr></thead><tbody>")
             for invoice in invoices:
@@ -631,6 +647,7 @@ async def assign_plan_handler(request: web.Request) -> web.Response:
     user, session, form = await _require_admin(request, require_csrf=True)
     slug = str(request.match_info.get("slug") or "")
     plan_id_raw = str(form.get("plan_id") or "").strip()
+    mode = str(form.get("mode") or "monthly").strip().lower()
     database = control_database()
     try:
         async with database.session() as db_session:
@@ -640,14 +657,14 @@ async def assign_plan_handler(request: web.Request) -> web.Response:
             plan = await db_session.get(Plan, int(plan_id_raw)) if plan_id_raw.isdigit() else None
             if plan is None:
                 return _redirect(f"/admin/tenants/{slug}/billing?error=" + quote("Тариф не найден"))
-            await assign_plan(db_session, tenant, plan)
+            await assign_plan(db_session, tenant, plan, mode=mode)
             db_session.add(AuditLog(
                 actor=user.login, action="billing.assign_plan", tenant_id=tenant.id,
-                target=slug, ip=request.remote, details={"plan": plan.code},
+                target=slug, ip=request.remote, details={"plan": plan.code, "mode": mode},
             ))
     finally:
         await database.dispose()
-    return _redirect(f"/admin/tenants/{slug}/billing?notice=" + quote("Тариф назначен"))
+    return _redirect(f"/admin/tenants/{slug}/billing?notice=" + quote("Режим оплаты и тариф применены"))
 
 
 async def mark_invoice_paid_handler(request: web.Request) -> web.Response:

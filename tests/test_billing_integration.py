@@ -8,7 +8,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import select
 
-from shop.control.billing import add_month, assign_plan, mark_invoice_paid
+from shop.control.billing import add_month, add_year, assign_plan, mark_invoice_paid
 from shop.control.models import ControlBase, Invoice, Payment, Subscription, Tenant
 from shop.control.registry import create_plan
 from shop.db.session import Database
@@ -71,3 +71,28 @@ async def test_assign_and_pay_invoice_extends_subscription(db):
         )).all())
         assert len(invoices) == 2
         assert invoices[-1].status == "open"
+
+
+def test_add_year():
+    assert add_year(datetime(2026, 12, 16, tzinfo=timezone.utc)).year == 2027
+
+
+async def test_free_and_yearly_modes(db):
+    now = datetime(2026, 12, 16, tzinfo=timezone.utc)
+    async with db.session() as session:
+        tenant = Tenant(slug="linda", name="Linda", subdomain="linda", status="active")
+        session.add(tenant)
+        plan = await create_plan(session, code="start", name="Старт", price_month="1000")
+        await session.flush()
+        sub = await assign_plan(session, tenant, plan, now=now, mode="free")
+        assert tenant.billing_mode == "free"
+        assert sub.status == "free"
+        assert await session.scalar(select(Invoice).where(Invoice.tenant_id == tenant.id)) is None
+        sub = await assign_plan(session, tenant, plan, now=now, mode="yearly")
+        assert tenant.billing_mode == "yearly"
+        assert sub.period_end == add_year(now)
+        invoice = await session.scalar(select(Invoice).where(Invoice.tenant_id == tenant.id))
+        assert invoice is not None
+        assert invoice.amount == 10800
+        assert invoice.status == "open"
+
