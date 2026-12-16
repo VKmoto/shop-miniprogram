@@ -169,6 +169,165 @@ async def _create_admin(args) -> int:
     return 0
 
 
+async def _export_tenant(args) -> int:
+    from pathlib import Path
+
+    from sqlalchemy import select
+
+    from shop.control.host_agent import host_agent_download_backup
+    from shop.control.models import AuditLog, BackupRun
+    from shop.control.registry import get_tenant_by_slug
+
+    slug = str(args.slug).strip()
+    database = control_database()
+    try:
+        async with database.session() as session:
+            tenant = await get_tenant_by_slug(session, slug)
+            if tenant is None:
+                print("магазин не найден", file=sys.stderr)
+                return 1
+            run = await session.scalar(
+                select(BackupRun).where(
+                    BackupRun.tenant_id == tenant.id, BackupRun.status == "success"
+                ).order_by(BackupRun.id.desc())
+            )
+            if run is None or not run.path:
+                print("успешных бэкапов магазина нет", file=sys.stderr)
+                return 1
+            name = Path(run.path).name
+            session.add(AuditLog(
+                actor="cli", action="tenant.export", tenant_id=tenant.id,
+                target=slug, details={"backup": name}, ip=None,
+            ))
+    finally:
+        await database.dispose()
+    output = args.output or f"/tmp/export-{slug}.sql"
+    size = await host_agent_download_backup(name, output)
+    print(f"export saved: {output} ({size} bytes), backup={name}")
+    return 0
+
+
+async def _restore_tenant(args) -> int:
+    from pathlib import Path
+
+    from sqlalchemy import select
+
+    from shop.control.host_agent import host_agent_post
+    from shop.control.models import AuditLog, BackupRun
+    from shop.control.registry import get_tenant_by_slug
+
+    slug = str(args.slug).strip()
+    if str(args.confirm or "").strip() != slug:
+        print("для восстановления укажите --confirm <slug>", file=sys.stderr)
+        return 2
+    database = control_database()
+    try:
+        async with database.session() as session:
+            tenant = await get_tenant_by_slug(session, slug)
+            if tenant is None or not tenant.db_name:
+                print("магазин или его база не найдены", file=sys.stderr)
+                return 1
+            name = str(args.backup_name or "").strip()
+            if not name:
+                run = await session.scalar(
+                    select(BackupRun).where(
+                        BackupRun.tenant_id == tenant.id, BackupRun.status == "success"
+                    ).order_by(BackupRun.id.desc())
+                )
+                if run is None or not run.path:
+                    print("успешных бэкапов магазина нет", file=sys.stderr)
+                    return 1
+                name = Path(run.path).name
+            db_name = tenant.db_name
+            tenant_id = tenant.id
+    finally:
+        await database.dispose()
+    result = await host_agent_post(
+        "/restore-backup",
+        {"database": db_name, "name": name, "confirm": db_name},
+        timeout=1800.0,
+    )
+    async with control_database().session() as session:
+        session.add(AuditLog(
+            actor="cli", action="tenant.restore", tenant_id=tenant_id,
+            target=slug, details={"backup": name}, ip=None,
+        ))
+    print(f"restore complete: {db_name}, backup={name}, safety={result.get('safety_backup')}")
+    return 0
+
+
+async def _delete_tenant(args) -> int:
+    from datetime import datetime, timezone
+
+    from shop.control.crypto import SecretBox
+    from shop.control.host_agent import host_agent_post
+    from shop.control.models import AuditLog, Tenant, TenantBot
+    from shop.control.registry import get_tenant_bots, get_tenant_by_slug, get_tenant_primary_host
+    from shop.control.settings import platform_domain, platform_master_key
+
+    slug = str(args.slug).strip()
+    if str(args.confirm or "").strip() != slug:
+        print("для удаления укажите --confirm <slug>", file=sys.stderr)
+        return 2
+    if slug == "shop":
+        print("рабочий магазин shop защищён от удаления этой командой", file=sys.stderr)
+        return 2
+    database = control_database()
+    try:
+        async with database.session() as session:
+            tenant = await get_tenant_by_slug(session, slug)
+            if tenant is None or not tenant.db_name:
+                print("магазин или его база не найдены", file=sys.stderr)
+                return 1
+            bots = await get_tenant_bots(session, tenant.id)
+            hostname = await get_tenant_primary_host(session, tenant.id) or f"{slug}.{platform_domain()}"
+            box = SecretBox(platform_master_key())
+            bot_configs = [
+                (b.platform, box.decrypt(b.token_enc))
+                for b in bots if b.enabled
+            ]
+            db_name, tenant_id = tenant.db_name, tenant.id
+            bot_ids = [b.id for b in bots]
+    finally:
+        await database.dispose()
+    # Сначала отключаем вебхуки, затем делаем финальный бэкап и удаляем.
+    for platform, token in bot_configs:
+        try:
+            if platform == "telegram":
+                from shop.messengers.telegram import TelegramAdapter
+                adapter = TelegramAdapter(token=token)
+            else:
+                from shop.messengers.max import MaxAdapter
+                adapter = MaxAdapter(token=token)
+            try:
+                await adapter.delete_webhook()
+            finally:
+                await adapter.close()
+        except Exception as exc:  # noqa: BLE001
+            print(f"вебхук {platform} не удалён: {type(exc).__name__}", file=sys.stderr)
+            return 1
+    result = await host_agent_post(
+        "/delete-tenant",
+        {"database": db_name, "hostname": hostname, "confirm": db_name},
+        timeout=1800.0,
+    )
+    async with control_database().session() as session:
+        tenant = await session.get(Tenant, tenant_id)
+        if tenant is not None:
+            tenant.status = "deleted"
+            tenant.suspended_at = datetime.now(timezone.utc)
+        for bot_id in bot_ids:
+            bot = await session.get(TenantBot, bot_id)
+            if bot is not None:
+                bot.webhook_status = "deleted"
+        session.add(AuditLog(
+            actor="cli", action="tenant.delete", tenant_id=tenant_id,
+            target=slug, details={"database": db_name, "host": hostname}, ip=None,
+        ))
+    print(f"deleted: {slug}, database={db_name}, final_backup={result.get('final_backup')}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     parser = argparse.ArgumentParser(prog="shop.control.cli")
@@ -187,6 +346,16 @@ def main(argv: list[str] | None = None) -> int:
         "create-admin", help="создать/обновить администратора панели (пароль из ADMIN_PASSWORD)"
     )
     admin_parser.add_argument("--login", default="")
+    export_parser = sub.add_parser("export-tenant", help="скачать последний успешный бэкап магазина")
+    export_parser.add_argument("--slug", required=True)
+    export_parser.add_argument("--output", default="")
+    restore_parser = sub.add_parser("restore-tenant", help="восстановить tenant DB из бэкапа")
+    restore_parser.add_argument("--slug", required=True)
+    restore_parser.add_argument("--backup-name", default="")
+    restore_parser.add_argument("--confirm", required=True)
+    delete_parser = sub.add_parser("delete-tenant", help="удалить магазин с финальным бэкапом")
+    delete_parser.add_argument("--slug", required=True)
+    delete_parser.add_argument("--confirm", required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "migrate":
@@ -199,6 +368,12 @@ def main(argv: list[str] | None = None) -> int:
             return asyncio.run(_migrate_tenants())
         if args.command == "create-admin":
             return asyncio.run(_create_admin(args))
+        if args.command == "export-tenant":
+            return asyncio.run(_export_tenant(args))
+        if args.command == "restore-tenant":
+            return asyncio.run(_restore_tenant(args))
+        if args.command == "delete-tenant":
+            return asyncio.run(_delete_tenant(args))
     except Exception as exc:  # noqa: BLE001 — CLI отдаёт понятную ошибку и код 1
         print(f"Ошибка: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

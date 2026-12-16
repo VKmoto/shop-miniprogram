@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import threading
@@ -23,6 +24,7 @@ import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 CONF = Path(os.environ.get("SHOP_NGINX_CONF", "/home/deploy/apps/proxy/data/nginx/custom/http.conf"))
 TOKEN = (os.environ.get("SHOP_HOST_AGENT_TOKEN") or "").strip()
@@ -35,6 +37,7 @@ BACKUP_LIMIT_BYTES = int(os.environ.get("BACKUP_LIMIT_BYTES") or str(5 * 1024 **
 BACKUP_RETENTION_DAYS = int(os.environ.get("BACKUP_RETENTION_DAYS") or "30")
 HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
 DB_RE = re.compile(r"^[a-z0-9_]{1,63}$")
+BACKUP_NAME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}__[a-z0-9_]{1,63}__\d{8}T\d{6}\.sql$")
 _LOCK = threading.Lock()
 
 
@@ -259,6 +262,133 @@ def send_mail(subject: str, text: str) -> dict:
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
+def _psql(database: str, sql: str, *, timeout: int = 300) -> tuple[int, str]:
+    return _run(
+        ["docker", "exec", "postgres", "psql", "-U", "app", "-d", database,
+         "-v", "ON_ERROR_STOP=1", "-Atc", sql],
+        timeout=timeout,
+    )
+
+
+def _psql_file(database: str, path: Path, *, timeout: int = 1800) -> tuple[int, str]:
+    try:
+        with path.open("rb") as src:
+            proc = subprocess.run(
+                ["docker", "exec", "-i", "postgres", "psql", "-U", "app", "-d", database,
+                 "-v", "ON_ERROR_STOP=1"],
+                stdin=src, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout,
+            )
+        return proc.returncode, (proc.stdout or b"").decode("utf-8", "replace")[-2000:]
+    except Exception as exc:  # noqa: BLE001
+        return 1, f"{type(exc).__name__}: {exc}"
+
+
+def _remove_managed_host(hostname: str) -> tuple[bool, str]:
+    text = CONF.read_text(encoding="utf-8")
+    new = text
+    removed = False
+    for marker in (
+        f"# shop-platform: managed host: {hostname}",
+        f"# shop-platform: managed https: {hostname}",
+    ):
+        while marker in new:
+            start = new.index(marker)
+            brace = new.find("{", start)
+            if brace < 0:
+                break
+            depth = 0
+            end = None
+            for pos in range(brace, len(new)):
+                if new[pos] == "{":
+                    depth += 1
+                elif new[pos] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        end = pos + 1
+                        break
+            if end is None:
+                return False, "unbalanced nginx block"
+            new = new[:start] + new[end:]
+            removed = True
+    if not removed:
+        return False, "managed nginx block not found"
+    backup = CONF.with_name(CONF.name + ".bak.agent-" + str(int(time.time())))
+    backup.write_bytes(CONF.read_bytes())
+    CONF.write_text(new.rstrip() + "\n", encoding="utf-8")
+    ok, detail = _nginx(True, reload=True)
+    if not ok:
+        CONF.write_bytes(backup.read_bytes())
+        _nginx(True, reload=True)
+        return False, detail
+    return True, backup.name
+
+
+def restore_backup(database: str, name: str, confirm: str) -> dict:
+    if confirm != database:
+        return {"ok": False, "error": "confirmation must equal database"}
+    if not DB_RE.fullmatch(database) or database in ("postgres", "shop_control"):
+        return {"ok": False, "error": "database not allowed"}
+    if not BACKUP_NAME_RE.fullmatch(name):
+        return {"ok": False, "error": "bad backup name"}
+    remote = f"{BACKUP_REMOTE_DIR}/{name}"
+    rc, _ = _run(["ssh", "-o", "BatchMode=yes", BACKUP_SSH_TARGET,
+                  f"test -s {shlex.quote(remote)}"], timeout=30)
+    if rc != 0:
+        return {"ok": False, "error": "backup file not found"}
+    safety = ensure_backup(database)
+    if not safety.get("ok"):
+        return {"ok": False, "error": "safety backup failed", "detail": safety}
+    rc, out = _psql("postgres", f"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{database}'")
+    owner = (out.splitlines()[-1].strip() if rc == 0 and out.strip() else "")
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", owner):
+        return {"ok": False, "error": "database owner not found"}
+    local = Path("/tmp") / ("shop-restore-" + os.urandom(6).hex() + ".sql")
+    try:
+        with local.open("wb") as dst:
+            dl = subprocess.run(
+                ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", BACKUP_SSH_TARGET,
+                 f"cat {shlex.quote(remote)}"], stdout=dst, stderr=subprocess.PIPE, timeout=1800,
+            )
+        if dl.returncode != 0:
+            return {"ok": False, "error": "download failed", "detail": (dl.stderr or b"").decode("utf-8", "replace")[-1000:]}
+        for sql in (
+            f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)',
+            f'CREATE DATABASE "{database}" OWNER "{owner}"',
+        ):
+            rc, out = _psql("postgres", sql, timeout=600)
+            if rc != 0:
+                return {"ok": False, "error": "database recreate failed", "detail": out}
+        rc, out = _psql_file(database, local)
+        if rc != 0:
+            return {"ok": False, "error": "psql restore failed", "detail": out}
+        return {"ok": True, "restored": database, "from": name, "safety_backup": safety.get("path")}
+    finally:
+        try:
+            local.unlink()
+        except OSError:
+            pass
+
+
+def delete_tenant(database: str, hostname: str, confirm: str) -> dict:
+    if confirm != database:
+        return {"ok": False, "error": "confirmation must equal database"}
+    if not DB_RE.fullmatch(database) or database in ("postgres", "shop_control"):
+        return {"ok": False, "error": "database not allowed"}
+    if hostname in (f"admin.{DOMAIN}", f"hooks.{DOMAIN}") or not hostname.endswith("." + DOMAIN):
+        return {"ok": False, "error": "hostname not allowed"}
+    safety = ensure_backup(database)
+    if not safety.get("ok"):
+        return {"ok": False, "error": "final backup failed", "detail": safety}
+    if hostname not in (f"admin.{DOMAIN}", f"hooks.{DOMAIN}") and hostname.endswith("." + DOMAIN):
+        ok, detail = _remove_managed_host(hostname)
+        if not ok:
+            return {"ok": False, "error": "nginx remove failed", "detail": detail}
+    rc, out = _psql("postgres", f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)', timeout=600)
+    if rc != 0:
+        return {"ok": False, "error": "database drop failed", "detail": out}
+    return {"ok": True, "deleted": database, "hostname": hostname, "final_backup": safety.get("path")}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ShopHostAgent/1.0"
 
@@ -283,11 +413,44 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         if self.path == "/health":
             self._json(200, {"ok": True})
-        else:
-            self._json(404, {"ok": False, "error": "not found"})
+            return
+        if self.path.startswith("/download-backup"):
+            if not self._auth():
+                self._json(403, {"ok": False, "error": "forbidden"})
+                return
+            name = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
+            if not BACKUP_NAME_RE.fullmatch(name):
+                self._json(400, {"ok": False, "error": "bad backup name"})
+                return
+            remote = f"{BACKUP_REMOTE_DIR}/{name}"
+            rc, _ = _run(["ssh", "-o", "BatchMode=yes", BACKUP_SSH_TARGET,
+                          f"test -s {shlex.quote(remote)}"], timeout=30)
+            if rc != 0:
+                self._json(404, {"ok": False, "error": "backup file not found"})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/sql")
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            self.end_headers()
+            proc = subprocess.Popen(
+                ["ssh", "-o", "BatchMode=yes", BACKUP_SSH_TARGET, f"cat {shlex.quote(remote)}"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            )
+            try:
+                assert proc.stdout is not None
+                shutil.copyfileobj(proc.stdout, self.wfile, 1024 * 1024)
+                self.wfile.flush()
+            except BrokenPipeError:
+                pass
+            finally:
+                if proc.stdout is not None:
+                    proc.stdout.close()
+                proc.wait()
+            return
+        self._json(404, {"ok": False, "error": "not found"})
 
     def do_POST(self):  # noqa: N802
-        if self.path not in ("/ensure-host", "/backup", "/mail"):
+        if self.path not in ("/ensure-host", "/backup", "/mail", "/restore-backup", "/delete-tenant"):
             self._json(404, {"ok": False, "error": "not found"})
             return
         if not self._auth():
@@ -304,6 +467,18 @@ class Handler(BaseHTTPRequestHandler):
                 result = ensure_host(hostname, root_redirect)
             elif self.path == "/backup":
                 result = ensure_backup(str(data.get("database") or "").strip())
+            elif self.path == "/restore-backup":
+                result = restore_backup(
+                    str(data.get("database") or "").strip(),
+                    str(data.get("name") or "").strip(),
+                    str(data.get("confirm") or ""),
+                )
+            elif self.path == "/delete-tenant":
+                result = delete_tenant(
+                    str(data.get("database") or "").strip(),
+                    str(data.get("hostname") or "").strip().lower(),
+                    str(data.get("confirm") or ""),
+                )
             else:
                 result = send_mail(str(data.get("subject") or ""), str(data.get("text") or ""))
             self._json(200 if result.get("ok") else 502, result)

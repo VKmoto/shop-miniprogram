@@ -186,6 +186,15 @@ sudo -u deploy docker compose -f docker-compose.vps.yml exec -T app \
   `/home/deploy/backups/shop` на старом VPS (30 дней, лимит 5 ГБ) и письма
   алертов через `bbx mail`. Для worker порт `18100` открыт в UFW только для
   Docker-сети: `ufw allow from 172.16.0.0/12 to any port 18100 proto tcp`.
+  Операторские команды (запускать только осознанно; `shop` защищён от
+  удаления):
+  - `docker exec shop-app python -m shop.control.cli export-tenant --slug <slug> --output /tmp/export-<slug>.sql`
+    → затем `docker cp shop-app:/tmp/export-<slug>.sql .`;
+  - `docker exec shop-app python -m shop.control.cli restore-tenant --slug <slug> --confirm <slug>`
+    (по умолчанию последний успешный бэкап; перед восстановлением агент делает
+    страховочный бэкап, база пересоздаётся);
+  - `docker exec shop-app python -m shop.control.cli delete-tenant --slug <slug> --confirm <slug>`
+    (отключает вебхуки, делает финальный бэкап, снимает Nginx-блок и удаляет БД).
 - Воркер — отдельный профиль `tenant`. Сейчас он обрабатывает provisioning
   (создание tenant DB/роли/миграции), а tenant outbox/scheduler включаются
   только при `MULTITENANT_RUNTIME_ENABLED=true`. Запуск/обновление:
