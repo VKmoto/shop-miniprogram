@@ -4,6 +4,7 @@ aiohttp-socks>=0.10      # SOCKS5-туннель для Telegram в локаль
 asyncpg>=0.30
 SQLAlchemy[asyncio]>=2.0.36
 alembic>=1.14
+cryptography>=43.0.0   # шифрование токенов/паролей в управляющей базе
 redis>=5.0.8
 python-dotenv>=1.0.1
 APScheduler>=3.11,<4

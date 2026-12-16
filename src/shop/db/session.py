@@ -27,8 +27,6 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 
-from shop import config
-
 logger = logging.getLogger("shop.db")
 
 
@@ -72,7 +70,13 @@ def _is_db_error(exc: BaseException) -> bool:
 
 class Database:
     def __init__(self, url: Optional[str] = None, *, cooldown_s: float = 15.0) -> None:
-        self.url = url or config.DATABASE_URL
+        if url is None:
+            # Ленивый импорт: control DB и миграции могут открывать свой DSN
+            # без обязательных tenant-переменных (токены, DATABASE_URL).
+            from shop import config
+
+            url = config.DATABASE_URL
+        self.url = url
         self._cooldown_s = cooldown_s
         # хост/база для понятного лога при отказе (пароль сюда не попадает)
         try:

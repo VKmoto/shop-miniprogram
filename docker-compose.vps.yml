@@ -21,6 +21,10 @@ services:
     environment:
       PORT: "8080"
       DATABASE_URL: ${DATABASE_URL:?Задайте DATABASE_URL в .env}
+      # --- управляющий контур (этапы 0–1; пока не используется рантаймом магазина) ---
+      CONTROL_DATABASE_URL: ${CONTROL_DATABASE_URL:-}
+      PLATFORM_MASTER_KEY: ${PLATFORM_MASTER_KEY:-}
+      PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-aikeybot.ru}
       # --- мессенджеры ---
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_OWNER_ID: ${TELEGRAM_OWNER_ID:-0}

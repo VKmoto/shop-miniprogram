@@ -19,7 +19,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Приложению нужны main.py, alembic.ini (миграции при старте) и src/ вместе
 # с собранным бандлом мини-аппа (src/shop/web/miniapp/dist коммитится в git).
-COPY main.py alembic.ini ./
+COPY main.py alembic.ini alembic_control.ini ./
 COPY src ./src
 
 # Приложение не пишет на диск; запускаем от непривилегированного пользователя.
