@@ -193,6 +193,19 @@
 
 ## Этап 7. Перенос текущего магазина и запуск
 
+**Выполнен (2026-12-17).** `shop.aikeybot.ru` работает как tenant №1 (slug
+`shop`) в мультитенантном рантайме: `MULTITENANT_RUNTIME_ENABLED=true`,
+`SHOP_LEGACY_SLUG=shop`. Реестр заполнен (bot_id/username, вебхук-секреты,
+owner ID). Вебхуки переведены на `https://hooks.aikeybot.ru/t/shop/telegram`
+и `.../max`; старые `shop.aikeybot.ru/webhooks/...` удалены, включая
+дублирующую MAX-подписку. Nginx/сертификаты для `hooks.aikeybot.ru` и
+`shop.aikeybot.ru` настроены через host-agent; control-миграция
+`0005_bot_webhook_url` применена. Проверено: `/app/` — `200`, `/api/*` —
+`200/401` по авторизации, боты принимают апдейты, `shop` — `active`,
+worker с tenant-outbox/scheduler работает. Откат: вернуть
+`MULTITENANT_RUNTIME_ENABLED=false` и перезапустить (магазин вернётся в
+legacy-режим); вебхуки при необходимости вернуть на `shop.aikeybot.ru`.
+
 - `shop.aikeybot.ru` становится tenant №1 (slug `shop`).
 - Перенос текущей базы, токенов, owner ID и настроек.
 - Перевод вебхуков на `hooks.aikeybot.ru/t/shop/...`.
