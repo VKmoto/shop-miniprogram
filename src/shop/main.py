@@ -75,7 +75,7 @@ def create_app(dispatcher: Dispatcher | None = None,
 
     middlewares = [_timing_middleware]
     if runtime is not None:
-        middlewares.append(runtime.middleware)
+        middlewares.append(runtime.make_middleware())
     middlewares.append(api_middleware_errorhandler_factory())
 
     # client_max_size — потолок multipart-тела загрузки (видео до 50 МБ); без него

@@ -18,7 +18,8 @@ from shop.control.models import ControlBase
 from shop.control.registry import BotSpec, create_tenant
 from shop.control.runtime import TenantRuntime
 from shop.db.session import Database
-
+from shop.api.dispatcher import Dispatcher
+from shop.main import create_app
 TEST_URL = os.environ.get("TEST_DATABASE_URL", "")
 
 pytestmark = pytest.mark.skipif(
@@ -123,3 +124,35 @@ async def test_runtime_rejects_suspended_tenant(db, monkeypatch):
     finally:
         await runtime.close()
         await legacy.dispose()
+
+
+async def test_app_tenant_middleware_serves_known_host_and_404_unknown(db, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from shop import config
+
+    monkeypatch.setenv("PLATFORM_DOMAIN", "aikeybot.ru")
+    key = generate_master_key()
+    async with db.session() as session:
+        await create_tenant(
+            session,
+            slug="linda",
+            name="Linda",
+            bots=_bot_specs(),
+            status="active",
+            master_key=key,
+            **_db_params(),
+        )
+    monkeypatch.setenv("CONTROL_DATABASE_URL", TEST_URL)
+    monkeypatch.setenv("PLATFORM_MASTER_KEY", key)
+    monkeypatch.setattr(config, "MULTITENANT_RUNTIME_ENABLED", True)
+
+    legacy = Database(TEST_URL)
+    app = create_app(dispatcher=Dispatcher(), database=legacy)
+    async with TestClient(TestServer(app)) as client:
+        r = await client.get("/app/", headers={"Host": "linda.aikeybot.ru"})
+        assert r.status == 200
+        r = await client.get("/app/", headers={"Host": "unknown.aikeybot.ru"})
+        assert r.status == 404
+        r = await client.get("/", headers={"Host": "127.0.0.1:8080"})
+        assert r.status == 200

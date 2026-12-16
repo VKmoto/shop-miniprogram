@@ -261,7 +261,14 @@ class TenantRuntime:
         await self.control_db.dispose()
 
     # ------------------------------------------------------------------ middleware
-    async def middleware(self, request: web.Request, handler) -> web.StreamResponse:
+    def make_middleware(self):
+        """aiohttp-middleware; обёрнут в @web.middleware в замыкании."""
+        @web.middleware
+        async def middleware(request: web.Request, handler):
+            return await self._middleware(request, handler)
+        return middleware
+
+    async def _middleware(self, request: web.Request, handler) -> web.StreamResponse:
         # Внутренний healthcheck контейнера ходит на / с Host 127.0.0.1.
         if request.path == "/":
             return await handler(request)

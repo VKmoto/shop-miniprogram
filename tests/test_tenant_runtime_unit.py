@@ -173,6 +173,38 @@ def test_owner_chat_id_uses_tenant_owner():
         reset_current_tenant(token)
 
 
+async def test_middleware_sets_context_and_404_unknown_host():
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from shop.control.crypto import generate_master_key
+    from shop.control.runtime import TenantRuntime
+
+    runtime = TenantRuntime(object(), control_db=object(), master_key=generate_master_key())
+    ctx = _ctx()
+
+    async def fake_resolve_host(host: str):
+        return ctx if host == "linda.aikeybot.ru" else None
+
+    runtime.resolve_host = fake_resolve_host  # type: ignore[method-assign]
+    app = web.Application(middlewares=[runtime.make_middleware()])
+
+    async def ping(request):
+        tenant = current_tenant()
+        return web.json_response({"slug": tenant.slug if tenant else None})
+
+    app.router.add_get("/api/ping", ping)
+    app.router.add_get("/", lambda _r: web.Response(text="ok"))
+    async with TestClient(TestServer(app)) as client:
+        r = await client.get("/api/ping", headers={"Host": "linda.aikeybot.ru"})
+        assert r.status == 200
+        assert (await r.json())["slug"] == "linda"
+        r = await client.get("/api/ping", headers={"Host": "unknown.aikeybot.ru"})
+        assert r.status == 404
+        r = await client.get("/", headers={"Host": "127.0.0.1:8080"})
+        assert r.status == 200
+
+
 def test_cache_tenant_key_isolation():
     # Ключи кэша API формируются через tenant_cache_key; проверим базовый контракт.
     token_a = set_current_tenant(_ctx(slug="a"))

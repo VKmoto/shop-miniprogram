@@ -153,6 +153,10 @@ def _verify_init_data(raw: Optional[str]) -> tuple[str, int, str, str, str]:
     raise last or MiniAppAuthError("не удалось проверить подпись")
 
 
+def _platform_owner_id(platform: str) -> int:
+    return telegram_owner_id() if platform == "telegram" else max_owner_id()
+
+
 async def _authenticate(request: web.Request) -> Authed:
     """Кто пришёл: мини-апп (X-Init-Data) или браузер (cookie после входа)."""
     raw = request.headers.get("X-Init-Data")
@@ -181,7 +185,10 @@ async def _authenticate(request: web.Request) -> Authed:
         account = await session.get(PlatformAccount, account_id)
         if account is None:
             raise MiniAppAuthError("аккаунт не найден")
-        is_owner = await account_repo.is_owner_account(session, account)
+        owner_id = _platform_owner_id(platform)
+        is_owner = (
+            bool(owner_id) and str(account.external_id) == str(owner_id)
+        ) or await account_repo.is_owner_account(session, account)
     return Authed(
         account=account, role="owner" if is_owner else "buyer",
         platform=platform, user_id=str(account.external_id),
@@ -275,7 +282,10 @@ async def web_auth_code(request: web.Request) -> web.Response:
         account = await session.get(PlatformAccount, account_id)
         if account is None:
             return _err(401, "auth", "Аккаунт не найден")
-        is_owner = await account_repo.is_owner_account(session, account)
+        owner_id = _platform_owner_id(account.platform)
+        is_owner = (
+            bool(owner_id) and str(account.external_id) == str(owner_id)
+        ) or await account_repo.is_owner_account(session, account)
         platform = account.platform
     logger.info("веб-вход по коду: аккаунт %s (%s)", account_id,
                 "владелец" if is_owner else "покупатель")
