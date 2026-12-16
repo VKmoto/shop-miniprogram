@@ -12,6 +12,8 @@ interface SelectFieldProps {
   options: Option[];
   hint?: string;
   disabled?: boolean;
+  /** Показать звёздочку обязательного поля. */
+  required?: boolean;
   /** Пустая строка-опция «не выбрано» с этим текстом (например «Без раздела»). */
   emptyLabel?: string;
 }
@@ -24,6 +26,7 @@ export function SelectField({
   options,
   hint,
   disabled,
+  required,
   emptyLabel,
 }: SelectFieldProps) {
   const id = useId();
@@ -35,6 +38,7 @@ export function SelectField({
         style={{ fontSize: 13, fontWeight: 600, color: "var(--text-muted)" }}
       >
         {label}
+        {required ? <span style={{ color: "var(--danger)" }}> *</span> : null}
       </label>
       <select
         id={id}

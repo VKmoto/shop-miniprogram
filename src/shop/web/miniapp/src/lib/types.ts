@@ -8,6 +8,8 @@ export interface Me {
   role: Role;
   display_name: string;
   contact_shared: boolean;
+  /** Телефон из последнего заказа (для подстановки в оформление). */
+  last_phone?: string;
 }
 
 export interface MediaRef {
@@ -41,6 +43,8 @@ export interface CatalogProduct {
   price: string;
   /** true — у товара есть фасовки, price = минимальная («от …») */
   has_variants?: boolean;
+  /** id самой дешёвой активной фасовки — её добавляет быстрая кнопка «+». */
+  default_variant_id?: string;
   category_id: string;
   media: MediaRef[];
 }
@@ -146,7 +150,7 @@ export interface OrderTimeline {
  *  служебные реплики (не в bubble). created_at — ISO. */
 export interface ChatMessage {
   id: string;
-  author: "buyer" | "owner";
+  author: "buyer" | "owner" | "system";
   text: string;
   is_system: boolean;
   created_at: string;
@@ -165,6 +169,9 @@ export interface CheckoutDelivery {
   comment: string;
   option_id?: string;
   tracking?: string;
+  /** Отдельный телефон для доставки (например, привязанный к Озон). */
+  delivery_phone?: string;
+  delivery_phone_label?: string;
   /** Выбранный ПВЗ (для служб с выбором точками); address тогда = адрес точки. */
   point?: DeliveryPoint;
 }
@@ -225,6 +232,9 @@ export interface Delivery {
   comment: string;
   option_id?: string;
   tracking?: string;
+  /** Отдельный телефон для доставки (если спрашивался у покупателя). */
+  delivery_phone?: string;
+  delivery_phone_label?: string;
   /** Выбранный ПВЗ (для служб с выбором точками). */
   point?: DeliveryPoint;
 }
@@ -258,6 +268,8 @@ export interface OwnerOrderFull {
   customer_phone: string;
   customer_name: string;
   tracking: string | null;
+  /** Отметка владелицы «Оплачено» (покупателю не показывается). */
+  paid: boolean;
 }
 
 export interface OwnerProduct {
@@ -300,6 +312,10 @@ export interface DeliveryOption {
   note?: string;
   /** text — адрес словами; служебные — мини-апп показывает выбор ПВЗ кнопками. */
   kind?: DeliveryKind;
+  /** Подпись поля адреса для текстовых вариантов (правит владелица). */
+  address_label?: string;
+  /** Подпись поля телефона для текстовых вариантов (правит владелица). */
+  phone_label?: string;
 }
 
 /** Карточка пункта выдачи от службы доставки (единый вид всех трёх служб). */

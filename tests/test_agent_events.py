@@ -41,9 +41,13 @@ async def client():
 
 
 async def _product(client) -> str:
+    r = await client.post("/api/owner/categories", json={"name": "Мёд"},
+                          headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+    category_id = (await r.json())["id"]
     r = await client.post("/api/owner/products", json={
         "title": "Мёд", "description": "", "price": "100.00",
-        "category_id": None, "stock": 10,
+        "category_id": category_id, "stock": 10,
     }, headers=_hdr(OWNER))
     assert r.status == 200, await r.text()
     return (await r.json())["id"]

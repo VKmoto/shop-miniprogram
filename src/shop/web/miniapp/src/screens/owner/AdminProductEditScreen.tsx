@@ -137,7 +137,9 @@ function EditBody({
     setMediaDragId(null);
     if (!wasDragging || !draggedId) return;
     try {
-      await api.ownerReorderMedia(draggedId, (mediaRef.current ?? []).map((m) => m.id));
+      // Первый аргумент — id ТОВАРА (владелец медиа), а не id перетаскиваемой
+      // плитки; раньше сюда уходил mediaId → 404 и порядок «откатывался».
+      await api.ownerReorderMedia(id, (mediaRef.current ?? []).map((m) => m.id));
       hapticNotify("success");
       onSaved();
     } catch {
@@ -169,7 +171,7 @@ function EditBody({
   const { data: categories } = useApi(() => api.ownerCategories(), []);
 
   const priceOk = /^\d+(\.\d{1,2})?$/.test(price.trim());
-  const valid = title.trim().length >= 2 && priceOk;
+  const valid = title.trim().length >= 2 && priceOk && categoryId !== "";
 
   const save = async () => {
     if (!valid || busy) return;
@@ -273,10 +275,11 @@ function EditBody({
         <Field label={t("app.admin_categories_screen.203")} required value={title} onChange={setTitle} />
         <SelectField
           label={t("app.admin_categories_screen.200")}
+          required
           value={categoryId}
           onChange={setCategoryId}
           options={categories ? categoryOptions(categories) : []}
-          emptyLabel={categories === undefined ? t("app.profile_screen.157") : t("app.admin_product_edit_screen.295")}
+          emptyLabel={categories === undefined ? t("app.profile_screen.157") : t("app.admin_product_edit_screen.choose_category")}
         />
         <Field label={t("app.admin_product_edit_screen.296")} value={description} onChange={setDescription} multiline />
         {variants.length === 0 ? (

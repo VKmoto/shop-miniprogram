@@ -104,13 +104,18 @@ def _variants_view(p: Product, media_fn, *, only_active: bool = True) -> list[di
     return out
 
 
+def _cheapest_variant(p: Product):
+    """Самая дешёвая активная фасовка (None — если активных фасовок нет)."""
+    variants = [v for v in getattr(p, "variants", []) if getattr(v, "is_active", True)]
+    if not variants:
+        return None
+    return min(variants, key=lambda v: (Decimal(str(v.price)), int(v.id)))
+
+
 def _min_variant_price(p: Product):
     """Минимальная цена по активным фасовкам (None — если фасовок нет)."""
-    prices = [
-        Decimal(str(v.price)) for v in getattr(p, "variants", [])
-        if getattr(v, "is_active", True)
-    ]
-    return min(prices) if prices else None
+    variant = _cheapest_variant(p)
+    return Decimal(str(variant.price)) if variant is not None else None
 
 
 def category_tree(categories, counts: dict[int, int] | None = None) -> list[dict]:
@@ -193,10 +198,14 @@ def catalog_product(p: Product) -> dict:
     Отдаём до 5 фото — этого хватает для свайпа по обложке.
     """
     min_price = _min_variant_price(p)
+    default_variant = _cheapest_variant(p)
     return {
         "id": str(p.id), "title": p.title,
         "price": money(min_price if min_price is not None else p.price),
         "has_variants": min_price is not None,
+        # быстрый «+» в каталоге кладёт в корзину именно самую дешёвую фасовку;
+        # без variant_id корзина не знала бы её название и показывала только цену
+        "default_variant_id": str(default_variant.id) if default_variant is not None else "",
         "category_id": "" if p.category_id is None else str(p.category_id),
         # обложка = первое медиа (фото или видео): видео карточка умеет
         # показывать первым кадром, иначе ролик «пропадал» из каталога
@@ -308,6 +317,7 @@ def owner_order_full(o: Order) -> dict:
         "customer_phone": _s(o.customer_phone),
         "customer_name": _s(o.customer_name),
         "tracking": tracking or None,
+        "paid": bool(getattr(o, "paid", False)),
     }
 
 

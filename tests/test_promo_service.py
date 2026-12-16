@@ -106,36 +106,33 @@ def test_build_promo_text_passthrough_and_default():
     assert ps.build_promo_text("🍯 Акция") == "🍯 Акция"
 
 
-# ------------------------------------------------------------------ кнопки
-async def test_build_promo_buttons_telegram_webapp_with_startapp():
+# ------------------------------------------------------------------ ссылка вместо кнопки
+async def test_build_promo_link_telegram_bot_deeplink():
     api = FakeApi(platform="telegram")
-    rows = await ps.build_promo_buttons(api, "promo_abcd1234")
-    assert len(rows) == 1 and len(rows[0]) == 1
-    btn = rows[0][0]
-    assert btn.kind == "web_app"
-    assert "магазин" in btn.text.lower()
-    # TG-кнопка — web_app с url и startapp=код (url не пустой, query на месте)
-    assert btn.url.startswith("https://")
-    assert "startapp=promo_abcd1234" in btn.url
+    link = await ps.build_promo_link(api, "promo_abcd1234")
+    assert link == "https://t.me/shop_bot?startapp=promo_abcd1234"
 
 
-async def test_build_promo_buttons_max_open_app_deeplink():
+async def test_build_promo_link_max_bot_deeplink():
     ps._ME_CACHE.clear()
     api = FakeApi(platform="max", me_username="my_shop_bot")
-    rows = await ps.build_promo_buttons(api, "promo_zzz")
-    btn = rows[0][0]
-    assert btn.kind == "web_app"
-    assert btn.url == "https://max.ru/my_shop_bot?startapp=promo_zzz"
-    assert btn.payload.get("bot") == "my_shop_bot"
+    link = await ps.build_promo_link(api, "promo_zzz")
+    assert link == "https://max.ru/my_shop_bot?startapp=promo_zzz"
     ps._ME_CACHE.clear()
 
 
-async def test_build_promo_buttons_pass_validate_rows():
-    from shop.messengers.base import validate_rows
-    api = FakeApi(platform="max", me_username="b")
-    rows = await ps.build_promo_buttons(api, "promo_x")
-    validate_rows(rows)   # не должно бросить
+async def test_build_promo_link_without_username_empty():
     ps._ME_CACHE.clear()
+    api = FakeApi(platform="telegram", me_username="")
+    assert await ps.build_promo_link(api, "promo_x") == ""
+    ps._ME_CACHE.clear()
+
+
+def test_build_promo_message_appends_link():
+    msg = ps.build_promo_message("Мёд к чаю!", "https://t.me/shop_bot?startapp=promo_x")
+    assert msg.startswith("Мёд к чаю!")
+    assert "https://t.me/shop_bot?startapp=promo_x" in msg
+    assert "лавку" in ps.build_promo_message("", "")  # пустой текст → дефолт
 
 
 # ------------------------------------------------------------------ resolve_promo_source
@@ -203,15 +200,17 @@ async def test_send_promo_to_owner_dispatches_both(monkeypatch):
     assert ok is True
     await disp.drain()
 
-    # telegram → send_text во «владелица» TG-чат
+    # telegram → send_text во «владелица» TG-чат; вместо кнопки — ссылка на бота
     tg_api = next(a for a in disp.apis if a.platform == "telegram")
     assert tg_api.sent and tg_api.sent[0]["chat_id"] == "777"
     assert "Мёд к чаю!" in tg_api.sent[0]["text"]
-    # кнопка present
-    assert tg_api.sent[0]["buttons"][0][0].kind == "web_app"
-    # max → send_text в u:<owner>
+    assert "https://t.me/shop_bot?startapp=promo_abcd1234" in tg_api.sent[0]["text"]
+    assert tg_api.sent[0]["buttons"] is None
+    # max → send_text в u:<owner>, ссылка на MAX-бота
     max_api = next(a for a in disp.apis if a.platform == "max")
     assert max_api.sent and max_api.sent[0]["chat_id"] == "u:888"
+    assert "https://max.ru/shop_bot?startapp=promo_abcd1234" in max_api.sent[0]["text"]
+    assert max_api.sent[0]["buttons"] is None
     ps._ME_CACHE.clear()
 
 
@@ -259,9 +258,11 @@ async def test_send_promo_to_owner_uses_cover_media(monkeypatch):
     await disp.drain()
     tg_api = next(a for a in disp.apis if a.platform == "telegram")
     assert tg_api.media_sent and tg_api.media_sent[0]["chat_id"] == "777"
+    assert "https://t.me/shop_bot?startapp=promo_abcd1234" in tg_api.media_sent[0]["caption"]
     max_api = next(a for a in disp.apis if a.platform == "max")
     # у обложки нет max_token → MAX откатился на send_text
     assert max_api.media_sent == [] and max_api.sent
+    assert "https://max.ru/shop_bot?startapp=promo_abcd1234" in max_api.sent[0]["text"]
     ps._ME_CACHE.clear()
 
 
@@ -302,6 +303,8 @@ async def test_publish_pins_via_adapter(monkeypatch):
     await disp.drain()
     max_api = disp.apis[0]
     assert max_api.sent and max_api.sent[0]["chat_id"] == "c1"
+    assert "https://max.ru/shop_bot?startapp=promo_abcd1234" in max_api.sent[0]["text"]
+    assert max_api.sent[0]["buttons"] is None
     # pin вызван на полученный mid (m1)
     assert max_api.pinned and max_api.pinned[0][0] == "c1"
     ps._ME_CACHE.clear()

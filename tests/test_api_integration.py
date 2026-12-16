@@ -70,9 +70,13 @@ def _hdr(user_id: int) -> dict:
 
 
 async def _mk_product(client, price="120.50"):
+    r = await client.post("/api/owner/categories", json={"name": "Мёд"},
+                          headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+    category_id = (await r.json())["id"]
     r = await client.post("/api/owner/products", json={
         "title": "Мёд гречишный", "description": "0,5 л", "price": price,
-        "category_id": None, "stock": None,
+        "category_id": category_id, "stock": None,
     }, headers=_hdr(OWNER))
     assert r.status == 200, await r.text()
     return (await r.json())["id"]
@@ -155,7 +159,48 @@ async def test_checkout_persists_contact_shared_in_db(client):
     }, headers=_hdr(BUYER))
     # перечитываем роль СВЕЖИМ запросом — contact_shared должен быть True из БД
     r = await client.get("/api/me", headers=_hdr(BUYER))
-    assert (await r.json())["contact_shared"] is True
+    me = await r.json()
+    assert me["contact_shared"] is True
+    # и телефон прошлого заказа доступен для подстановки в форму
+    assert me["last_phone"] == "+7"
+
+
+async def test_delivery_phone_and_custom_labels(client):
+    """Текстовый вариант доставки (Озон): свои подписи адреса/телефона и отдельный телефон."""
+    options = [{
+        "id": "d-ozon", "label": "Озон", "approx_price": "500.00",
+        "note": "", "kind": "text",
+        "address_label": "Адрес удобного ПВЗ",
+        "phone_label": "Номер телефона, привязанный к личному кабинету Озон",
+    }]
+    r = await client.patch("/api/owner/settings", json={"delivery_options": options},
+                           headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+    r = await client.get("/api/delivery-options")
+    ozon = next(o for o in await r.json() if o["id"] == "d-ozon")
+    assert ozon["address_label"] == options[0]["address_label"]
+    assert ozon["phone_label"] == options[0]["phone_label"]
+
+    pid = await _mk_product(client)
+    await client.post("/api/cart/add", json={"product_id": int(pid), "qty": 1},
+                      headers=_hdr(BUYER))
+    r = await client.post("/api/orders/checkout", json={
+        "delivery": {
+            "name": "Аня", "phone": "+7 900 000-00-00",
+            "address": "ПВЗ Озон, Тверская 1", "comment": "",
+            "option_id": "d-ozon",
+            "delivery_phone": "+7 999 111-22-33",
+            "delivery_phone_label": options[0]["phone_label"],
+        },
+        "consent_contact": True, "attempt_id": "api-ozon-1",
+    }, headers=_hdr(BUYER))
+    assert r.status == 200, await r.text()
+    number = (await r.json())["order_number"]
+    r = await client.get(f"/api/owner/orders/{urllib.parse.quote(number)}", headers=_hdr(OWNER))
+    order = await r.json()
+    assert order["delivery"]["delivery_phone"] == "+7 999 111-22-33"
+    assert order["delivery"]["delivery_phone_label"] == options[0]["phone_label"]
+
 
 
 async def test_timeline_contact_hidden_until_approved(client):
@@ -357,6 +402,83 @@ async def test_chat_pushes_go_to_the_right_side(client, monkeypatch):
                       json={}, headers=_hdr(OWNER))
     assert len(pushes) == 3
     assert pushes[2]["to_owner"] is False and pushes[2]["chat_id"] == str(BUYER)
+
+
+async def test_chat_delete_own_message(client):
+    number = await _mk_order(client, attempt="chat-att-del")
+    qn = urllib.parse.quote(number)
+
+    r = await client.post(f"/api/orders/{qn}/messages",
+                          json={"text": "моё сообщение"}, headers=_hdr(OWNER))
+    owner_msg = await r.json()
+    r = await client.post(f"/api/orders/{qn}/messages",
+                          json={"text": "сообщение покупателя"}, headers=_hdr(BUYER))
+    buyer_msg = await r.json()
+    r = await client.get(f"/api/orders/{qn}/messages", headers=_hdr(OWNER))
+    system_id = (await r.json())["messages"][0]["id"]
+
+    # владелица удаляет своё сообщение
+    r = await client.delete(f"/api/orders/{qn}/messages/{owner_msg['id']}",
+                            headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+    r = await client.get(f"/api/orders/{qn}/messages", headers=_hdr(BUYER))
+    ids = [m["id"] for m in (await r.json())["messages"]]
+    assert owner_msg["id"] not in ids
+
+    # чужое и служебное удалить нельзя
+    r = await client.delete(f"/api/orders/{qn}/messages/{buyer_msg['id']}",
+                            headers=_hdr(OWNER))
+    assert r.status == 403
+    r = await client.delete(f"/api/orders/{qn}/messages/{system_id}",
+                            headers=_hdr(OWNER))
+    assert r.status == 400
+    # покупатель удаляет своё
+    r = await client.delete(f"/api/orders/{qn}/messages/{buyer_msg['id']}",
+                            headers=_hdr(BUYER))
+    assert r.status == 200
+
+
+async def test_tracking_adds_system_message_to_chat(client):
+    number = await _mk_order(client, attempt="chat-att-trk")
+    qn = urllib.parse.quote(number)
+    r = await client.post(f"/api/owner/orders/{qn}/tracking",
+                          json={"tracking": "TRACK-123"}, headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+    r = await client.get(f"/api/orders/{qn}/messages", headers=_hdr(BUYER))
+    msgs = (await r.json())["messages"]
+    track_msgs = [m for m in msgs if m["is_system"] and "TRACK-123" in m["text"]]
+    assert len(track_msgs) == 1
+    # повторное сохранение того же номера не дублирует сообщение
+    await client.post(f"/api/owner/orders/{qn}/tracking",
+                      json={"tracking": "TRACK-123"}, headers=_hdr(OWNER))
+    r = await client.get(f"/api/orders/{qn}/messages", headers=_hdr(BUYER))
+    assert len([m for m in (await r.json())["messages"] if "TRACK-123" in m["text"]]) == 1
+    # смена номера — новое служебное сообщение
+    await client.post(f"/api/owner/orders/{qn}/tracking",
+                      json={"tracking": "TRACK-456"}, headers=_hdr(OWNER))
+    r = await client.get(f"/api/orders/{qn}/messages", headers=_hdr(BUYER))
+    texts = [m["text"] for m in (await r.json())["messages"]]
+    assert any("TRACK-456" in t for t in texts)
+    assert any("TRACK-123" in t for t in texts)
+
+
+async def test_owner_paid_checkbox_persists_and_is_hidden_from_buyer(client):
+    number = await _mk_order(client, attempt="chat-att-paid")
+    qn = urllib.parse.quote(number)
+    r = await client.get(f"/api/owner/orders/{qn}", headers=_hdr(OWNER))
+    order = await r.json()
+    assert order["paid"] is False
+    r = await client.patch(f"/api/owner/orders/{qn}/paid", json={"paid": True},
+                           headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+    r = await client.get(f"/api/owner/orders/{qn}", headers=_hdr(OWNER))
+    assert (await r.json())["paid"] is True
+    # покупатель не видит флаг и не может его менять
+    r = await client.get(f"/api/orders/{qn}/timeline", headers=_hdr(BUYER))
+    assert "paid" not in await r.json()
+    r = await client.patch(f"/api/owner/orders/{qn}/paid", json={"paid": False},
+                           headers=_hdr(BUYER))
+    assert r.status == 403
 
 
 # ---------------- owner stats (регрессия: раньте period=total, repeat=0, clients=new)

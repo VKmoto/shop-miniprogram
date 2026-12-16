@@ -214,3 +214,21 @@ async def reorder_products(session: AsyncSession, ordered_ids: list[int]) -> Non
         product.position = pos
         pos += 1
     await session.flush()
+
+
+async def assign_missing_product_categories(session: AsyncSession) -> int:
+    """Присвоить товарам без раздела первый попавшийся (минимальный id).
+
+    Нужно для старых товаров, созданных до того, как раздел стал обязательным.
+    Идемпотентно; если разделов ещё нет — ничего не делает и возвращает 0.
+    """
+    first_id = await session.scalar(select(Category.id).order_by(Category.id).limit(1))
+    if first_id is None:
+        return 0
+    products = list((await session.scalars(
+        select(Product).where(Product.category_id.is_(None))
+    )).all())
+    for product in products:
+        product.category_id = int(first_id)
+    await session.flush()
+    return len(products)

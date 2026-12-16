@@ -191,7 +191,7 @@ export function AdminProductsScreen() {
                           e.stopPropagation();
                           try { p.is_active ? await api.ownerHideProduct(p.id) : await api.ownerShowProduct(p.id); reload(); } catch { hapticNotify("error"); }
                         }}>
-                        {p.is_active ? <EyeSlash size={20} /> : <Eye size={20} />}
+                        {p.is_active ? <Eye size={20} /> : <EyeSlash size={20} />}
                       </button>
                       <button type="button" aria-label={t("app.admin_payment_details_screen.282")} className="pressable"
                         style={{ width: 44, height: 44, border: 0, background: "transparent", color: "var(--danger)", cursor: "pointer" }}

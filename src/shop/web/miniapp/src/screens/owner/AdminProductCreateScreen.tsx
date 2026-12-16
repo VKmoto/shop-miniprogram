@@ -61,7 +61,8 @@ export function AdminProductCreateScreen() {
   // цену товара берём минимальную. Без фасовок цена обязательна, остаток — нет:
   // пустое поле означает «под заказ».
   const valid =
-    title.trim().length >= 2 && variantsOk && (variants.length > 0 || priceOk);
+    title.trim().length >= 2 && categoryId !== "" && variantsOk
+    && (variants.length > 0 || priceOk);
 
   const previews = useMemo(
     () => files.map((f) => ({ file: f, url: f.type.startsWith("image/") ? URL.createObjectURL(f) : "" })),
@@ -150,10 +151,12 @@ export function AdminProductCreateScreen() {
           <Field label={t("app.admin_categories_screen.203")} required value={title} onChange={setTitle} />
           <SelectField
             label={t("app.admin_categories_screen.200")}
+            required
             value={categoryId}
             onChange={setCategoryId}
             options={categories ? categoryOptions(categories) : []}
-            emptyLabel={categories === undefined ? t("app.profile_screen.157") : t("app.admin_product_edit_screen.295")}
+            emptyLabel={categories === undefined ? t("app.profile_screen.157") : t("app.admin_product_edit_screen.choose_category")}
+            hint={categories && categories.length === 0 ? t("app.admin_product_create.no_categories") : undefined}
           />
           <Field label={t("app.admin_product_edit_screen.296")} value={description} onChange={setDescription} multiline />
           {variants.length === 0 ? (

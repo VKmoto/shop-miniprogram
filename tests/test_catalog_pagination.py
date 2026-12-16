@@ -32,11 +32,15 @@ async def client():
 
 
 async def _make_products(client, count: int) -> list[str]:
+    r = await client.post("/api/owner/categories", json={"name": "Товары"},
+                          headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+    category_id = (await r.json())["id"]
     ids = []
     for i in range(count):
         r = await client.post("/api/owner/products", json={
             "title": f"Товар {i:02d}", "description": "", "price": "100.00",
-            "category_id": None, "stock": 5,
+            "category_id": category_id, "stock": 5,
         }, headers=_hdr(OWNER))
         assert r.status == 200, await r.text()
         ids.append((await r.json())["id"])
@@ -73,7 +77,10 @@ async def test_catalog_category_filter(client):
     r = await client.post("/api/owner/categories", json={"name": "Мёд"}, headers=_hdr(OWNER))
     assert r.status == 200, await r.text()
     cat = (await r.json())["id"]
-    for title, cat_id in (("Мёд липовый", cat), ("Чай", None)):
+    r = await client.post("/api/owner/categories", json={"name": "Чай"}, headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+    other = (await r.json())["id"]
+    for title, cat_id in (("Мёд липовый", cat), ("Чай", other)):
         await client.post("/api/owner/products", json={
             "title": title, "description": "", "price": "100.00",
             "category_id": cat_id, "stock": 5,

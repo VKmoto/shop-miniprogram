@@ -130,6 +130,16 @@ async def send_payment_details(
     )
 
 
+async def add_tracking_message(
+    session: AsyncSession, order: Order, *, tracking: str,
+) -> OrderMessage:
+    """Служебное сообщение в чат: владелица указала/обновила трек-номер."""
+    return await chat_repo.add_message(
+        session, order.id, author="system", text=t("chat.tracking_message", tracking=tracking),
+        is_system=True,
+    )
+
+
 def message_view(m: OrderMessage) -> dict:
     """JSON-форма сообщения для мини-аппа (front ждёт стабильные поля)."""
     v: dict = {

@@ -121,9 +121,13 @@ async def test_token_shown_once_and_stored_hashed(client):
 async def test_v1_catalog_money_in_kopeks(client):
     token, _ = await _create_agent(client)
     await _enable(client, enabled=True, buyer_enabled=True)
+    r = await client.post("/api/owner/categories", json={"name": "Мёд"},
+                          headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+    category_id = (await r.json())["id"]
     r = await client.post("/api/owner/products", json={
         "title": "Мёд", "description": "", "price": "120.50",
-        "category_id": None, "stock": 3,
+        "category_id": category_id, "stock": 3,
     }, headers=_hdr(OWNER))
     assert r.status == 200, await r.text()
 

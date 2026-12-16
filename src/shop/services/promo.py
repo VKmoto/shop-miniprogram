@@ -1,21 +1,19 @@
 """Сервис промо-сообщений (SPEC §6.6) — чистые builders + оркестраторы отправки.
 
 Структура (важно для тестов, повторяет паттерн bot/notify.py):
-- `build_promo_text` / `build_promo_buttons` — ЧИСТЫЕ builders: текст — синхронно,
-  кнопки — асинхронно только потому, что для MAX нужен username бота из get_me()
-  (лениво кэшируется, как в buyer_handlers). Сети и БД здесь нет.
+- `build_promo_text` — синхронный builder текста.
+- `build_promo_link` — ссылка на бота платформы с `startapp=<код>` для атрибуции;
+  для MAX нужен username бота из get_me() (лениво кэшируется, как в buyer_handlers).
+  Сети и БД здесь нет.
 - `send_promo_to_owner` / `publish_to_max_targets` — оркестраторы: грузят промо из
   БД в СВОЕЙ сессии, а сетевую отправку делегируют `dispatcher.submit_notify`
   (безопасный путь отправить из HTTP-лупа — fn(api) исполнится в loop воркера).
 - `resolve_promo_source` — чистый парсер start_param → источник атрибуции;
   `resolve_promo_source_from_db` — та же проверка + что код активного промо есть в БД.
 
-Почему кнопки собираются ВНУТРИ fn(api): для MAX deep-link нужен username бота
-(get_me), а адаптер (и его aiohttp-сессия) живёт в loop воркера, а не в HTTP-лупе.
-Поэтому и get_me, и send_text/pin делаем внутри колбэка, который уйдёт в воркер.
-
-Лимиты MAX: web_app-кнопка — одна «интерактивная» (лимит ≤3 в ряду), прогоняем
-validate_rows на всякий случай, чтобы падать на этапе сборки, а не в мессенджере.
+Кнопка «Открыть магазин» больше не используется: в тексте сообщения появляется
+обычная ссылка на бота (она переживает пересылку и работает в каналах). Ссылка
+строится ВНУТРИ fn(api), потому что username бота берётся из get_me().
 """
 from __future__ import annotations
 
@@ -26,7 +24,7 @@ from shop import config
 from shop.bot.notify import owner_chat_id
 from shop.db import catalog_repo, promo_repo
 from shop.kit.i18n import t
-from shop.messengers.base import ButtonSpec, MediaRef, validate_rows
+from shop.messengers.base import MediaRef
 
 # Ленивый кэш (id, username) по платформе — get_me() не дёргаем на каждую сборку
 # (тот же приём, что в buyer_handlers._ME_CACHE).
@@ -118,7 +116,7 @@ def build_promo_text(text: str) -> str:
     return body if body else t("promo.default_text")
 
 
-# ------------------------------------------------------------------ кнопка (нужен get_me)
+# ------------------------------------------------------------------ ссылка (нужен get_me)
 async def _get_me_cached(api) -> tuple[str, str]:
     platform = getattr(api, "platform", "") or ""
     cached = _ME_CACHE.get(platform)
@@ -130,36 +128,31 @@ async def _get_me_cached(api) -> tuple[str, str]:
     return pair
 
 
-async def build_promo_buttons(api, code: str) -> list[list[ButtonSpec]]:
-    """Одна крупная web_app-кнопка «🛍 Открыть магазин» с deep-link атрибуции.
+async def build_promo_link(api, code: str) -> str:
+    """Ссылка на бота платформы с deep-link `startapp=<код>`.
 
-    Отличается от buyer_handlers.build_shop_button тем, что несёт start_param=code
-    (для атрибуции источника заказа). Различие платформ (SPEC §6.6):
-    - Telegram: web_app.url = WEBHOOK_URL/app?startapp=<код> — query доходит до
-      initDataUnsafe.start_param (адаптер берёт b.url как есть, если он задан).
-    - MAX: open_app deep link = https://max.ru/<username>?startapp=<код>; username
-      берём из get_me() (лениво кэшируется), плюс payload.bot (адаптер max.py кладёт
-      payload["bot"] в attachment как поле bot). Тот же приём, что в build_shop_button,
-      только вместо фиксированного startapp=shop — startapp=<код> для атрибуции.
+    - Telegram: `https://t.me/<bot_username>?startapp=<код>` — открывает Main Mini App
+      бота и передаёт start_param (официальный deep-link Telegram);
+    - MAX: `https://max.ru/<bot_username>?startapp=<код>`.
+    Имя бота берём из get_me() (кэшируется), поэтому ссылка всегда актуальная.
+    Если username неизвестен — возвращаем пустую строку (ссылка не добавляется).
     """
     platform = getattr(api, "platform", "") or ""
+    _id, username = await _get_me_cached(api)
+    uname = (username or "").strip().lstrip("@")
+    if not uname:
+        return ""
     sp = (code or "").strip()
-    if platform == "max":
-        _id, username = await _get_me_cached(api)
-        uname = username.lstrip("@")
-        link = f"https://max.ru/{uname}?startapp={sp}" if uname else ""
-        payload: dict[str, Any] = {}
-        if uname:
-            payload["bot"] = uname
-        btn = ButtonSpec(kind="web_app", text=t("app.shop_button"), url=link, payload=payload)
-    else:
-        base = (config.WEBHOOK_URL or "").rstrip("/")
-        url = f"{base}/app?startapp={sp}" if base else ""
-        btn = ButtonSpec(kind="web_app", text=t("app.shop_button"), url=url)
-    rows = [[btn]]
-    # Прогоняем лимиты MAX заранее (web_app — «интерактивная», лимит ≤3 в ряду).
-    validate_rows(rows)
-    return rows
+    base = "https://max.ru" if platform == "max" else "https://t.me"
+    return f"{base}/{uname}?startapp={sp}" if sp else f"{base}/{uname}"
+
+
+def build_promo_message(text: str, link: str) -> str:
+    """Текст промо + строка с рабочей ссылкой на бота (вместо кнопки)."""
+    body = build_promo_text(text)
+    if not link:
+        return body
+    return f"{body}\n\n{t('promo.link_line', link=link)}"
 
 
 # ------------------------------------------------------------------ медиа-обложка → MediaRef
@@ -226,11 +219,12 @@ async def send_promo_to_owner(dispatcher, database, *, promo_id: int) -> bool:
 
         def _make_fn(chat_id_=chat_id, text_=text, code_=code, media_=media):
             async def _fn(api):
-                buttons = await build_promo_buttons(api, code_)
+                link = await build_promo_link(api, code_)
+                body = build_promo_message(text_, link)
                 if media_ is not None:
-                    mid = await api.send_media(chat_id_, media_, caption=text_, buttons=buttons)
+                    mid = await api.send_media(chat_id_, media_, caption=body)
                     return mid or ""
-                return await api.send_text(chat_id_, text_, buttons)
+                return await api.send_text(chat_id_, body)
             return _fn
 
         submit = getattr(dispatcher, "submit_notify", None)
@@ -289,11 +283,12 @@ async def publish_to_max_targets(dispatcher, database, *, promo_id: int) -> dict
 
         def _make_fn(chat_id_=chat_id, text_=text, code_=code, media_=media, want_pin_=want_pin):
             async def _fn(api):
-                buttons = await build_promo_buttons(api, code_)
+                link = await build_promo_link(api, code_)
+                body = build_promo_message(text_, link)
                 if media_ is not None:
-                    mid = await api.send_media(chat_id_, media_, caption=text_, buttons=buttons)
+                    mid = await api.send_media(chat_id_, media_, caption=body)
                 else:
-                    mid = await api.send_text(chat_id_, text_, buttons)
+                    mid = await api.send_text(chat_id_, body)
                 if want_pin_ and mid:
                     await api.pin(chat_id_, str(mid))
                 return mid or ""

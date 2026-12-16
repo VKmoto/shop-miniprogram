@@ -315,6 +315,10 @@ export const api = {
     post<ChatMessage>(`/api/orders/${encodeURIComponent(number)}/messages`, {
       text,
     }),
+  orderDeleteMessage: (number: string, messageId: string) =>
+    del<{ ok: boolean }>(
+      `/api/orders/${encodeURIComponent(number)}/messages/${encodeURIComponent(messageId)}`,
+    ),
   orderSendPhoto: (number: string, file: File) => {
     const form = new FormData();
     form.append("file", file);
@@ -374,6 +378,10 @@ export const api = {
     post<{ ok: true }>(`/api/owner/orders/${encodeURIComponent(number)}/tracking`, {
       tracking,
     }),
+  ownerOrderPaid: (number: string, paid: boolean) =>
+    patch<{ ok: boolean; paid: boolean }>(
+      `/api/owner/orders/${encodeURIComponent(number)}/paid`, { paid },
+    ),
 
   ownerChecklist: (number: string, item_id: string, done: boolean) =>
     post<{ ok: true }>(

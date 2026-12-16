@@ -222,10 +222,12 @@ export function CatalogScreen() {
                   <ProductCard
                     key={product.id}
                     product={product}
-                    inCart={cart.items.find((i) => i.product_id === product.id)?.qty ?? 0}
+                    inCart={cart.items
+                      .filter((i) => i.product_id === product.id)
+                      .reduce((sum, i) => sum + i.qty, 0)}
                     disabled={pending}
-                    onAdd={(id) => {
-                      void add(id);
+                    onAdd={(id, variantId) => {
+                      void add(id, 1, variantId);
                       hapticNotify("success");
                     }}
                     onOpen={(id) => router.navigate(`/product/${id}`)}

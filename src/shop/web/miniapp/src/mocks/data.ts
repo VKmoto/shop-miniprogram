@@ -141,6 +141,7 @@ export function createOrder(opts: {
     items, history: [{ from_status: null, to_status: "new", actor: opts.source, note: "", created_at: iso(0) }],
     delivery: { name: opts.delivery.name, phone: opts.delivery.phone, address: opts.delivery.address, comment: opts.delivery.comment, option_id: opts.delivery.option_id, tracking: opts.delivery.tracking },
     customer_phone: opts.customerPhone, customer_name: opts.customerName, tracking: opts.delivery.tracking ?? null,
+    paid: false,
   };
   state.orders.unshift(order);
   return order;
