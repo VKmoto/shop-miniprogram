@@ -23,17 +23,22 @@ from shop.control.auth import (
     verify_password,
     verify_totp,
 )
+from shop.control.billing import assign_plan, mark_invoice_paid
 from shop.control.crypto import SecretBox
 from shop.control.db import control_database
 from shop.control.models import (
     AdminSession,
     AdminUser,
     AuditLog,
+    Invoice,
+    Plan,
     ProvisioningJob,
+    Subscription,
     Tenant,
 )
 from shop.control.registry import (
     BotSpec,
+    create_plan,
     create_tenant,
     get_tenant_bots,
     get_tenant_by_host,
@@ -249,7 +254,8 @@ def _dashboard_html(rows: list[dict[str, Any]], csrf: str, notice: str = "", err
     parts: list[str] = []
     parts.append(
         "<div class=\"topline\"><div><h1>Магазины</h1>"
-        f"<p class=\"muted\">Платформа {_e(platform_domain())}</p></div>"
+        f"<p class=\"muted\">Платформа {_e(platform_domain())} · "
+        "<a href=\"/admin/billing\">Тарифы и счета</a></p></div>"
         "<form method=\"post\" action=\"/admin/logout\">"
         f"<input type=\"hidden\" name=\"{CSRF_FIELD}\" value=\"{_e(csrf)}\">"
         "<button type=\"submit\">Выйти</button></form></div>"
@@ -303,7 +309,9 @@ def _dashboard_html(rows: list[dict[str, Any]], csrf: str, notice: str = "", err
                 actions.append(("resume", "Возобновить", "primary"))
             if t.status in ("provisioning", "suspended"):
                 actions.append(("retry", "Повторить provisioning", ""))
-            action_html = ""
+            action_html = (
+                f"<a href=\"/admin/tenants/{_e(t.slug)}/billing\">Биллинг</a> "
+            )
             for action, label, cls in actions:
                 action_html += (
                     f"<form class=\"inline\" method=\"post\" action=\"/admin/tenants/{_e(t.slug)}/action\">"
@@ -460,6 +468,211 @@ async def tenant_action(request: web.Request) -> web.Response:
     return _redirect("/admin/?notice=" + quote(notice))
 
 
+def _fmt_dt(value: Any) -> str:
+    return value.strftime("%d.%m.%Y %H:%M") if value else "—"
+
+
+async def billing_page(request: web.Request) -> web.Response:
+    _admin_only(request)
+    current = await _session_for(request)
+    if current is None:
+        return _redirect("/admin/login")
+    _user, session = current
+    database = control_database()
+    try:
+        async with database.session() as db_session:
+            plans = list((await db_session.scalars(select(Plan).order_by(Plan.id))).all())
+            parts = [
+                "<p><a href=\"/admin/\">← Магазины</a></p><h1>Тарифы и счета</h1>",
+            ]
+            notice = str(request.query.get("notice") or "")
+            error = str(request.query.get("error") or "")
+            if notice:
+                parts.append(f"<div class=\"card ok\">{_e(notice)}</div>")
+            if error:
+                parts.append(f"<div class=\"card error\">{_e(error)}</div>")
+            parts.append("<table><thead><tr><th>Код</th><th>Название</th><th>Цена/мес</th><th>Функции</th></tr></thead><tbody>")
+            for plan in plans:
+                features = ", ".join(k for k, v in (plan.features or {}).items() if v) or "—"
+                parts.append(
+                    f"<tr><td>{_e(plan.code)}</td><td>{_e(plan.name)}</td>"
+                    f"<td>{_e(plan.price_month)} {_e(plan.currency)}</td>"
+                    f"<td>{_e(features)}</td></tr>"
+                )
+            if not plans:
+                parts.append("<tr><td colspan=\"4\" class=\"muted\">Тарифов пока нет.</td></tr>")
+            parts.append("</tbody></table>")
+            parts.append(
+                "<div class=\"card\"><h2>Создать тариф</h2>"
+                "<form method=\"post\" action=\"/admin/plans\">"
+                f"<input type=\"hidden\" name=\"{CSRF_FIELD}\" value=\"{_e(session.csrf_token)}\">"
+                "<div class=\"grid\">"
+                "<div><label>Код (латиница)</label><input name=\"code\" type=\"text\" required></div>"
+                "<div><label>Название</label><input name=\"name\" type=\"text\" required></div>"
+                "<div><label>Цена за месяц, ₽</label><input name=\"price_month\" type=\"text\" inputmode=\"decimal\" required></div>"
+                "</div>"
+                "<label style=\"font-weight:400\"><input style=\"width:auto\" type=\"checkbox\" name=\"agent_api\" value=\"1\"> включить агентский API</label>"
+                "<p><button class=\"primary\" type=\"submit\">Создать тариф</button></p></form></div>"
+            )
+            html_body = "".join(parts)
+    finally:
+        await database.dispose()
+    return _html("Тарифы", html_body, csrf=session.csrf_token)
+
+
+async def create_plan_handler(request: web.Request) -> web.Response:
+    user, session, form = await _require_admin(request, require_csrf=True)
+    from decimal import Decimal, InvalidOperation
+
+    try:
+        code = str(form.get("code") or "").strip().lower()
+        name = str(form.get("name") or "").strip()
+        if not code or not name:
+            raise ValueError("Укажите код и название тарифа")
+        try:
+            price = Decimal(str(form.get("price_month") or "0").replace(",", "."))
+        except InvalidOperation:
+            raise ValueError("Цена должна быть числом")
+        database = control_database()
+        try:
+            async with database.session() as db_session:
+                plan = await create_plan(
+                    db_session, code=code, name=name, price_month=price,
+                    features={"agent_api": bool(form.get("agent_api"))},
+                )
+                db_session.add(AuditLog(
+                    actor=user.login, action="plan.create", target=code,
+                    ip=request.remote, details={"price": str(price)},
+                ))
+                plan_id = plan.id
+        finally:
+            await database.dispose()
+    except Exception as exc:  # noqa: BLE001
+        return _redirect("/admin/billing?error=" + quote(str(exc)[:200]))
+    return _redirect("/admin/billing?notice=" + quote(f"Тариф {code} создан"))
+
+
+async def tenant_billing_page(request: web.Request) -> web.Response:
+    _admin_only(request)
+    current = await _session_for(request)
+    if current is None:
+        return _redirect("/admin/login")
+    _user, session = current
+    slug = str(request.match_info.get("slug") or "")
+    database = control_database()
+    try:
+        async with database.session() as db_session:
+            tenant = await get_tenant_by_slug(db_session, slug)
+            if tenant is None:
+                raise web.HTTPNotFound(text="tenant not found")
+            plans = list((await db_session.scalars(select(Plan).where(Plan.is_active.is_(True)).order_by(Plan.id))).all())
+            subscription = await db_session.scalar(
+                select(Subscription).where(Subscription.tenant_id == tenant.id).order_by(Subscription.id.desc())
+            )
+            plan = await db_session.get(Plan, subscription.plan_id) if subscription and subscription.plan_id else None
+            invoices = list((await db_session.scalars(
+                select(Invoice).where(Invoice.tenant_id == tenant.id).order_by(Invoice.id.desc())
+            )).all())
+            notice = str(request.query.get("notice") or "")
+            error = str(request.query.get("error") or "")
+            parts = [f"<p><a href=\"/admin/\">← Магазины</a></p><h1>Биллинг: {_e(tenant.name)}</h1>"
+                     f"<p class=\"muted\">{_e(tenant.slug)} · {_e(tenant.status)}</p>"]
+            if notice:
+                parts.append(f"<div class=\"card ok\">{_e(notice)}</div>")
+            if error:
+                parts.append(f"<div class=\"card error\">{_e(error)}</div>")
+            if subscription is not None:
+                parts.append(
+                    "<div class=\"card\"><b>Текущая подписка:</b> "
+                    f"{_e(plan.name if plan else '—')} · <span class=\"pill\">{_e(subscription.status)}</span>"
+                    f"<div class=\"small\">Период: {_e(_fmt_dt(subscription.period_start))} — {_e(_fmt_dt(subscription.period_end))}</div></div>"
+                )
+            else:
+                parts.append("<div class=\"card muted\">Подписка ещё не назначена.</div>")
+            if plans:
+                options = "".join(
+                    f"<option value=\"{p.id}\">{_e(p.name)} — {_e(p.price_month)} {_e(p.currency)}/мес</option>"
+                    for p in plans
+                )
+                selected = f"<option value=\"\">— выбрать тариф —</option>" if subscription is None else ""
+                parts.append(
+                    "<div class=\"card\"><h2>Назначить тариф</h2>"
+                    "<form method=\"post\" action=\"/admin/tenants/" + _e(slug) + "/billing/assign\">"
+                    f"<input type=\"hidden\" name=\"{CSRF_FIELD}\" value=\"{_e(session.csrf_token)}\">"
+                    f"<select name=\"plan_id\">{selected}{options}</select>"
+                    "<p><button class=\"primary\" type=\"submit\">Назначить</button></p></form></div>"
+                )
+            parts.append("<h2>Счета</h2><table><thead><tr><th>Номер</th><th>Сумма</th><th>Статус</th><th>Срок</th><th>Оплачен</th><th></th></tr></thead><tbody>")
+            for invoice in invoices:
+                action = ""
+                if invoice.status != "paid":
+                    action = (
+                        f"<form method=\"post\" action=\"/admin/invoices/{invoice.id}/paid\" class=\"inline\">"
+                        f"<input type=\"hidden\" name=\"{CSRF_FIELD}\" value=\"{_e(session.csrf_token)}\">"
+                        "<button class=\"primary\" type=\"submit\">Отметить оплачено</button></form>"
+                    )
+                parts.append(
+                    f"<tr><td>{_e(invoice.number or invoice.id)}</td>"
+                    f"<td>{_e(invoice.amount)} {_e(invoice.currency)}</td>"
+                    f"<td><span class=\"pill\">{_e(invoice.status)}</span></td>"
+                    f"<td>{_e(_fmt_dt(invoice.due_at))}</td><td>{_e(_fmt_dt(invoice.paid_at))}</td>"
+                    f"<td>{action}</td></tr>"
+                )
+            if not invoices:
+                parts.append("<tr><td colspan=\"6\" class=\"muted\">Счетов пока нет.</td></tr>")
+            parts.append("</tbody></table>")
+            html_body = "".join(parts)
+    finally:
+        await database.dispose()
+    return _html("Биллинг", html_body, csrf=session.csrf_token)
+
+
+async def assign_plan_handler(request: web.Request) -> web.Response:
+    user, session, form = await _require_admin(request, require_csrf=True)
+    slug = str(request.match_info.get("slug") or "")
+    plan_id_raw = str(form.get("plan_id") or "").strip()
+    database = control_database()
+    try:
+        async with database.session() as db_session:
+            tenant = await get_tenant_by_slug(db_session, slug)
+            if tenant is None:
+                raise web.HTTPNotFound(text="tenant not found")
+            plan = await db_session.get(Plan, int(plan_id_raw)) if plan_id_raw.isdigit() else None
+            if plan is None:
+                return _redirect(f"/admin/tenants/{slug}/billing?error=" + quote("Тариф не найден"))
+            await assign_plan(db_session, tenant, plan)
+            db_session.add(AuditLog(
+                actor=user.login, action="billing.assign_plan", tenant_id=tenant.id,
+                target=slug, ip=request.remote, details={"plan": plan.code},
+            ))
+    finally:
+        await database.dispose()
+    return _redirect(f"/admin/tenants/{slug}/billing?notice=" + quote("Тариф назначен"))
+
+
+async def mark_invoice_paid_handler(request: web.Request) -> web.Response:
+    user, session, form = await _require_admin(request, require_csrf=True)
+    invoice_id = str(request.match_info.get("id") or "")
+    database = control_database()
+    slug = ""
+    try:
+        async with database.session() as db_session:
+            invoice = await db_session.get(Invoice, int(invoice_id)) if invoice_id.isdigit() else None
+            if invoice is None:
+                raise web.HTTPNotFound(text="invoice not found")
+            tenant = await db_session.get(Tenant, invoice.tenant_id)
+            slug = tenant.slug if tenant else ""
+            if await mark_invoice_paid(db_session, invoice, actor=user.login) is not None:
+                if tenant is not None:
+                    db_session.add(AuditLog(
+                        actor=user.login, action="billing.invoice_paid", tenant_id=tenant.id,
+                        target=invoice.number or str(invoice.id), ip=request.remote, details={},
+                    ))
+    finally:
+        await database.dispose()
+    return _redirect(f"/admin/tenants/{slug}/billing?notice=" + quote("Оплата отмечена"))
+
+
 def setup_panel_routes(app: web.Application) -> None:
     app.router.add_get("/admin", dashboard)
     app.router.add_get("/admin/", dashboard)
@@ -468,3 +681,8 @@ def setup_panel_routes(app: web.Application) -> None:
     app.router.add_post("/admin/logout", logout)
     app.router.add_post("/admin/tenants", create_tenant_handler)
     app.router.add_post("/admin/tenants/{slug}/action", tenant_action)
+    app.router.add_get("/admin/billing", billing_page)
+    app.router.add_post("/admin/plans", create_plan_handler)
+    app.router.add_get("/admin/tenants/{slug}/billing", tenant_billing_page)
+    app.router.add_post("/admin/tenants/{slug}/billing/assign", assign_plan_handler)
+    app.router.add_post("/admin/invoices/{id}/paid", mark_invoice_paid_handler)
