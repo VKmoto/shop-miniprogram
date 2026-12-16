@@ -155,6 +155,10 @@ PostgreSQL-кластере; не путать с tenant-базой магази
 - Текущий магазин зарегистрирован как tenant `shop` (host
   `shop.aikeybot.ru`); переключение рантайма на мультитенантность будет
   отдельным этапом (см. `docs/MULTITENANT_PLAN.md`).
+- Мультитенантный рантайм включается `MULTITENANT_RUNTIME_ENABLED=true` в
+  `.env`; до этапа 7 флаг должен оставаться `false` — магазин работает в
+  прежнем режиме. Tenant-вебхуки: `https://hooks.aikeybot.ru/t/<slug>/telegram`
+  и `/max` (Nginx-блок для `hooks` появится на этапе запуска).
 
 ```bash
 cd /home/deploy/apps/shop
