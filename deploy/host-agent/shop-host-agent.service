@@ -1,0 +1,15 @@
+[Unit]
+Description=Shop host agent (Nginx domains + certs)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/python3 /opt/shop-host-agent/shop_host_agent.py
+EnvironmentFile=/root/shop_host_agent.env
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

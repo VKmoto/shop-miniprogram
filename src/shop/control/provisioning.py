@@ -16,14 +16,15 @@ from typing import Any, Optional
 from urllib.parse import quote, urlparse
 
 import asyncpg
+import aiohttp
 from sqlalchemy import select
 
 from shop import config
 from shop.control.crypto import SecretBox, SecretBoxError
 from shop.control.db import control_database
 from shop.control.models import ProvisioningJob, Tenant, TenantBot
-from shop.control.registry import get_tenant_bots
-from shop.control.settings import platform_master_key
+from shop.control.registry import get_tenant_bots, get_tenant_primary_host
+from shop.control.settings import hooks_host, platform_domain, platform_master_key
 from shop.db.migrate import upgrade_database
 
 logger = logging.getLogger("shop.provisioning")
@@ -169,10 +170,13 @@ class ProvisioningWorker:
         try:
             async with database.session() as session:
                 now = utcnow()
+                statuses = ["pending"]
+                if config.MULTITENANT_RUNTIME_ENABLED:
+                    statuses.append("waiting")
                 job = await session.scalar(
                     select(ProvisioningJob)
                     .where(
-                        ProvisioningJob.status == "pending",
+                        ProvisioningJob.status.in_(statuses),
                         ProvisioningJob.available_at <= now,
                     )
                     .order_by(ProvisioningJob.id)
@@ -246,12 +250,119 @@ class ProvisioningWorker:
         if not ok:
             raise ProvisioningError("миграции tenant DB не применились")
 
-        # 4. Финальная активация (домен/вебхуки) выполняется после включения
-        # мультитенантного рантайма на этапе 7.
+        # 4. Финальная активация: только когда мультитенантный рантайм включён.
+        if not config.MULTITENANT_RUNTIME_ENABLED:
+            await _update_job(
+                job_id, status="waiting", step="waiting_runtime",
+                last_error="Ожидает включения MULTITENANT_RUNTIME_ENABLED (этап 7)",
+            )
+            return
+        await _update_job(job_id, step="activate")
+        await self._activate_tenant(tenant_id)
         await _update_job(
-            job_id, status="waiting", step="waiting_runtime",
-            last_error="Ожидает включения MULTITENANT_RUNTIME_ENABLED (этап 7)",
+            job_id, status="done", step="done", finished_at=utcnow(), last_error=None
         )
+
+    async def _activate_tenant(self, tenant_id: uuid.UUID) -> None:
+        """Домен/сертификат, вебхуки, health-check и перевод магазина в active."""
+        from shop.messengers.max import MaxAdapter
+        from shop.messengers.telegram import TelegramAdapter
+        database = control_database()
+        try:
+            async with database.session() as session:
+                tenant = await session.get(Tenant, tenant_id)
+                if tenant is None:
+                    raise ProvisioningError("магазин не найден")
+                primary_host = await get_tenant_primary_host(session, tenant_id) or (
+                    f"{tenant.subdomain}.{platform_domain()}"
+                )
+                bots = await get_tenant_bots(session, tenant_id)
+                box = SecretBox(platform_master_key())
+                bot_configs = []
+                for bot in bots:
+                    if not bot.enabled:
+                        continue
+                    bot_configs.append({
+                        "id": bot.id, "platform": bot.platform,
+                        "token": box.decrypt(bot.token_enc),
+                        "secret": box.decrypt(bot.webhook_secret_enc or ""),
+                    })
+                tenant_slug = tenant.slug
+        finally:
+            await database.dispose()
+
+        agent_url = (os.getenv("HOST_AGENT_URL") or "").rstrip("/")
+        agent_token = (os.getenv("HOST_AGENT_TOKEN") or "").strip()
+        if not agent_url or not agent_token:
+            raise ProvisioningError("HOST_AGENT_URL/HOST_AGENT_TOKEN не заданы")
+        timeout = aiohttp.ClientTimeout(total=300)
+        async with aiohttp.ClientSession(timeout=timeout) as client:
+            async def ensure(hostname: str, root_redirect: bool) -> None:
+                resp = await client.post(
+                    f"{agent_url}/ensure-host",
+                    json={"hostname": hostname, "root_redirect": root_redirect},
+                    headers={"X-Agent-Token": agent_token},
+                )
+                data = await resp.json(content_type=None)
+                if resp.status != 200 or not data.get("ok"):
+                    raise ProvisioningError(
+                        f"host-agent не настроил {hostname}: {data.get('error', resp.status)}"
+                    )
+
+            await ensure(hooks_host(), False)
+            await ensure(primary_host, True)
+
+            webhook_results: list[tuple[int, str]] = []
+            for cfg in bot_configs:
+                platform = cfg["platform"]
+                adapter = (
+                    MaxAdapter(token=cfg["token"]) if platform == "max"
+                    else TelegramAdapter(token=cfg["token"], webhook_url=f"https://{primary_host}")
+                )
+                try:
+                    url = f"https://{hooks_host()}/t/{tenant_slug}/{platform}"
+                    await adapter.register_webhook(url, cfg["secret"])
+                    webhook_results.append((int(cfg["id"]), "registered"))
+                except Exception as exc:  # noqa: BLE001
+                    webhook_results.append((int(cfg["id"]), "error"))
+                    raise ProvisioningError(f"вебхук {platform} не зарегистрирован: {type(exc).__name__}") from exc
+                finally:
+                    close = getattr(adapter, "close", None)
+                    if callable(close):
+                        try:
+                            await close()
+                        except Exception:  # noqa: BLE001
+                            pass
+
+            # Health-check приложения по внутреннему адресу (Host = домен магазина).
+            app_url = (os.getenv("SHOP_APP_URL") or "http://shop-app:8080").rstrip("/")
+            try:
+                async with client.get(f"{app_url}/app/", headers={"Host": primary_host}) as resp:
+                    if resp.status != 200:
+                        raise ProvisioningError(f"health-check /app/: HTTP {resp.status}")
+            except ProvisioningError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                raise ProvisioningError(f"health-check не прошёл: {type(exc).__name__}") from exc
+
+        database = control_database()
+        try:
+            async with database.session() as session:
+                tenant = await session.get(Tenant, tenant_id)
+                if tenant is not None:
+                    tenant.status = "active"
+                    tenant.suspended_at = None
+                for bot_db_id, status_value in webhook_results:
+                    bot = await session.get(TenantBot, bot_db_id)
+                    if bot is not None:
+                        bot.webhook_status = status_value
+                from shop.control.models import AuditLog
+                session.add(AuditLog(
+                    actor="worker", action="tenant.provisioned", tenant_id=tenant_id,
+                    target=tenant_slug, details={"host": primary_host}, ip=None,
+                ))
+        finally:
+            await database.dispose()
 
     async def _fail(self, job_id: int, error: str) -> None:
         database = control_database()
