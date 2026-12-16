@@ -1,0 +1,69 @@
+# Docker Compose для VPS aikeybot.ru (ветка feature/agent-api).
+#
+# Использует УЖЕ существующие на сервере:
+#   - PostgreSQL  → контейнер `postgres` (сеть `internal`), отдельная база/роль shop;
+#   - Redis       → контейнер `redis` (сеть `internal`), отдельная DB;
+#   - Nginx Proxy Manager → контейнер `npm` (сеть `proxy`), он же держит 80/443.
+#
+# Запуск на сервере (из каталога проекта):
+#   docker compose -f docker-compose.vps.yml up -d --build
+#
+# ВАЖНО: один экземпляр app — планировщик, кэши и SSE живут в памяти процесса.
+name: shop-miniapp
+
+services:
+  app:
+    build:
+      context: .
+    image: shop-miniapp:latest
+    container_name: shop-app
+    restart: unless-stopped
+    environment:
+      PORT: "8080"
+      DATABASE_URL: ${DATABASE_URL:?Задайте DATABASE_URL в .env}
+      # --- мессенджеры ---
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_OWNER_ID: ${TELEGRAM_OWNER_ID:-0}
+      MAX_BOT_TOKEN: ${MAX_BOT_TOKEN:-}
+      MAX_OWNER_ID: ${MAX_OWNER_ID:-0}
+      MAX_API_BASE: ${MAX_API_BASE:-https://platform-api2.max.ru}
+      # --- вебхуки / публичный адрес (https, без пути) ---
+      WEBHOOK_URL: ${WEBHOOK_URL:-}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      # --- магазин ---
+      REDIS_URL: ${REDIS_URL:-}
+      N_DAYS_REMINDER: ${N_DAYS_REMINDER:-3}
+      REMINDER_HOURS: ${REMINDER_HOURS:-4}
+      RETENTION_DAYS: ${RETENTION_DAYS:-180}
+      LOCALE: ${LOCALE:-ru}
+      TIMEZONE: ${TIMEZONE:-Europe/Moscow}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # --- доставка (если появятся ключи) ---
+      DELIVERY_PROVIDER: ${DELIVERY_PROVIDER:-none}
+      CDEK_URL: ${CDEK_URL:-https://api.cdek.ru}
+      CDEK_CLIENT_ID: ${CDEK_CLIENT_ID:-}
+      CDEK_CLIENT_SECRET: ${CDEK_CLIENT_SECRET:-}
+      # --- сеть ---
+      TLS_MAX_VERSION: ${TLS_MAX_VERSION:-}
+      TELEGRAM_PROXY: ${TELEGRAM_PROXY:-}
+    networks:
+      - internal
+      - proxy
+    # Диагностика только с самого VPS; публичный вход — через NPM.
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    # Telegram с российского VPS недоступен напрямую; tg-tunnel слушает :18888.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+networks:
+  internal:
+    external: true
+  proxy:
+    external: true

@@ -22,11 +22,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Проверка docker-compose.yml
+      - name: Подготовка .env и проверка compose-файлов
         run: |
           cp .env.vps.example .env
+          sed -i 's#^DATABASE_URL=.*#DATABASE_URL=postgresql://shop:test-pass@db:5432/shop#' .env
+          printf '\nPOSTGRES_USER=shop\nPOSTGRES_PASSWORD=test-pass\nPOSTGRES_DB=shop\n' >> .env
           docker compose config -q
           REDIS_NETWORK=test docker compose -f docker-compose.yml -f docker-compose.redis.yml config -q
+          docker compose -f docker-compose.vps.yml config -q
 
       - name: Сборка образа
         run: docker build -t shop-miniapp:ci .
@@ -34,9 +37,9 @@ jobs:
       - name: Smoke-запуск app + Postgres (миграции и health)
         run: |
           set -e
-          cp .env.vps.example .env
           sed -i 's/^TELEGRAM_BOT_TOKEN=.*/TELEGRAM_BOT_TOKEN=test-token/' .env
           sed -i 's/^WEBHOOK_URL=.*/WEBHOOK_URL=/' .env
+          sed -i 's/^TELEGRAM_PROXY=.*/TELEGRAM_PROXY=/' .env
           docker compose up -d --build
           ok=0
           for i in $(seq 1 60); do

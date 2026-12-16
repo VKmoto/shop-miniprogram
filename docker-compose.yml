@@ -1,8 +1,8 @@
-# Docker Compose для VPS (ветка feature/agent-api).
-# Приложение + PostgreSQL в одном compose-проекте; наружу смотрит только
-# локальный порт приложения (его закрывает ваш nginx/Traefik с HTTPS).
+# Самостоятельный Docker Compose (app + PostgreSQL) — для CI и локальной
+# проверки. На VPS aikeybot.ru используется docker-compose.vps.yml: там
+# PostgreSQL и Redis уже подняты отдельными контейнерами.
 #
-# Подготовка:
+# Запуск:
 #   cp .env.vps.example .env
 #   # заполнить .env (токены, WEBHOOK_URL, пароль БД)
 #   docker compose up -d --build
