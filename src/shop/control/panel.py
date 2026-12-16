@@ -448,6 +448,7 @@ async def tenant_action(request: web.Request) -> web.Response:
                     job.status = "pending"
                     job.last_error = None
                     job.step = None
+                    job.attempts = 0
                     job.available_at = utcnow()
                 notice = "Provisioning поставлен в очередь повторно"
             session.add(AuditLog(

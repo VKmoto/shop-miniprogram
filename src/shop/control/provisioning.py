@@ -1,0 +1,281 @@
+"""Provisioning worker магазинов (этап 4, первая часть).
+
+Шаги: проверка токенов ботов → создание отдельной tenant DB/роли → миграции.
+После этого задача переходит в `waiting` (ждёт включения мультитенантного
+рантайма и финальной активации домена/вебхуков на этапе 7).
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
+from urllib.parse import quote, urlparse
+
+import asyncpg
+from sqlalchemy import select
+
+from shop import config
+from shop.control.crypto import SecretBox, SecretBoxError
+from shop.control.db import control_database
+from shop.control.models import ProvisioningJob, Tenant, TenantBot
+from shop.control.registry import get_tenant_bots
+from shop.control.settings import platform_master_key
+from shop.db.migrate import upgrade_database
+
+logger = logging.getLogger("shop.provisioning")
+
+
+class ProvisioningError(RuntimeError):
+    pass
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def build_tenant_db_url(host: str, port: int, name: str, user: str, password: str) -> str:
+    return (
+        f"postgresql://{quote(user, safe='')}:{quote(password, safe='')}"
+        f"@{host}:{port}/{quote(name, safe='')}"
+    )
+
+
+def _admin_dsn() -> str:
+    url = (os.getenv("PLATFORM_DB_ADMIN_URL") or "").strip()
+    if not url:
+        raise ProvisioningError("PLATFORM_DB_ADMIN_URL не задан")
+    return (
+        url.replace("postgresql+asyncpg://", "postgresql://")
+        .replace("postgres://", "postgresql://")
+    )
+
+
+def _admin_parts() -> tuple[str, int, str]:
+    parsed = urlparse((os.getenv("PLATFORM_DB_ADMIN_URL") or "").strip())
+    if not parsed.hostname:
+        raise ProvisioningError("PLATFORM_DB_ADMIN_URL не содержит host")
+    return parsed.hostname, parsed.port or 5432, (parsed.path or "/postgres").lstrip("/")
+
+
+async def validate_bot(platform: str, token: str) -> tuple[str, str]:
+    """Проверить токен через getMe. Возвращает (bot_id, username)."""
+    if platform == "telegram":
+        from shop.messengers.telegram import TelegramAdapter
+        adapter = TelegramAdapter(token=token)
+    elif platform == "max":
+        from shop.messengers.max import MaxAdapter
+        adapter = MaxAdapter(token=token)
+    else:
+        raise ProvisioningError(f"неизвестная платформа {platform}")
+    try:
+        bot_id, username = await adapter.get_me()
+        if not bot_id:
+            raise ProvisioningError(f"{platform}: getMe вернул пустой id")
+        return str(bot_id), str(username or "")
+    except ProvisioningError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise ProvisioningError(f"{platform}: токен не проверен ({type(exc).__name__})") from exc
+    finally:
+        close = getattr(adapter, "close", None)
+        if callable(close):
+            try:
+                await close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+async def ensure_tenant_database(
+    tenant_id: uuid.UUID, box: SecretBox
+) -> tuple[str, str]:
+    """Создать/проверить роль и БД; вернуть (db_name, db_user)."""
+    database = control_database()
+    try:
+        async with database.session() as session:
+            tenant = await session.get(Tenant, tenant_id)
+            if tenant is None:
+                raise ProvisioningError("магазин не найден")
+            password = ""
+            if tenant.db_password_enc:
+                password = box.decrypt(tenant.db_password_enc)
+            if not (tenant.db_name and tenant.db_user and password):
+                suffix = uuid.uuid4().hex[:12]
+                tenant.db_name = tenant.db_name or f"shop_{suffix}"
+                tenant.db_user = tenant.db_user or f"shop_{suffix}_app"
+                password = password or secrets.token_hex(24)
+                tenant.db_password_enc = box.encrypt(password)
+                host, port, _admin_db = _admin_parts()
+                tenant.db_host = tenant.db_host or host
+                tenant.db_port = tenant.db_port or port
+            db_name, db_user = tenant.db_name, tenant.db_user
+            db_host = tenant.db_host or _admin_parts()[0]
+            db_port = int(tenant.db_port or _admin_parts()[1])
+    finally:
+        await database.dispose()
+
+    conn = await asyncpg.connect(_admin_dsn())
+    try:
+        role_exists = await conn.fetchval("SELECT 1 FROM pg_roles WHERE rolname = $1", db_user)
+        if not role_exists:
+            await conn.execute(
+                f'CREATE ROLE "{db_user}" LOGIN PASSWORD \'{password.replace(chr(39), chr(39) * 2)}\''
+            )
+        else:
+            await conn.execute(
+                f'ALTER ROLE "{db_user}" PASSWORD \'{password.replace(chr(39), chr(39) * 2)}\''
+            )
+        db_exists = await conn.fetchval("SELECT 1 FROM pg_database WHERE datname = $1", db_name)
+        if not db_exists:
+            await conn.execute(f'CREATE DATABASE "{db_name}" OWNER "{db_user}"')
+    finally:
+        await conn.close()
+    return db_name, db_user
+
+
+async def _update_job(job_id: int, **values: Any) -> None:
+    database = control_database()
+    try:
+        async with database.session() as session:
+            job = await session.get(ProvisioningJob, job_id)
+            if job is not None:
+                for key, value in values.items():
+                    setattr(job, key, value)
+    finally:
+        await database.dispose()
+
+
+class ProvisioningWorker:
+    def __init__(self, *, poll_interval: float = 2.0, max_attempts: int = 5) -> None:
+        self.poll_interval = poll_interval
+        self.max_attempts = max_attempts
+
+    async def tick(self) -> bool:
+        job_id = await self._claim()
+        if job_id is None:
+            return False
+        try:
+            await self._run(job_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("provisioning job #%s упал", job_id)
+            await self._fail(job_id, str(exc))
+        return True
+
+    async def _claim(self) -> Optional[int]:
+        database = control_database()
+        try:
+            async with database.session() as session:
+                now = utcnow()
+                job = await session.scalar(
+                    select(ProvisioningJob)
+                    .where(
+                        ProvisioningJob.status == "pending",
+                        ProvisioningJob.available_at <= now,
+                    )
+                    .order_by(ProvisioningJob.id)
+                    .limit(1)
+                    .with_for_update(skip_locked=True)
+                )
+                if job is None:
+                    return None
+                if (job.attempts or 0) >= (job.max_attempts or self.max_attempts):
+                    job.status = "failed"
+                    job.last_error = job.last_error or "превышено число попыток"
+                    return None
+                job.status = "running"
+                job.attempts = (job.attempts or 0) + 1
+                job.started_at = now
+                job.step = "validate_tokens"
+                job.last_error = None
+                return int(job.id)
+        finally:
+            await database.dispose()
+
+    async def _run(self, job_id: int) -> None:
+        database = control_database()
+        try:
+            async with database.session() as session:
+                job = await session.get(ProvisioningJob, job_id)
+                if job is None:
+                    return
+                tenant = await session.get(Tenant, job.tenant_id)
+                if tenant is None:
+                    raise ProvisioningError("магазин не найден")
+                if tenant.status not in ("provisioning", "active"):
+                    raise ProvisioningError(f"магазин в статусе {tenant.status} — provisioning остановлен")
+                tenant_id = tenant.id
+                bots = await get_tenant_bots(session, tenant_id)
+                box = SecretBox(platform_master_key())
+                bot_data = []
+                for b in bots:
+                    bot_data.append((b.platform, box.decrypt(b.token_enc), int(b.id)))
+        finally:
+            await database.dispose()
+
+        # 1. Проверка токенов.
+        validated: dict[int, tuple[str, str]] = {}
+        for platform, token, bot_db_id in bot_data:
+            validated[bot_db_id] = await validate_bot(platform, token)
+        async with control_database().session() as session:
+            for bot_db_id, (bot_id, username) in validated.items():
+                bot = await session.get(TenantBot, bot_db_id)
+                if bot is not None:
+                    bot.bot_id = bot_id
+                    bot.bot_username = username or None
+
+        # 2. База/роль.
+        await _update_job(job_id, step="database")
+        db_box = SecretBox(platform_master_key())
+        db_name, db_user = await ensure_tenant_database(tenant_id, db_box)
+
+        # 3. Миграции.
+        await _update_job(job_id, step="migrations")
+        async with control_database().session() as session:
+            tenant = await session.get(Tenant, tenant_id)
+            if tenant is None:
+                raise ProvisioningError("магазин не найден")
+            password = SecretBox(platform_master_key()).decrypt(tenant.db_password_enc or "")
+            db_url = build_tenant_db_url(
+                tenant.db_host or "postgres", int(tenant.db_port or 5432),
+                tenant.db_name or db_name, tenant.db_user or db_user, password,
+            )
+        ok = await asyncio.to_thread(upgrade_database, db_url)
+        if not ok:
+            raise ProvisioningError("миграции tenant DB не применились")
+
+        # 4. Финальная активация (домен/вебхуки) выполняется после включения
+        # мультитенантного рантайма на этапе 7.
+        await _update_job(
+            job_id, status="waiting", step="waiting_runtime",
+            last_error="Ожидает включения MULTITENANT_RUNTIME_ENABLED (этап 7)",
+        )
+
+    async def _fail(self, job_id: int, error: str) -> None:
+        database = control_database()
+        try:
+            async with database.session() as session:
+                job = await session.get(ProvisioningJob, job_id)
+                if job is None:
+                    return
+                job.last_error = (error or "ошибка")[:2000]
+                if (job.attempts or 0) >= (job.max_attempts or self.max_attempts):
+                    job.status = "failed"
+                    job.finished_at = utcnow()
+                else:
+                    job.status = "pending"
+                    job.available_at = utcnow() + timedelta(seconds=15 * max(1, job.attempts or 1))
+        finally:
+            await database.dispose()
+
+    async def run_forever(self) -> None:
+        while True:
+            try:
+                await self.tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                logger.exception("provisioning tick упал")
+            await asyncio.sleep(self.poll_interval)

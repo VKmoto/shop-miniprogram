@@ -1,13 +1,11 @@
-"""Отдельный воркер мультитенантной платформы (этап 3).
+"""Отдельный воркер платформы (этапы 3–4).
 
 Запускается как отдельный процесс/контейнер:
   python -m shop.worker
 
-Пока MULTITENANT_RUNTIME_ENABLED выключен, воркер ничего не делает и выходит.
-При включённом рантайме он:
-  - забирает задачи из outbox каждого активного магазина;
-  - ставит периодические задачи (только лидер через PostgreSQL advisory lock);
-  - обрабатывает вебхуки ботов через durable inbox → outbox.
+Всегда обрабатывает provisioning-задачи из control DB (проверка токенов,
+создание tenant DB, миграции). При включённом MULTITENANT_RUNTIME_ENABLED
+дополнительно запускает tenant-outbox worker и scheduler.
 """
 from __future__ import annotations
 
@@ -15,35 +13,42 @@ import asyncio
 import logging
 
 from shop import config
-from shop.control.runtime import TenantRuntime
+from shop.control.provisioning import ProvisioningWorker
 from shop.db.session import Database
-from shop.outbox.scheduler import TenantScheduler
-from shop.outbox.worker import TenantOutboxWorker
 
 logger = logging.getLogger("shop.worker")
 
 
 async def run_worker() -> None:
-    if not config.MULTITENANT_RUNTIME_ENABLED:
-        logger.info("tenant worker: MULTITENANT_RUNTIME_ENABLED выключен — выходим")
-        return
+    provisioning = ProvisioningWorker()
+    tasks = [asyncio.create_task(provisioning.run_forever(), name="provisioning")]
+    runtime = None
+    legacy = None
 
-    legacy = Database()
-    runtime = TenantRuntime(legacy)
-    outbox_worker = TenantOutboxWorker(runtime)
-    scheduler = TenantScheduler(runtime)
-    tasks = [
-        asyncio.create_task(outbox_worker.run_forever(), name="tenant-outbox"),
-        asyncio.create_task(scheduler.run_forever(), name="tenant-scheduler"),
-    ]
+    if config.MULTITENANT_RUNTIME_ENABLED:
+        from shop.control.runtime import TenantRuntime
+        from shop.outbox.scheduler import TenantScheduler
+        from shop.outbox.worker import TenantOutboxWorker
+
+        legacy = Database()
+        runtime = TenantRuntime(legacy)
+        tasks += [
+            asyncio.create_task(TenantOutboxWorker(runtime).run_forever(), name="tenant-outbox"),
+            asyncio.create_task(TenantScheduler(runtime).run_forever(), name="tenant-scheduler"),
+        ]
+    else:
+        logger.info("tenant outbox/scheduler не запущены: MULTITENANT_RUNTIME_ENABLED выключен")
+
     try:
         await asyncio.gather(*tasks)
     finally:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        await runtime.close()
-        await legacy.dispose()
+        if runtime is not None:
+            await runtime.close()
+        if legacy is not None:
+            await legacy.dispose()
 
 
 def main() -> None:
