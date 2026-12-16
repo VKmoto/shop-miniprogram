@@ -182,6 +182,10 @@ sudo -u deploy docker compose -f docker-compose.vps.yml exec -T app \
   certbot для разрешённого поддомена платформы); worker обращается к нему по
   `HOST_AGENT_URL=http://host.docker.internal:18100` и `HOST_AGENT_TOKEN`.
   Логи: `journalctl -u shop-host-agent`.
+  Дополнительно через агент идут ежедневные `pg_dump` в
+  `/home/deploy/backups/shop` на старом VPS (30 дней, лимит 5 ГБ) и письма
+  алертов через `bbx mail`. Для worker порт `18100` открыт в UFW только для
+  Docker-сети: `ufw allow from 172.16.0.0/12 to any port 18100 proto tcp`.
 - Воркер — отдельный профиль `tenant`. Сейчас он обрабатывает provisioning
   (создание tenant DB/роли/миграции), а tenant outbox/scheduler включаются
   только при `MULTITENANT_RUNTIME_ENABLED=true`. Запуск/обновление:
