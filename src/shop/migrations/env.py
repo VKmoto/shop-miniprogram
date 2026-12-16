@@ -45,12 +45,16 @@ def do_run_migrations(connection) -> None:
     # Один миграционный запуск на tenant DB за раз (advisory-lock сессии).
     lock_key = 0x73686F705F6D6967
     connection.execute(text("SELECT pg_advisory_lock(:key)"), {"key": lock_key})
+    # Advisory lock session-level: коммитим транзакцию от SELECT, чтобы Alembic
+    # начал собственную и DDL не откатился при закрытии соединения.
+    connection.commit()
     try:
         context.configure(connection=connection, target_metadata=target_metadata)
         with context.begin_transaction():
             context.run_migrations()
     finally:
         connection.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": lock_key})
+        connection.commit()
 
 
 def run_migrations_offline() -> None:
