@@ -1,9 +1,8 @@
-﻿import { useEffect, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { CaretLeft } from "@phosphor-icons/react";
 import { getBackButton, hapticImpact } from "../lib/host";
 import { useRouter } from "../router";
 import { useHeaderPhoto } from "../state/header";
-import headerPhoto from "../assets/header.webp";
 import { t } from "../lib/i18n";
 
 interface TopBarProps {
@@ -22,9 +21,11 @@ interface TopBarProps {
 */
 export function TopBar({ title, back, right, subtitle }: TopBarProps) {
   const router = useRouter();
-  // Фото из настроек, если владелица его меняла; иначе встроенное.
+  // Фото шапки — только загруженное владелицей. Пока его нет (или пока не
+  // загрузилось), показываем тёмную шапку без картинки: встроенного фото
+  // больше нет, поэтому нет и «мелькания» старой фотографии.
   const { url } = useHeaderPhoto();
-  const photo = url ?? headerPhoto;
+  const photo = url;
 
   useEffect(() => {
     const bb = getBackButton();
@@ -42,8 +43,8 @@ export function TopBar({ title, back, right, subtitle }: TopBarProps) {
 
   return (
     <header className="appbar appbar--hero">
-      <img className="appbar__photo" src={photo} alt="" aria-hidden />
-      <div className="appbar__scrim" aria-hidden />
+      {photo ? <img className="appbar__photo" src={photo} alt="" aria-hidden /> : null}
+      {photo ? <div className="appbar__scrim" aria-hidden /> : null}
       <div className="appbar__inner">
         {back ? (
           <button

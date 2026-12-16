@@ -1167,7 +1167,7 @@ async def owner_upload_cancel(request: web.Request) -> web.Response:
 
 # ---- шапка магазина: фото владелицы можно заменить из админки
 async def _header_photo_url(session) -> Optional[str]:
-    """Ссылка на загруженное фото шапки (None — показываем встроенное)."""
+    """Ссылка на загруженное фото шапки (None — шапка без фото)."""
     from shop.db.models import ProductMedia, Setting
 
     s = await session.get(Setting, "settings")
@@ -1230,7 +1230,7 @@ async def owner_header_photo_upload(request: web.Request) -> web.Response:
 
 
 async def owner_header_photo_reset(request: web.Request) -> web.Response:
-    """DELETE /api/owner/header-photo — вернуть встроенное фото."""
+    """DELETE /api/owner/header-photo — убрать фото шапки (шапка без фото)."""
     from shop.db.models import Setting
 
     await _require_owner(request)
