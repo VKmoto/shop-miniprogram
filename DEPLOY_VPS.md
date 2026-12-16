@@ -176,8 +176,9 @@ sudo -u deploy docker compose -f docker-compose.vps.yml exec -T app \
   `docker exec -e ADMIN_PASSWORD=... -e ADMIN_LOGIN=admin shop-app python -m shop.control.cli create-admin`.
   Control-миграция `0002_admin_sessions` применяется командой
   `docker exec shop-app python -m shop.control.cli migrate`.
-- Воркер — отдельный профиль `tenant`; при выключенном
-  `MULTITENANT_RUNTIME_ENABLED` он сразу выходит:
+- Воркер — отдельный профиль `tenant`. Сейчас он обрабатывает provisioning
+  (создание tenant DB/роли/миграции), а tenant outbox/scheduler включаются
+  только при `MULTITENANT_RUNTIME_ENABLED=true`. Запуск/обновление:
 
 ```bash
 sudo -u deploy docker compose -f docker-compose.vps.yml --profile tenant up -d --build

@@ -49,11 +49,15 @@
   список магазинов, создание магазина (ставит `ProvisioningJob`), приостановка/
   возобновление и повтор provisioning, аудит. Control DB содержит
   `admin_users`/`admin_sessions` (миграция `0002_admin_sessions`); администратор
-  создан. Nginx/HTTPS для `admin.aikeybot.ru` настроены. **Ещё не сделано:**
-  provisioning worker (проверка токенов → создание tenant DB/роли → миграции →
-  Nginx/сертификат → вебхуки → health-check), удаление магазина, автоматика
-  доменов новых магазинов и `control_outbox` consumer. Это следующая часть
-  этапа 4.
+  создан. Nginx/HTTPS для `admin.aikeybot.ru` настроены. Реализован
+  provisioning worker (часть 1): проверка токенов через getMe, создание
+  отдельной tenant DB/роли через `shop_provisioner`, применение миграций;
+  после этого задача получает статус `waiting`/шаг `waiting_runtime` и ждёт
+  включения рантайма. Воркер запущен отдельным контейнером `shop-worker`
+  (compose-профиль `tenant`, healthcheck отключён). **Ещё не сделано:**
+  финальная активация (Nginx-блок/сертификат для нового поддомена, регистрация
+  вебхуков, health-check и перевод в `active`), удаление магазина, consumer
+  `control_outbox`. Это следующая часть этапа 4/этап 7.
 
 ## Этап 0. Подготовка инфраструктуры
 

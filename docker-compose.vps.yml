@@ -79,6 +79,8 @@ services:
     container_name: shop-worker
     command: ["python", "-m", "shop.worker"]
     restart: unless-stopped
+    healthcheck:
+      disable: true
     env_file:
       - .env
     environment:
