@@ -13,6 +13,8 @@ import asyncio
 import logging
 
 from shop import config
+from shop.control.backups import BackupScheduler
+from shop.control.outbox import ControlOutboxWorker
 from shop.control.provisioning import ProvisioningWorker
 from shop.db.session import Database
 
@@ -21,7 +23,11 @@ logger = logging.getLogger("shop.worker")
 
 async def run_worker() -> None:
     provisioning = ProvisioningWorker()
-    tasks = [asyncio.create_task(provisioning.run_forever(), name="provisioning")]
+    tasks = [
+        asyncio.create_task(provisioning.run_forever(), name="provisioning"),
+        asyncio.create_task(ControlOutboxWorker().run_forever(), name="control-outbox"),
+        asyncio.create_task(BackupScheduler().run_forever(), name="backups"),
+    ]
     runtime = None
     legacy = None
 

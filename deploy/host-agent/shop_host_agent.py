@@ -15,6 +15,7 @@ import hmac
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -28,7 +29,12 @@ TOKEN = (os.environ.get("SHOP_HOST_AGENT_TOKEN") or "").strip()
 DOMAIN = (os.environ.get("PLATFORM_DOMAIN") or "aikeybot.ru").strip().lower()
 HOST = "0.0.0.0"
 PORT = int(os.environ.get("SHOP_HOST_AGENT_PORT") or "18100")
+BACKUP_SSH_TARGET = os.environ.get("BACKUP_SSH_TARGET", "root@82.148.241.98")
+BACKUP_REMOTE_DIR = os.environ.get("BACKUP_REMOTE_DIR", "/home/deploy/backups/shop")
+BACKUP_LIMIT_BYTES = int(os.environ.get("BACKUP_LIMIT_BYTES") or str(5 * 1024 ** 3))
+BACKUP_RETENTION_DAYS = int(os.environ.get("BACKUP_RETENTION_DAYS") or "30")
 HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
+DB_RE = re.compile(r"^[a-z0-9_]{1,63}$")
 _LOCK = threading.Lock()
 
 
@@ -152,6 +158,107 @@ def ensure_host(hostname: str, root_redirect: bool) -> dict:
         return {"ok": True, "hostname": hostname, "backup": backup.name}
 
 
+REMOTE_CLEANUP = r'''
+import glob, json, os, sys, time
+root = sys.argv[1]; limit = int(sys.argv[2]); days = int(sys.argv[3])
+files = []
+for p in glob.glob(os.path.join(root, '*.sql')):
+    try:
+        st = os.stat(p); name = os.path.basename(p); parts = name.split('__')
+        if len(parts) != 4: continue
+        files.append({'path': p, 'name': name, 'date': parts[0], 'key': parts[2], 'mtime': st.st_mtime, 'size': st.st_size})
+    except OSError:
+        pass
+latest = {}
+for f in sorted(files, key=lambda x: x['name']):
+    latest[f['key']] = f['name']
+keep_names = set(latest.values())
+deleted = []
+now = time.time()
+for f in list(files):
+    if f['name'] in keep_names: continue
+    if now - f['mtime'] > days * 86400:
+        try: os.remove(f['path']); deleted.append(f['name'])
+        except OSError: pass
+files = [f for f in files if f['name'] not in deleted]
+total = sum(f['size'] for f in files)
+while total > limit:
+    candidates = [f for f in files if f['name'] not in keep_names]
+    if not candidates: break
+    oldest_date = sorted(c['date'] for c in candidates)[0]
+    batch = [f for f in candidates if f['date'] == oldest_date]
+    if not batch: break
+    for f in batch:
+        try:
+            os.remove(f['path']); deleted.append(f['name']); total -= f['size']; files.remove(f)
+        except OSError:
+            pass
+print(json.dumps({'usage_bytes': total, 'deleted': deleted, 'kept_latest': sorted(keep_names)}))
+'''
+
+
+def ensure_backup(database: str) -> dict:
+    if not DB_RE.fullmatch(database):
+        return {"ok": False, "error": "bad database name"}
+    stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+    date = datetime.now().strftime("%Y-%m-%d")
+    filename = f"{date}__{database}__{stamp}.sql"
+    local = Path("/tmp") / ("shop-backup-" + os.urandom(6).hex() + ".sql")
+    try:
+        with local.open("wb") as out:
+            proc = subprocess.run(
+                ["docker", "exec", "postgres", "pg_dump", "--no-owner", "--clean", "--if-exists", "-U", "app", database],
+                stdout=out, stderr=subprocess.PIPE, timeout=1800,
+            )
+        if proc.returncode != 0:
+            return {"ok": False, "error": "pg_dump failed", "detail": (proc.stderr or b"").decode("utf-8", "replace")[-2000:]}
+        size = local.stat().st_size
+        remote_path = f"{BACKUP_REMOTE_DIR}/{filename}"
+        with local.open("rb") as src:
+            up = subprocess.run(
+                ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", BACKUP_SSH_TARGET,
+                 f"cat > {shlex.quote(remote_path)}"],
+                stdin=src, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1800,
+            )
+        if up.returncode != 0:
+            return {"ok": False, "error": "upload failed", "detail": (up.stderr or b"").decode("utf-8", "replace")[-2000:]}
+        _run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", BACKUP_SSH_TARGET,
+              f"chown deploy:deploy {shlex.quote(remote_path)} && chmod 600 {shlex.quote(remote_path)}"], timeout=60)
+        cleanup = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", BACKUP_SSH_TARGET,
+             f"python3 - {shlex.quote(BACKUP_REMOTE_DIR)} {BACKUP_LIMIT_BYTES} {BACKUP_RETENTION_DAYS}"],
+            input=REMOTE_CLEANUP.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300,
+        )
+        if cleanup.returncode != 0:
+            return {"ok": False, "error": "remote cleanup failed", "detail": (cleanup.stderr or b"").decode("utf-8", "replace")[-2000:]}
+        meta = json.loads((cleanup.stdout or b"{}").decode("utf-8").strip() or "{}")
+        return {"ok": True, "path": remote_path, "size_bytes": size, "usage_bytes": int(meta.get("usage_bytes") or 0), "deleted": meta.get("deleted", [])}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    finally:
+        try:
+            local.unlink()
+        except OSError:
+            pass
+
+
+def send_mail(subject: str, text: str) -> dict:
+    subject = (subject or "").strip()
+    if not subject or len(subject) > 180 or not text:
+        return {"ok": False, "error": "bad subject/text"}
+    try:
+        proc = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", BACKUP_SSH_TARGET,
+             "bbx mail --subject " + shlex.quote(subject) + " --text-file -"],
+            input=text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120,
+        )
+        if proc.returncode != 0:
+            return {"ok": False, "error": (proc.stderr or b"").decode("utf-8", "replace")[-1000:]}
+        return {"ok": True}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ShopHostAgent/1.0"
 
@@ -180,7 +287,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"ok": False, "error": "not found"})
 
     def do_POST(self):  # noqa: N802
-        if self.path != "/ensure-host":
+        if self.path not in ("/ensure-host", "/backup", "/mail"):
             self._json(404, {"ok": False, "error": "not found"})
             return
         if not self._auth():
@@ -191,9 +298,14 @@ class Handler(BaseHTTPRequestHandler):
             if length <= 0 or length > 65536:
                 raise ValueError("bad body size")
             data = json.loads(self.rfile.read(length).decode("utf-8"))
-            hostname = str(data.get("hostname") or "").strip().lower()
-            root_redirect = bool(data.get("root_redirect", True))
-            result = ensure_host(hostname, root_redirect)
+            if self.path == "/ensure-host":
+                hostname = str(data.get("hostname") or "").strip().lower()
+                root_redirect = bool(data.get("root_redirect", True))
+                result = ensure_host(hostname, root_redirect)
+            elif self.path == "/backup":
+                result = ensure_backup(str(data.get("database") or "").strip())
+            else:
+                result = send_mail(str(data.get("subject") or ""), str(data.get("text") or ""))
             self._json(200 if result.get("ok") else 502, result)
         except Exception as exc:  # noqa: BLE001
             self._json(400, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
