@@ -146,6 +146,7 @@ class TenantBot(ControlBase):
     webhook_secret_enc: Mapped[Optional[str]] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     webhook_status: Mapped[Optional[str]] = mapped_column(String(24))
+    webhook_url: Mapped[Optional[str]] = mapped_column(String(255))
     webhook_last_error: Mapped[Optional[str]] = mapped_column(Text)
     last_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

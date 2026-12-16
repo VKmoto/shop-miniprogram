@@ -311,6 +311,7 @@ class ProvisioningWorker:
             await ensure(primary_host, True)
 
             webhook_results: list[tuple[int, str]] = []
+            registered_urls: list[tuple[int, str]] = []
             for cfg in bot_configs:
                 platform = cfg["platform"]
                 adapter = (
@@ -321,6 +322,7 @@ class ProvisioningWorker:
                     url = f"https://{hooks_host()}/t/{tenant_slug}/{platform}"
                     await adapter.register_webhook(url, cfg["secret"])
                     webhook_results.append((int(cfg["id"]), "registered"))
+                    registered_urls.append((int(cfg["id"]), url))
                 except Exception as exc:  # noqa: BLE001
                     webhook_results.append((int(cfg["id"]), "error"))
                     raise ProvisioningError(f"вебхук {platform} не зарегистрирован: {type(exc).__name__}") from exc
@@ -350,15 +352,19 @@ class ProvisioningWorker:
                 if tenant is not None:
                     tenant.status = "active"
                     tenant.suspended_at = None
-                for bot_db_id, status_value in webhook_results:
-                    bot = await session.get(TenantBot, bot_db_id)
-                    if bot is not None:
-                        bot.webhook_status = status_value
-                from shop.control.models import AuditLog
-                session.add(AuditLog(
-                    actor="worker", action="tenant.provisioned", tenant_id=tenant_id,
-                    target=tenant_slug, details={"host": primary_host}, ip=None,
-                ))
+            for bot_db_id, status_value in webhook_results:
+                bot = await session.get(TenantBot, bot_db_id)
+                if bot is not None:
+                    bot.webhook_status = status_value
+            for bot_db_id, url in registered_urls:
+                bot = await session.get(TenantBot, bot_db_id)
+                if bot is not None:
+                    bot.webhook_url = url
+            from shop.control.models import AuditLog
+            session.add(AuditLog(
+                actor="worker", action="tenant.provisioned", tenant_id=tenant_id,
+                target=tenant_slug, details={"host": primary_host}, ip=None,
+            ))
         finally:
             await database.dispose()
 
