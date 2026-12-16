@@ -54,10 +54,13 @@
   отдельной tenant DB/роли через `shop_provisioner`, применение миграций;
   после этого задача получает статус `waiting`/шаг `waiting_runtime` и ждёт
   включения рантайма. Воркер запущен отдельным контейнером `shop-worker`
-  (compose-профиль `tenant`, healthcheck отключён). **Ещё не сделано:**
-  финальная активация (Nginx-блок/сертификат для нового поддомена, регистрация
-  вебхуков, health-check и перевод в `active`), удаление магазина, consumer
-  `control_outbox`. Это следующая часть этапа 4/этап 7.
+  (compose-профиль `tenant`, healthcheck отключён). Установлен host-agent
+  (systemd `shop-host-agent`, порт 18100) для Nginx/certbot; для
+  `hooks.aikeybot.ru` настроены HTTP/HTTPS. Код финальной активации готов:
+  host-agent создаёт домен/сертификат, worker регистрирует вебхуки, делает
+  health-check и переводит магазин в `active` — но только при
+  `MULTITENANT_RUNTIME_ENABLED=true`. **Ещё не сделано:** удаление магазина,
+  consumer `control_outbox`, включение рантайма/активации в бою (этап 7).
 
 ## Этап 0. Подготовка инфраструктуры
 

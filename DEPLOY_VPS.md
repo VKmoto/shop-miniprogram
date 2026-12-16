@@ -176,6 +176,12 @@ sudo -u deploy docker compose -f docker-compose.vps.yml exec -T app \
   `docker exec -e ADMIN_PASSWORD=... -e ADMIN_LOGIN=admin shop-app python -m shop.control.cli create-admin`.
   Control-миграция `0002_admin_sessions` применяется командой
   `docker exec shop-app python -m shop.control.cli migrate`.
+- Host-agent (этап 4): systemd-сервис `shop-host-agent` на `/opt/shop-host-agent`,
+  слушает `:18100`, токен — `/root/shop_host_agent_token`, окружение —
+  `/root/shop_host_agent.env`. Умеет только `POST /ensure-host` (Nginx-блок +
+  certbot для разрешённого поддомена платформы); worker обращается к нему по
+  `HOST_AGENT_URL=http://host.docker.internal:18100` и `HOST_AGENT_TOKEN`.
+  Логи: `journalctl -u shop-host-agent`.
 - Воркер — отдельный профиль `tenant`. Сейчас он обрабатывает provisioning
   (создание tenant DB/роли/миграции), а tenant outbox/scheduler включаются
   только при `MULTITENANT_RUNTIME_ENABLED=true`. Запуск/обновление:
