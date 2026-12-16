@@ -328,6 +328,57 @@ async def _delete_tenant(args) -> int:
     return 0
 
 
+async def _update_bot_info(args) -> int:
+    """Заполнить bot_id/username в реестре и показать текущий вебхук."""
+    from shop.control.crypto import SecretBox
+    from shop.control.models import AuditLog
+    from shop.control.registry import get_tenant_bots, get_tenant_by_slug
+    from shop.control.settings import platform_master_key
+
+    slug = str(args.slug).strip()
+    database = control_database()
+    try:
+        async with database.session() as session:
+            tenant = await get_tenant_by_slug(session, slug)
+            if tenant is None:
+                print("магазин не найден", file=sys.stderr)
+                return 1
+            bots = await get_tenant_bots(session, tenant.id)
+            box = SecretBox(platform_master_key())
+            updates = []
+            for bot in bots:
+                if not bot.enabled:
+                    continue
+                token = box.decrypt(bot.token_enc)
+                if bot.platform == "telegram":
+                    from shop.messengers.telegram import TelegramAdapter
+                    adapter = TelegramAdapter(token=token)
+                else:
+                    from shop.messengers.max import MaxAdapter
+                    adapter = MaxAdapter(token=token)
+                try:
+                    bot_id, username = await adapter.get_me()
+                except Exception as exc:  # noqa: BLE001
+                    print(f"{bot.platform}: getMe не удался ({type(exc).__name__})", file=sys.stderr)
+                    return 1
+                finally:
+                    try:
+                        await adapter.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                bot.bot_id = str(bot_id)
+                bot.bot_username = username or None
+                updates.append((bot.platform, bot.bot_id, bot.bot_username))
+                print(f"{bot.platform}: bot_id={bot.bot_id} username={bot.bot_username}")
+            session.add(AuditLog(
+                actor="cli", action="bot.update_info", tenant_id=tenant.id,
+                target=slug, details={"bots": updates}, ip=None,
+            ))
+    finally:
+        await database.dispose()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     parser = argparse.ArgumentParser(prog="shop.control.cli")
@@ -356,6 +407,10 @@ def main(argv: list[str] | None = None) -> int:
     delete_parser = sub.add_parser("delete-tenant", help="удалить магазин с финальным бэкапом")
     delete_parser.add_argument("--slug", required=True)
     delete_parser.add_argument("--confirm", required=True)
+    update_parser = sub.add_parser(
+        "update-bot-info", help="записать bot_id/username ботов в реестр"
+    )
+    update_parser.add_argument("--slug", required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "migrate":
@@ -374,6 +429,8 @@ def main(argv: list[str] | None = None) -> int:
             return asyncio.run(_restore_tenant(args))
         if args.command == "delete-tenant":
             return asyncio.run(_delete_tenant(args))
+        if args.command == "update-bot-info":
+            return asyncio.run(_update_bot_info(args))
     except Exception as exc:  # noqa: BLE001 — CLI отдаёт понятную ошибку и код 1
         print(f"Ошибка: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
