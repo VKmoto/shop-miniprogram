@@ -379,6 +379,32 @@ async def _update_bot_info(args) -> int:
     return 0
 
 
+async def _activate_shop(args) -> int:
+    """Активировать магазин: ensure-host, вебхуки на hooks.aikeybot.ru/t/<slug>/..."""
+    from shop.control.provisioning import ProvisioningError, ProvisioningWorker
+    from shop.control.registry import get_tenant_by_slug
+
+    slug = str(args.slug).strip()
+    database = control_database()
+    try:
+        async with database.session() as session:
+            tenant = await get_tenant_by_slug(session, slug)
+            if tenant is None:
+                print("магазин не найден", file=sys.stderr)
+                return 1
+            tenant_id = tenant.id
+    finally:
+        await database.dispose()
+    worker = ProvisioningWorker()
+    try:
+        await worker._activate_tenant(tenant_id)
+    except ProvisioningError as exc:
+        print(f"активация не удалась: {exc}", file=sys.stderr)
+        return 1
+    print(f"магазин {slug} активирован")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     parser = argparse.ArgumentParser(prog="shop.control.cli")
@@ -411,6 +437,10 @@ def main(argv: list[str] | None = None) -> int:
         "update-bot-info", help="записать bot_id/username ботов в реестр"
     )
     update_parser.add_argument("--slug", required=True)
+    activate_parser = sub.add_parser(
+        "activate-shop", help="активировать магазин (Nginx + вебхуки на hooks)"
+    )
+    activate_parser.add_argument("--slug", required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "migrate":
@@ -431,6 +461,8 @@ def main(argv: list[str] | None = None) -> int:
             return asyncio.run(_delete_tenant(args))
         if args.command == "update-bot-info":
             return asyncio.run(_update_bot_info(args))
+        if args.command == "activate-shop":
+            return asyncio.run(_activate_shop(args))
     except Exception as exc:  # noqa: BLE001 — CLI отдаёт понятную ошибку и код 1
         print(f"Ошибка: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
