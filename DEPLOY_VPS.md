@@ -142,6 +142,31 @@ docker exec -i postgres psql -U app -d shop < /root/shop-backup-YYYY-MM-DD.sql
 sudo -u deploy docker compose -f docker-compose.vps.yml start app
 ```
 
+## 5.1. Управляющий контур (мультитенантность, этапы 0–1)
+
+Управляющая база — `shop_control` (роль `shop_control`) в том же
+PostgreSQL-кластере; не путать с tenant-базой магазина `shop`.
+
+- Мастер-ключ: `/root/shop_platform_master_key` (root-only, не в git).
+- Пароль control DB: `/root/shop_control_db_password` (root-only).
+- Переменные в `/home/deploy/apps/shop/.env`:
+  `CONTROL_DATABASE_URL`, `PLATFORM_MASTER_KEY`, `PLATFORM_DOMAIN`.
+- Миграции control DB не запускаются при старте приложения — только явно.
+- Текущий магазин зарегистрирован как tenant `shop` (host
+  `shop.aikeybot.ru`); переключение рантайма на мультитенантность будет
+  отдельным этапом (см. `docs/MULTITENANT_PLAN.md`).
+
+```bash
+cd /home/deploy/apps/shop
+sudo -u deploy docker compose -f docker-compose.vps.yml exec -T app \
+  python -m shop.control.cli migrate
+sudo -u deploy docker compose -f docker-compose.vps.yml exec -T app \
+  python -m shop.control.cli list-tenants
+```
+
+Неизвестные поддомены `*.aikeybot.ru` отдают `404` (Nginx wildcard-блок);
+`shop.aikeybot.ru` продолжает работать по своему exact-блоку.
+
 ## 6. Диагностика
 
 - Приложение не поднялось: `docker compose -f docker-compose.vps.yml logs app`.
