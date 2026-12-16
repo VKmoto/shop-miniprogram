@@ -164,8 +164,9 @@ sudo -u deploy docker compose -f docker-compose.vps.yml exec -T app \
   python -m shop.control.cli list-tenants
 ```
 
-Неизвестные поддомены `*.aikeybot.ru` отдают `404` (Nginx wildcard-блок);
-`shop.aikeybot.ru` продолжает работать по своему exact-блоку.
+Неизвестные поддомены `*.aikeybot.ru` отдают `404` (шаблон блока:
+`deploy/nginx/shop-wildcard-404.conf`); `shop.aikeybot.ru` продолжает
+работать по своему exact-блоку.
 
 ## 6. Диагностика
 
