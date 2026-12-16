@@ -160,6 +160,29 @@ PostgreSQL-кластере; не путать с tenant-базой магази
   прежнем режиме. Tenant-вебхуки: `https://hooks.aikeybot.ru/t/<slug>/telegram`
   и `/max` (Nginx-блок для `hooks` появится на этапе запуска).
 
+### Этап 3: outbox и воркер
+
+- В tenant DB добавлены `outbox_events` и `webhook_inbox` (миграция
+  `0018_outbox_webhooks`). Tenant-мигратор:
+
+```bash
+cd /home/deploy/apps/shop
+sudo -u deploy docker compose -f docker-compose.vps.yml exec -T app \
+  python -m shop.control.cli migrate-tenants
+```
+
+- Воркер — отдельный профиль `tenant`; при выключенном
+  `MULTITENANT_RUNTIME_ENABLED` он сразу выходит:
+
+```bash
+sudo -u deploy docker compose -f docker-compose.vps.yml --profile tenant up -d --build
+```
+
+- При включённом рантайме HTTP-вебхуки пишутся в `webhook_inbox` + `outbox`,
+  а воркер обрабатывает их через `Dispatcher.process_now` с ретраями. Периодические
+  задачи (напоминания, очистка) ставит только лидер scheduler'а через
+  PostgreSQL advisory-lock.
+
 ```bash
 cd /home/deploy/apps/shop
 sudo -u deploy docker compose -f docker-compose.vps.yml exec -T app \

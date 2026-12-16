@@ -29,6 +29,18 @@
   выключен**, текущий магазин работает в прежнем режиме. Smoke с включённым
   рантаймом на реальных данных прошёл: `/app/`, `/api/me` (владелец),
   `/api/catalog` — 200; неизвестный host — 404. Включение в бою — этап 7.
+- **Этап 3 — выполнен (2026-12-16).** Добавлены tenant-таблицы
+  `outbox_events` и `webhook_inbox` (миграция `0018_outbox_webhooks`, применена
+  к текущей базе `shop`); репозиторий outbox (`FOR UPDATE SKIP LOCKED`, аренда,
+  ретраи с backoff, dead-letter), durable приём вебхуков (inbox + outbox),
+  `TenantOutboxWorker` с синхронной обработкой bot-апдейтов через
+  `Dispatcher.process_now`, `TenantScheduler` с лидерством через
+  `pg_try_advisory_lock` и dedupe периодов, отдельный entrypoint
+  `python -m shop.worker` и compose-профиль `tenant`. Per-tenant мигратор:
+  `python -m shop.control.cli migrate-tenants`; в tenant-миграциях добавлен
+  advisory-lock. CI зелёный, интеграционные тесты outbox/inbox/воркера
+  проходят. Боевой флаг рантайма по-прежнему выключен (включение — этап 7,
+  вместе с профилем `tenant`).
 
 ## Этап 0. Подготовка инфраструктуры
 
