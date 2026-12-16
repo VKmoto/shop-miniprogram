@@ -15,6 +15,7 @@ from shop.bot import buyer_handlers as bh
 from shop.bot import owner_handlers as oh
 from shop.bot import notify
 from shop.domain.orders import IllegalTransition
+from shop.kit.i18n import t
 from shop.services import orders as orders_svc
 
 
@@ -282,7 +283,7 @@ async def test_started_sends_greeting_with_buttons():
     await bh.handle_started(api, upd, database=FakeDatabase())
 
     assert len(api.sent) == 1
-    assert "Мёд" in api.sent[0]["text"] or "мёд" in api.sent[0]["text"]
+    assert api.sent[0]["text"] == t("greeting.text")
     buttons = api.sent[0]["buttons"]
     texts = [b.text for row in buttons for b in row]
     assert any("магазин" in t.lower() for t in texts)
