@@ -109,9 +109,10 @@ sudo -u deploy docker compose -f docker-compose.vps.yml logs -f app
 `docker exec npm certbot renew -q --webroot -w /data/letsencrypt-acme-challenge`.
 Новый сертификат попадёт в это продление автоматически.
 
-Настройки блока: `client_max_body_size 60m`, SSE `/v1/events` без буферизации
-и с `proxy_read_timeout 3600s`, `/media/` без буферизации, `proxy_pass` на
-`shop-app:8080` по сети `proxy` с резолвом Docker DNS.
+Настройки блока: корень `/` отдаёт 302 на `/app/` (health приложения при этом
+остаётся доступен напрямую в контейнере), `client_max_body_size 60m`, SSE
+`/v1/events` без буферизации и с `proxy_read_timeout 3600s`, `/media/` без
+буферизации, `proxy_pass` на `shop-app:8080` по сети `proxy` с резолвом Docker DNS.
 
 ## 4. Обновление
 
