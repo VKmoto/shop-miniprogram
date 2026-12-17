@@ -123,6 +123,29 @@ class TenantRuntime:
         self._by_host[ctx.primary_host] = (expires, ctx)
         self._by_slug[ctx.slug] = (expires, ctx)
 
+    def invalidate(self, slug: str) -> None:
+        """Сбросить кэш магазина (контекст, диспетчер, медиа-клиенты).
+
+        Вызывается панелью после изменения ботов: иначе старый диспетчер и
+        закешированный контекст продолжали бы работать со старыми токенами до
+        истечения TTL кэша (60 с) — а диспетчер и вовсе без срока.
+        """
+        key = (slug or "").strip().lower()
+        if not key:
+            return
+        self._by_slug.pop(key, None)
+        for host in (
+            h for h, (_, ctx) in list(self._by_host.items()) if ctx.slug == key
+        ):
+            self._by_host.pop(host, None)
+        dispatcher = self._dispatchers.pop(key, None)
+        if dispatcher is not None:
+            try:
+                dispatcher.stop(timeout=5.0)
+            except Exception:  # noqa: BLE001 — остановка не должна ронять панель
+                logger.exception("tenant runtime: не удалось остановить диспетчер %s", key)
+        self._media.pop(key, None)
+
     async def active_contexts(self) -> list[TenantContext]:
         """Контексты всех активных магазинов (для worker/scheduler)."""
         out: list[TenantContext] = []

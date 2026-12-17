@@ -36,20 +36,23 @@ from shop.control.models import (
     ProvisioningJob,
     Subscription,
     Tenant,
+    TenantBot,
 )
 from shop.control.registry import (
     BotSpec,
     create_plan,
     create_tenant,
+    generate_webhook_secret,
     get_tenant_bots,
     get_tenant_by_host,
     get_tenant_by_slug,
     get_tenant_primary_host,
     list_tenants,
+    validate_platform,
     validate_slug,
 )
 from shop.control.provisioning import build_tenant_db_url
-from shop.control.settings import admin_host, platform_domain, platform_master_key
+from shop.control.settings import admin_host, hooks_host, platform_domain, platform_master_key
 from shop.db.session import Database
 
 COOKIE = "shop_admin_session"
@@ -297,7 +300,6 @@ def _dashboard_html(rows: list[dict[str, Any]], csrf: str, notice: str = "", err
             t: Tenant = row["tenant"]
             bots = row["bots"]
             job = row["job"]
-            platforms = ", ".join(b.platform + ("" if b.enabled else " (off)") for b in bots) or "—"
             job_html = "—"
             if job is not None:
                 job_html = f"<span class=\"pill\">{_e(job.status)}</span>"
@@ -323,16 +325,75 @@ def _dashboard_html(rows: list[dict[str, Any]], csrf: str, notice: str = "", err
                     f"<input type=\"hidden\" name=\"action\" value=\"{action}\">"
                     f"<button class=\"{cls}\" type=\"submit\">{label}</button></form>"
                 )
+            bots_html = _bots_html(t, bots, csrf)
             parts.append(
                 "<tr>"
                 f"<td><b>{_e(t.slug)}</b><div class=\"small\">ID {_e(t.id)}</div></td>"
                 f"<td>{_e(t.name)}<div class=\"small\">{_e(row['host'])}</div></td>"
                 f"<td><span class=\"pill\">{_e(t.status)}</span></td>"
-                f"<td>{_e(platforms)}</td>"
+                f"<td>{bots_html}</td>"
                 f"<td>{job_html}</td><td>{action_html or '—'}</td></tr>"
             )
         parts.append("</tbody></table>")
     parts.append("<p class=\"small\">Сессия панели действует 12 часов. Все действия пишутся в аудит.</p>")
+    return "".join(parts)
+
+
+def _bots_html(tenant: Tenant, bots: list[TenantBot], csrf: str) -> str:
+    """Список ботов магазина + формы добавления/изменения/удаления."""
+    parts: list[str] = []
+    if not bots:
+        parts.append("<div class=\"small muted\">нет ботов</div>")
+    for bot in bots:
+        state = "" if bot.enabled else " (выключен)"
+        webhook = str(bot.webhook_status or "")
+        webhook_html = (
+            f"<div class=\"small\">вебхук: {_e(webhook)}"
+            + (f" — {_e(str(bot.webhook_last_error)[:80])}" if bot.webhook_last_error else "")
+            + "</div>"
+        )
+        parts.append(
+            f"<div><b>{_e(bot.platform)}</b>{_e(state)}"
+            f"<div class=\"small\">owner {_e(bot.owner_id or '—')}"
+            + (f" · {_e(bot.bot_username)}" if bot.bot_username else "")
+            + "</div>" + webhook_html + "</div>"
+        )
+        parts.append(
+            f"<details><summary>Изменить {_e(bot.platform)}</summary>"
+            f"<form method=\"post\" action=\"/admin/tenants/{_e(tenant.slug)}/bots\">"
+            f"<input type=\"hidden\" name=\"{CSRF_FIELD}\" value=\"{_e(csrf)}\">"
+            f"<input type=\"hidden\" name=\"action\" value=\"update\">"
+            f"<input type=\"hidden\" name=\"platform\" value=\"{_e(bot.platform)}\">"
+            "<div><label>Новый токен (пусто — не менять)</label>"
+            f"<input name=\"token\" type=\"password\" autocomplete=\"off\"></div>"
+            "<div><label>Owner ID</label>"
+            f"<input name=\"owner_id\" type=\"text\" inputmode=\"numeric\" value=\"{_e(bot.owner_id or '')}\"></div>"
+            f"<label style=\"font-weight:400\"><input style=\"width:auto\" type=\"checkbox\" name=\"enabled\" value=\"on\""
+            + (" checked" if bot.enabled else "") + "> бот включён</label>"
+            "<p><button type=\"submit\">Сохранить</button></p></form>"
+            f"<form method=\"post\" action=\"/admin/tenants/{_e(tenant.slug)}/bots\">"
+            f"<input type=\"hidden\" name=\"{CSRF_FIELD}\" value=\"{_e(csrf)}\">"
+            f"<input type=\"hidden\" name=\"action\" value=\"delete\">"
+            f"<input type=\"hidden\" name=\"platform\" value=\"{_e(bot.platform)}\">"
+            "<p><button class=\"danger\" type=\"submit\">Удалить бота</button></p></form>"
+            "</details>"
+        )
+    missing = [p for p in ("telegram", "max") if p not in {b.platform for b in bots}]
+    if missing:
+        parts.append(
+            f"<details><summary>＋ Добавить бота ({_e(', '.join(missing))})</summary>"
+            f"<form method=\"post\" action=\"/admin/tenants/{_e(tenant.slug)}/bots\">"
+            f"<input type=\"hidden\" name=\"{CSRF_FIELD}\" value=\"{_e(csrf)}\">"
+            "<input type=\"hidden\" name=\"action\" value=\"add\">"
+            "<div><label>Платформа</label><select name=\"platform\">"
+            + "".join(f"<option value=\"{_e(p)}\">{_e(p)}</option>" for p in missing)
+            + "</select></div>"
+            "<div><label>Токен</label>"
+            "<input name=\"token\" type=\"password\" autocomplete=\"off\" required></div>"
+            "<div><label>Owner ID (владелица)</label>"
+            "<input name=\"owner_id\" type=\"text\" inputmode=\"numeric\"></div>"
+            "<p><button class=\"primary\" type=\"submit\">Добавить</button></p></form></details>"
+        )
     return "".join(parts)
 
 
@@ -469,6 +530,213 @@ async def tenant_action(request: web.Request) -> web.Response:
     finally:
         await database.dispose()
     return _redirect("/admin/?notice=" + quote(notice))
+
+
+# ------------------------------------------------------------------ боты магазина
+async def _sync_bot_webhooks(tenant, box: SecretBox, platform: str, token: str) -> tuple[str, Optional[str]]:
+    """Перерегистрировать вебхук бота после смены токена.
+
+    Возвращает (статус, текст ошибки). Ошибка НЕ откатывает сохранение: токен
+    уже записан, а вебхук переустановит watchdog (раз в час) — состояние видно
+    в панели и в колонке «Боты».
+    """
+    from shop.messengers.max import MaxAdapter
+    from shop.messengers.telegram import TelegramAdapter
+
+    database = control_database()
+    try:
+        async with database.session() as session:
+            t = await get_tenant_by_slug(session, str(tenant.slug))
+            if t is None:
+                return "error", "магазин не найден"
+            primary_host = await get_tenant_primary_host(session, t.id)
+            bot = await session.scalar(
+                select(TenantBot).where(
+                    TenantBot.tenant_id == t.id, TenantBot.platform == platform
+                )
+            )
+            if bot is None:
+                return "error", "бот не найден в реестре"
+            secret = box.decrypt(bot.webhook_secret_enc or "")
+    finally:
+        await database.dispose()
+
+    url = f"https://{hooks_host()}/t/{tenant.slug}/{platform}"
+    adapter = (
+        MaxAdapter(token=token) if platform == "max"
+        else TelegramAdapter(token=token, webhook_url=f"https://{primary_host}")
+    )
+    try:
+        await adapter.register_webhook(url, secret)
+    except Exception as exc:  # noqa: BLE001 — причину покажем хостеру
+        return "error", f"{type(exc).__name__}: {str(exc)[:200]}"
+    finally:
+        close = getattr(adapter, "close", None)
+        if callable(close):
+            try:
+                await close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    database = control_database()
+    try:
+        async with database.session() as session:
+            bot = await session.scalar(
+                select(TenantBot).join(Tenant, Tenant.id == TenantBot.tenant_id).where(
+                    Tenant.slug == str(tenant.slug), TenantBot.platform == platform
+                )
+            )
+            if bot is not None:
+                bot.webhook_status = "registered"
+                bot.webhook_url = url
+                bot.webhook_last_error = None
+    finally:
+        await database.dispose()
+    return "registered", None
+
+
+async def tenant_bots_handler(request: web.Request) -> web.Response:
+    """Добавить/изменить/удалить бота магазина (токен и owner ID).
+
+    Формы: action=add|update|delete, platform=telegram|max, token, owner_id.
+    Пустой token при update — токен не меняется, меняются только owner ID и
+    включённость. Удаление снимает вебхук, чтобы мессенджер не слал_updates в
+    никуда.
+    """
+    user, session, form = await _require_admin(request, require_csrf=True)
+    slug = str(request.match_info.get("slug") or "")
+    action = str(form.get("action") or "")
+    platform = str(form.get("platform") or "")
+    token = str(form.get("token") or "").strip()
+    owner_id = str(form.get("owner_id") or "").strip()
+    if action not in ("add", "update", "delete"):
+        return _redirect("/admin/?error=" + quote("Неизвестное действие с ботом"))
+    try:
+        platform = validate_platform(platform)
+    except ValueError as exc:
+        return _redirect("/admin/?error=" + quote(str(exc)))
+    if owner_id and not owner_id.isdigit():
+        return _redirect("/admin/?error=" + quote("Owner ID должен быть числом"))
+
+    database = control_database()
+    box = SecretBox(platform_master_key())
+    try:
+        async with database.session() as db_session:
+            tenant = await get_tenant_by_slug(db_session, slug)
+            if tenant is None:
+                raise web.HTTPNotFound(text="tenant not found")
+            existing = await db_session.scalar(
+                select(TenantBot).where(
+                    TenantBot.tenant_id == tenant.id,
+                    TenantBot.platform == platform,
+                )
+            )
+            webhook_error: Optional[str] = None
+            if action == "delete":
+                if existing is None:
+                    return _redirect(
+                        "/admin/?error=" + quote(f"У магазина {slug} нет бота {platform}")
+                    )
+                # Снимаем вебхук ДО удаления строки: иначе мессенджер продолжал
+                # слать апдейты на адрес, который уже не обслуживается.
+                old_token = box.decrypt(existing.token_enc)
+                await _detach_webhook(platform, old_token)
+                await db_session.delete(existing)
+                await db_session.flush()
+                notice = f"Бот {platform} удалён, вебхук снят"
+            elif action == "add":
+                if existing is not None:
+                    return _redirect(
+                        "/admin/?error=" + quote(f"Бот {platform} уже есть — используйте «Изменить»")
+                    )
+                if not token:
+                    return _redirect("/admin/?error=" + quote("Укажите токен бота"))
+                db_session.add(TenantBot(
+                    tenant_id=tenant.id,
+                    platform=platform,
+                    token_enc=box.encrypt(token),
+                    webhook_secret_enc=box.encrypt(generate_webhook_secret()),
+                    owner_id=owner_id or None,
+                    enabled=True,
+                ))
+                await db_session.flush()
+                _, webhook_error = await _sync_bot_webhooks(tenant, box, platform, token)
+                notice = f"Бот {platform} добавлен"
+                if webhook_error:
+                    notice += f", но вебхук не зарегистрирован: {webhook_error}"
+            else:  # update
+                if existing is None:
+                    return _redirect(
+                        "/admin/?error=" + quote(f"У магазина {slug} нет бота {platform}")
+                    )
+                if owner_id:
+                    existing.owner_id = owner_id
+                if token:
+                    existing.token_enc = box.encrypt(token)
+                    existing.enabled = True
+                elif "enabled" in form:
+                    existing.enabled = form.get("enabled") == "on"
+                await db_session.flush()
+                if token:
+                    _, webhook_error = await _sync_bot_webhooks(tenant, box, platform, token)
+                    notice = f"Бот {platform} обновлён"
+                    if webhook_error:
+                        notice += f", но вебхук не зарегистрирован: {webhook_error}"
+                else:
+                    notice = f"Бот {platform}: владелец и доступность обновлены"
+            db_session.add(AuditLog(
+                actor=user.login, action=f"tenant.bots.{action}", tenant_id=tenant.id,
+                target=tenant.slug, ip=request.remote,
+                details={"platform": platform, "owner_id": owner_id or None,
+                         "token_changed": bool(token)},
+            ))
+    except ValueError as exc:
+        return _redirect("/admin/?error=" + quote(str(exc)))
+    finally:
+        await database.dispose()
+
+    _reset_tenant_cache(request, slug)
+    return _redirect("/admin/?notice=" + quote(notice))
+
+
+async def _detach_webhook(platform: str, token: str) -> None:
+    """Снять вебхук бота (без падения, если мессенджер недоступен)."""
+    from shop.messengers.max import MaxAdapter
+    from shop.messengers.telegram import TelegramAdapter
+
+    try:
+        adapter = (
+            MaxAdapter(token=token) if platform == "max"
+            else TelegramAdapter(token=token)
+        )
+    except Exception:  # noqa: BLE001 — битый токен: удаляем запись без вебхука
+        return
+    try:
+        await adapter.delete_webhook()
+    except Exception:  # noqa: BLE001 — снятие вебхука best-effort
+        pass
+    finally:
+        close = getattr(adapter, "close", None)
+        if callable(close):
+            try:
+                await close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _reset_tenant_cache(request: web.Request, slug: str) -> None:
+    """Сбросить кэш рантайма магазина, чтобы изменения вступили в силу сразу.
+
+    Кэш tenant-контекста живёт 60 с, а диспетчер и медиа-клиенты — без срока.
+    Без сброса новый токен подхватился бы только после истечения кэша, а старый
+    диспетчер продолжал бы работать со старыми ботами.
+    """
+    from shop.tenant_runtime import TENANT_RUNTIME_KEY
+
+    runtime = request.app.get(TENANT_RUNTIME_KEY)
+    reset = getattr(runtime, "invalidate", None)
+    if callable(reset):
+        reset(slug)
 
 
 def _fmt_dt(value: Any) -> str:
@@ -807,6 +1075,7 @@ def setup_panel_routes(app: web.Application) -> None:
     app.router.add_post("/admin/logout", logout)
     app.router.add_post("/admin/tenants", create_tenant_handler)
     app.router.add_post("/admin/tenants/{slug}/action", tenant_action)
+    app.router.add_post("/admin/tenants/{slug}/bots", tenant_bots_handler)
     app.router.add_get("/admin/billing", billing_page)
     app.router.add_post("/admin/plans", create_plan_handler)
     app.router.add_get("/admin/tenants/{slug}/billing", tenant_billing_page)

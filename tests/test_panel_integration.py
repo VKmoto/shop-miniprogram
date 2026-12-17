@@ -212,3 +212,149 @@ async def test_panel_suspend_resume_retry(control_db, monkeypatch):
         assert "tenant.suspend" in actions
         assert "tenant.resume" in actions
         assert "tenant.retry" in actions
+
+
+async def test_panel_bots_add_update_delete(control_db, monkeypatch):
+    """Добавление/изменение/удаление бота магазина через панель."""
+    from shop.control.auth import totp_code
+    from shop.control.crypto import generate_master_key
+    from shop.control.models import AuditLog, Tenant, TenantBot
+
+    key = generate_master_key()
+    monkeypatch.setenv("CONTROL_DATABASE_URL", TEST_URL)
+    monkeypatch.setenv("PLATFORM_MASTER_KEY", key)
+    monkeypatch.setenv("PLATFORM_DOMAIN", "aikeybot.ru")
+    monkeypatch.setenv("PLATFORM_ADMIN_HOST", "admin.aikeybot.ru")
+    monkeypatch.setenv("PLATFORM_HOOKS_HOST", "hooks.aikeybot.ru")
+    monkeypatch.setenv("MULTITENANT_RUNTIME_ENABLED", "false")
+
+    # Сеть не дёргаем: адаптеры мессенджеров мокаются.
+    class FakeAdapter:
+        def __init__(self, *args, **kwargs):
+            self.registered = []
+
+        async def register_webhook(self, url, secret):
+            self.registered.append((url, secret))
+            return True
+
+        async def delete_webhook(self):
+            return True
+
+        async def close(self):
+            return None
+
+    monkeypatch.setattr("shop.messengers.telegram.TelegramAdapter", FakeAdapter)
+    monkeypatch.setattr("shop.messengers.max.MaxAdapter", FakeAdapter)
+
+    secret = await _admin_session(control_db, key)
+    app = create_app(dispatcher=Dispatcher(), database=Database(TEST_URL))
+    async with TestClient(TestServer(app)) as client:
+        r = await client.post(
+            "/admin/login",
+            data={"login": "admin", "password": "admin-password-1", "code": totp_code(secret)},
+            headers={"Host": "admin.aikeybot.ru"},
+            allow_redirects=False,
+        )
+        assert r.status == 302
+        r = await client.get("/admin/", headers={"Host": "admin.aikeybot.ru"})
+        html = await r.text()
+        csrf = re.search(r'name="csrf" value="([^"]+)"', html).group(1)
+
+        # создаём магазин с telegram-ботом
+        r = await client.post(
+            "/admin/tenants",
+            data={
+                "csrf": csrf,
+                "slug": "linda",
+                "name": "Linda Shop",
+ "telegram_token": "123456:TEST-token",
+                "telegram_owner_id": "42",
+            },
+            headers={"Host": "admin.aikeybot.ru"},
+            allow_redirects=False,
+        )
+        assert r.status == 302
+
+        # добавляем MAX-бота
+        r = await client.post(
+            "/admin/tenants/linda/bots",
+            data={
+                "csrf": csrf,
+                "action": "add",
+                "platform": "max",
+                "token": "max-test-token",
+                "owner_id": "777",
+            },
+            headers={"Host": "admin.aikeybot.ru"},
+            allow_redirects=False,
+        )
+        assert r.status == 302, await r.text()
+        assert "notice=" in r.headers["Location"]
+
+        async with control_db.session() as session:
+            tenant = await session.scalar(select(Tenant).where(Tenant.slug == "linda"))
+            bots = (await session.scalars(
+                select(TenantBot).where(TenantBot.tenant_id == tenant.id)
+            )).all()
+            platforms = {b.platform for b in bots}
+            assert platforms == {"telegram", "max"}
+            max_bot = next(b for b in bots if b.platform == "max")
+            assert max_bot.owner_id == "777"
+            assert max_bot.enabled is True
+            assert max_bot.webhook_status == "registered"
+
+        # меняем owner_id и токен telegram-бота
+        r = await client.post(
+            "/admin/tenants/linda/bots",
+            data={
+                "csrf": csrf,
+                "action": "update",
+                "platform": "telegram",
+                "token": "123456:NEW-token",
+                "owner_id": "999",
+                "enabled": "on",
+            },
+            headers={"Host": "admin.aikeybot.ru"},
+            allow_redirects=False,
+        )
+        assert r.status == 302, await r.text()
+
+        async with control_db.session() as session:
+            tenant = await session.scalar(select(Tenant).where(Tenant.slug == "linda"))
+            tg_bot = await session.scalar(
+                select(TenantBot).where(
+                    TenantBot.tenant_id == tenant.id, TenantBot.platform == "telegram"
+                )
+            )
+            assert tg_bot.owner_id == "999"
+            from shop.control.crypto import SecretBox
+
+            box = SecretBox(key)
+            assert box.decrypt(tg_bot.token_enc) == "123456:NEW-token"
+
+        # удаляем MAX-бота
+        r = await client.post(
+            "/admin/tenants/linda/bots",
+            data={
+                "csrf": csrf,
+                "action": "delete",
+                "platform": "max",
+            },
+            headers={"Host": "admin.aikeybot.ru"},
+            allow_redirects=False,
+        )
+        assert r.status == 302, await r.text()
+
+        async with control_db.session() as session:
+            tenant = await session.scalar(select(Tenant).where(Tenant.slug == "linda"))
+            bots = (await session.scalars(
+                select(TenantBot).where(TenantBot.tenant_id == tenant.id)
+            )).all()
+            assert {b.platform for b in bots} == {"telegram"}
+
+        # аудит записан
+        async with control_db.session() as session:
+            actions = {a.action for a in (await session.scalars(select(AuditLog))).all()}
+        assert "tenant.bots.add" in actions
+        assert "tenant.bots.update" in actions
+        assert "tenant.bots.delete" in actions
