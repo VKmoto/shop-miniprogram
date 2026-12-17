@@ -113,3 +113,22 @@ async def test_palette_rejects_unknown(client):
     assert r.status == 400, await r.text()
     data = await r.json()
     assert data["error"]["code"] == "bad_request"
+
+
+async def test_palette_reaches_index_html(client):
+    """Регрессия: выбранная палитра должна попадать в index.html (data-palette).
+
+    Баг: static_app читал БД по строковому ключу вместо AppKey → KeyError,
+    проглоченный except'ом, и index.html всегда отдавался с дефолтной палитрой.
+    """
+    r = await client.get("/app/", headers=_hdr(OWNER))
+    assert r.status == 200
+    assert "data-palette" not in await r.text()  # дефолт warm — атрибута нет
+
+    r = await client.patch("/api/owner/settings", json={"palette": "rose"},
+                           headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+
+    r = await client.get("/app/", headers=_hdr(OWNER))
+    assert r.status == 200
+    assert 'data-palette="rose"' in await r.text()
