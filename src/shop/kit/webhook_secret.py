@@ -21,7 +21,19 @@ def max_webhook_secret(secret: Optional[str] = None) -> str:
     base = active_webhook_secret("max") if secret is None else secret
     cleaned = _MAX_SECRET_OK.sub("-", base or "")
     if len(cleaned) < 5:
-        cleaned = f"{cleaned}-shop".lstrip("-") or "shop-secret"
+        cleaned = f"{cleaned}-shop".lstrip("-") or "shop-secret-0"
+    return cleaned[:256]
+
+
+def normalize_max_secret(secret: str) -> str:
+    """Привести секрет бота к формату MAX (A-Za-z0-9-, 5..256 символов).
+
+    Используется при регистрации вебхука в панели: секрет магазина может
+    содержать другие знаки, но MAX принимает только A-Za-z0-9-.
+    """
+    cleaned = _MAX_SECRET_OK.sub("-", secret or "")
+    if len(cleaned) < 5:
+        cleaned = f"{cleaned}-shop".lstrip("-") or "shop-secret-0"
     return cleaned[:256]
 
 

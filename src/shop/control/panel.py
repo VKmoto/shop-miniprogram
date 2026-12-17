@@ -53,6 +53,7 @@ from shop.control.registry import (
 )
 from shop.control.provisioning import build_tenant_db_url
 from shop.control.settings import admin_host, hooks_host, platform_domain, platform_master_key
+from shop.kit.webhook_secret import normalize_max_secret
 from shop.db.session import Database
 
 COOKIE = "shop_admin_session"
@@ -85,24 +86,45 @@ def _page(title: str, body: str, *, csrf: str = "") -> str:
     return (
         "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-        "<title>" + _e(title) + " — панель хостера</title><style>"
-        "body{margin:0;background:#f5f2ec;color:#28221c;font:15px/1.45 system-ui,Segoe UI,Arial,sans-serif}"
-        "main{max-width:1100px;margin:0 auto;padding:28px 18px 60px}"
-        "h1{font-size:26px;margin:0 0 6px}h2{font-size:18px;margin:26px 0 10px}"
-        "a{color:#38643d}.muted{color:#766b5e}.card{background:#fff;border:1px solid #e4dccf;border-radius:14px;padding:18px;margin:12px 0;box-shadow:0 3px 14px rgba(55,40,20,.05)}"
-        "table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e4dccf;border-radius:12px;overflow:hidden}"
-        "th,td{padding:10px 9px;border-bottom:1px solid #eee7dc;text-align:left;vertical-align:top;font-size:14px}"
-        "th{background:#efe9de;font-weight:600}tr:last-child td{border-bottom:0}"
-        ".pill{display:inline-block;padding:2px 8px;border-radius:999px;background:#e8efe4;font-size:12px}"
-        ".error{color:#a33d27}.ok{color:#38643d}.small{font-size:12px;color:#766b5e}"
-        "input,textarea,button{font:inherit}input[type=text],input[type=password],input[type=number],select,textarea{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #cfc5b7;border-radius:8px;background:#fff}"
-        "label{display:block;margin:10px 0 4px;font-size:13px;font-weight:600}"
-        ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0 16px}"
-        "button,button[type=submit]{cursor:pointer;border:1px solid #c8bca9;border-radius:8px;padding:8px 13px;background:#fff;color:#28221c}"
-        "button.primary{background:#38643d;color:#fff;border-color:#38643d}"
-        "button.danger{color:#9b3324}"
-        "form.inline{display:inline-block;margin:2px 4px 2px 0}.topline{display:flex;justify-content:space-between;gap:12px;align-items:center}"
-        "details{margin:10px 0}summary{cursor:pointer;font-weight:600}"
+        "<title>" + _e(title) + " — панель хостера</title>"
+        "<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">"
+        "<link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>"
+        "<link href=\"https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap\" rel=\"stylesheet\">"
+        "<style>"
+        ":root{--bg:#f5f3ff;--card:#fff;--text:#1e1b4b;--muted:#6b7280;--border:#e0e7ff;"
+        "--primary:#6366f1;--primary-hover:#4f46e5;--accent:#059669;--danger:#dc2626;"
+        "--focus:#6366f1;--surface2:#eef2ff;--row-hover:#f8fafc}"
+        "*{box-sizing:border-box}"
+        "body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 'Plus Jakarta Sans',system-ui,sans-serif;-webkit-font-smoothing:antialiased}"
+        "main{max-width:1120px;margin:0 auto;padding:32px 20px 64px}"
+        "h1{font-size:24px;font-weight:700;margin:0 0 4px;letter-spacing:-.02em}"
+        "h2{font-size:17px;font-weight:600;margin:28px 0 12px;color:var(--text)}"
+        "a{color:var(--primary);text-decoration:none;font-weight:500}a:hover{color:var(--primary-hover);text-decoration:underline}"
+        ".muted{color:var(--muted)}.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px;margin:16px 0;box-shadow:0 1px 3px rgba(0,0,0,.04)}"
+        ".card.ok{border-left:4px solid var(--accent);background:#f0fdf4}.card.error{border-left:4px solid var(--danger);background:#fef2f2}"
+        "table{width:100%;border-collapse:separate;border-spacing:0;background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.04)}"
+        "th,td{padding:14px 16px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top;font-size:14px}"
+        "th{background:var(--surface2);font-weight:600;color:var(--text);font-size:13px;text-transform:uppercase;letter-spacing:.03em}"
+        "tr:last-child td{border-bottom:0}tr:hover td{background:var(--row-hover)}"
+        ".pill{display:inline-block;padding:3px 10px;border-radius:999px;background:var(--surface2);font-size:12px;font-weight:600;color:var(--primary)}"
+        ".error{color:var(--danger)}.ok{color:var(--accent)}.small{font-size:12px;color:var(--muted);margin-top:2px}"
+        "input,textarea,button,select{font:inherit}input[type=text],input[type=password],input[type=number],select,textarea{width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--text);transition:border-color .15s,box-shadow .15s}"
+        "input:focus,select:focus,textarea:focus{outline:none;border-color:var(--focus);box-shadow:0 0 0 3px rgba(99,102,241,.15)}"
+        "label{display:block;margin:12px 0 4px;font-size:13px;font-weight:600;color:var(--text)}"
+        ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0 20px}"
+        "button,button[type=submit]{cursor:pointer;border:1px solid var(--border);border-radius:8px;padding:10px 16px;background:var(--card);color:var(--text);font-weight:500;transition:all .15s;display:inline-flex;align-items:center;gap:6px}"
+        "button:hover{background:var(--surface2);border-color:var(--primary)}"
+        "button.primary{background:var(--primary);color:#fff;border-color:var(--primary)}"
+        "button.primary:hover{background:var(--primary-hover);border-color:var(--primary-hover)}"
+        "button.danger{color:var(--danger);border-color:#fecaca}button.danger:hover{background:#fef2f2;border-color:var(--danger)}"
+        "form.inline{display:inline-block;margin:2px 6px 2px 0}.topline{display:flex;justify-content:space-between;gap:16px;align-items:center;margin-bottom:8px}"
+        "details{margin:12px 0;border:1px solid var(--border);border-radius:8px;overflow:hidden}"
+        "details[open]{background:var(--surface2)}"
+        "summary{cursor:pointer;font-weight:600;padding:12px 16px;background:var(--surface2);transition:background .15s;list-style:none;display:flex;align-items:center;gap:8px}"
+        "summary:hover{background:#e0e7ff}summary::-webkit-details-marker{display:none}summary::before{content:'▸';transition:transform .15s;color:var(--muted)}"
+        "details[open] summary::before{transform:rotate(90deg)}"
+        "details>form,details>div{padding:16px}"
+        "@media(max-width:640px){main{padding:20px 12px 40px}table{font-size:13px}th,td{padding:10px 12px}.topline{flex-direction:column;align-items:flex-start}}"
         "</style></head><body><main>" + body + "</main></body></html>"
     )
 
@@ -569,8 +591,11 @@ async def _sync_bot_webhooks(slug: str, box: SecretBox, platform: str, token: st
         MaxAdapter(token=token) if platform == "max"
         else TelegramAdapter(token=token, webhook_url=f"https://{primary_host}")
     )
+    # MAX принимает в secret только A-Za-z0-9- (5..256): нормализуем, иначе
+    # подписка отклоняется с "Field 'secret' does not match required pattern".
+    reg_secret = normalize_max_secret(secret) if platform == "max" else secret
     try:
-        await adapter.register_webhook(url, secret)
+        await adapter.register_webhook(url, reg_secret)
     except Exception as exc:  # noqa: BLE001 — причину покажем хостеру
         return "error", f"{type(exc).__name__}: {str(exc)[:200]}"
     finally:

@@ -526,14 +526,17 @@ class MaxAPI:
 
     # === Вебхуки ===
     async def set_webhook(self, url: str, secret: str) -> bool:
-        from shop.kit.webhook_secret import max_webhook_secret
+        from shop.kit.webhook_secret import normalize_max_secret
 
         body = {
             "url": url,
             "update_types": WEBHOOK_UPDATE_TYPES,
-            # MAX принимает в secret только A-Za-z0-9- (5..256): иначе подписка
-            # создаётся, но события могут не приходить — бот «молчит».
-            "secret": max_webhook_secret() if secret else "",
+            # Используем ПЕРЕДАННЫЙ секрет (сгенерирован при создании бота и
+            # хранится в БД), приведённый к алфавиту MAX (A-Za-z0-9-, 5..256).
+            # Раньше здесь тянулся max_webhook_secret() из контекста — в панели
+            # (admin-хост) контекста магазина нет, и подставлялась заглушка
+            # «shop», которую MAX отклонял → бот не заработал.
+            "secret": normalize_max_secret(secret),
         }
         result = await self._request("POST", "/subscriptions", json=body)
         # MAX отвечает 200 и телом {"success": bool, "message": str}:
