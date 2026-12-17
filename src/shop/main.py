@@ -90,7 +90,14 @@ def create_app(dispatcher: Dispatcher | None = None,
         client_max_size=MAX_REQUEST_BODY_BYTES,
     )
     app.router.add_get("/", handle_health)
-    legacy_dispatcher = dispatcher or Dispatcher()
+    # В мультитенантном режиме вебхуки идут через tenant-контекст, а не через
+    # legacy-диспетчер. Создавать его воркеры без токенов бессмысленно (aiogram
+    # падает с TokenValidationError) — в рантайме legacy остаётся «пустым»,
+    # только для совместимости setup_bot/setup_webhook_routes.
+    if config.MULTITENANT_RUNTIME_ENABLED and not config.TELEGRAM_BOT_TOKEN and not config.MAX_BOT_TOKEN:
+        legacy_dispatcher = Dispatcher(platforms=[])
+    else:
+        legacy_dispatcher = dispatcher or Dispatcher()
     app["legacy_dispatcher"] = legacy_dispatcher
     if runtime is not None:
         from shop.control.runtime import TenantDispatcherRouter
