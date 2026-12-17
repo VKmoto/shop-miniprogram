@@ -626,6 +626,7 @@ export const api = {
       n_days_reminder: number;
       retention_days: number;
       delivery_options: OwnerSettings["delivery_options"];
+      palette: OwnerSettings["palette"];
     }>,
   ) => patch<{ ok: true }>("/api/owner/settings", payload),
 

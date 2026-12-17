@@ -574,5 +574,18 @@
   "app.admin_settings_screen.delivery_saved": "Доставки сохранены",
   "app.admin_settings_screen.delivery_delete_confirm": "Удалить этот вариант доставки?",
   "app.admin_settings_screen.delivery_name_fallback": "Без названия",
-  "app.admin_settings_screen.dirty_hint": "Есть несохранённые изменения"
+  "app.admin_settings_screen.dirty_hint": "Есть несохранённые изменения",
+  "app.admin_settings_screen.palette_title": "Палитра магазина",
+  "app.admin_settings_screen.palette_hint": "Цветовая схема мини-аппа: фон, кнопки, акценты",
+  "app.admin_settings_screen.palette_saved": "Палитра сохранена",
+  "app.admin_settings_screen.palette_warm": "Тёплая натуральная",
+  "app.admin_settings_screen.palette_warm_hint": "Текущая медово-кремовая. Подходит тёплому магазину: еда, подарки, рукоделие.",
+  "app.admin_settings_screen.palette_lavender": "Лаванда",
+  "app.admin_settings_screen.palette_lavender_hint": "Женственная сиреневая. Для бьюти, цветов, товаров ручной работы и свечей.",
+  "app.admin_settings_screen.palette_rose": "Роза",
+  "app.admin_settings_screen.palette_rose_hint": "Мягкая розовая с лавандовым характером. Для цветочных, бьюти, подарков.",
+  "app.admin_settings_screen.palette_silver": "Серебро",
+  "app.admin_settings_screen.palette_silver_hint": "Чёрный с холодным серебристо-белым акцентом. Для строгого премиума: техника, украшения, минимализм.",
+  "app.admin_settings_screen.palette_mint": "Свежая мята",
+  "app.admin_settings_screen.palette_mint_hint": "Прохладная зелёно-голубая. Для здравниц, эко-товаров, спорта и свежих продуктов."
 }

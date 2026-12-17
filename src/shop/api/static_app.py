@@ -19,8 +19,16 @@ import gzip
 import logging
 import re
 from pathlib import Path
+from typing import Optional
 
 from aiohttp import web
+
+# Кэш палитр: палитра магазина читается из БД при отдаче index.html и встраивается
+# в <html data-palette="..."> ДО первой отрисовки (иначе «мелькание» старого цвета
+# при смене палитры). Кэш на 30 секунд: палитра меняется редко, а каждый запрос к
+# /app не должен ходить в БД.
+_PALETTE_CACHE: dict[str, tuple[str, float]] = {}  # slug -> (palette, ts)
+_PALETTE_TTL_S = 30.0
 
 
 # Кэш сжатых ассетов: имя файла содержит хэш сборки, содержимое не меняется.
@@ -38,6 +46,53 @@ def _gzip_cached(path: Path) -> bytes:
     return packed
 
 logger = logging.getLogger("shop.api")
+
+# Валидные палитры (дублируем из handlers.py, чтобы не тянуть его импорт сюда).
+VALID_PALETTES = {"warm", "lavender", "rose", "silver", "mint"}
+DEFAULT_PALETTE = "warm"
+
+
+async def _get_shop_palette(request: web.Request) -> str:
+    """Палитра магазина для index.html: из БД, с кэшем на 30 секунд.
+
+    В мультитенантном режиме request.app[DB_KEY] — TenantDatabaseRouter, который
+    сам выбирает БД активного магазина по tenant-контексту. Вне рантайма — legacy-БД.
+    """
+    import time
+
+    from shop.tenant_runtime import current_tenant
+
+    ctx = current_tenant()
+    slug = ctx.slug if ctx is not None else "__legacy__"
+    now = time.monotonic()
+    cached = _PALETTE_CACHE.get(slug)
+    if cached is not None and now - cached[1] < _PALETTE_TTL_S:
+        return cached[0]
+
+    palette = DEFAULT_PALETTE
+    try:
+        database = request.app["db"]
+        from shop.db.models import Setting
+
+        async with database.session() as session:
+            s = await session.get(Setting, "settings")
+            val = (s.value if s else {}) or {}
+            pal = str(val.get("palette") or "").strip().lower()
+            if pal in VALID_PALETTES:
+                palette = pal
+    except Exception:  # noqa: BLE001
+        # БД недоступна — отдаём дефолтную палитру, страница всё равно загрузится.
+        logger.exception("палитра магазина: не удалось прочитать из БД")
+
+    _PALETTE_CACHE[slug] = (palette, now)
+    return palette
+
+
+def _inject_palette(html: str, palette: str) -> str:
+    """Встраивает data-palette в <html> до первой отрисовки (без «мелькания»)."""
+    if palette == DEFAULT_PALETTE:
+        return html  # дефолт — ничего не меняем, CSS и так тёплый
+    return html.replace("<html lang=", f'<html data-palette="{palette}" lang=', 1)
 
 # безопасное имя ассета: только файлы vite (хэшированные имена), без слэшей
 _SAFE_ASSET = re.compile(r"[A-Za-z0-9._-]{1,200}")
@@ -84,7 +139,7 @@ _ASSET_CACHE = "public, max-age=31536000, immutable"
 _HTML_CACHE = "no-store, no-cache, max-age=0, must-revalidate, no-transform"
 
 
-def _index_response(*, status: int = 200, base: str = "") -> web.Response:
+def _index_response(*, status: int = 200, base: str = "", palette: str = DEFAULT_PALETTE) -> web.Response:
     """index.html; base — префикс, в котором живёт приложение ("" для корня, "web")."""
     index = DIST_DIR / "index.html"
     if not index.is_file():
@@ -101,6 +156,9 @@ def _index_response(*, status: int = 200, base: str = "") -> web.Response:
     import hashlib
     stamp = hashlib.sha256(body).hexdigest()[:12]
     text = body.decode("utf-8")
+    # Палитра магазина встраивается в <html> ДО первой отрисовки: иначе при смене
+    # палитры человек видит «мелькание» старого цвета, пока JS не применит новый.
+    text = _inject_palette(text, palette)
     if base:
         # Приложение живёт по своему префиксу (/web/). Относительные ссылки
         # (./assets/…) разрешаем через <base>: иначе для /web/ они стали бы
@@ -118,7 +176,7 @@ def _index_response(*, status: int = 200, base: str = "") -> web.Response:
     )
 
 
-def _index_response_rewritten() -> web.Response:
+def _index_response_rewritten(*, palette: str = DEFAULT_PALETTE) -> web.Response:
     """/app (БЕЗ завершающего слэша): переписываем ссылки ./assets → ./app/assets.
 
     Без этого браузер открывает /app и резолвит ./assets/… как /assets/… —
@@ -126,10 +184,11 @@ def _index_response_rewritten() -> web.Response:
     """
     index = DIST_DIR / "index.html"
     if not index.is_file():
-        return _index_response(status=503)
+        return _index_response(status=503, palette=palette)
     html = index.read_text(encoding="utf-8")
     # ./assets → ./app/assets (все ссылки внутри /app)
     html = html.replace('./assets/', './app/assets/')
+    html = _inject_palette(html, palette)
     return web.Response(
         status=200, body=html.encode("utf-8"),
         content_type="text/html", charset="utf-8",
@@ -139,11 +198,12 @@ def _index_response_rewritten() -> web.Response:
 
 async def handle_app_index(request: web.Request) -> web.Response:
     """/app/ (со слэшем) — обычный index; /app (без слэша) — переписанный."""
+    palette = await _get_shop_palette(request)
     # если путь заканчивается на слэш — отдаём как есть (ссылки ./assets резолвятся в /app/assets)
     if request.path.endswith("/"):
-        return _index_response()
+        return _index_response(palette=palette)
     # иначе (чистый /app) — переписываем ссылки, чтобы они вели внутрь /app
-    return _index_response_rewritten()
+    return _index_response_rewritten(palette=palette)
 
 
 async def handle_web_index(request: web.Request) -> web.Response:
@@ -153,7 +213,8 @@ async def handle_web_index(request: web.Request) -> web.Response:
     так у входа по Telegram Login Widget свой адрес, и видно, каким путём пришёл
     человек (в логах и статистике).
     """
-    return _index_response(base="web")
+    palette = await _get_shop_palette(request)
+    return _index_response(base="web", palette=palette)
 
 
 async def handle_app_asset(request: web.Request) -> web.Response:

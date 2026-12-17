@@ -10,6 +10,7 @@ import {
   Camera,
   Truck,
   Pencil,
+  Palette,
 } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
@@ -25,6 +26,7 @@ import { BottomSheet } from "../../components/BottomSheet";
 import { SettingsSection } from "../../components/SettingsSection";
 import { SettingsNavRow } from "../../components/SettingsNavRow";
 import { HeaderPhotoBlock } from "./HeaderPhotoBlock";
+import { PalettePicker } from "./PalettePicker";
 import type { DeliveryKind, DeliveryOption, OwnerSettings, ReminderUnit } from "../../lib/types";
 import { t } from "../../lib/i18n";
 
@@ -168,6 +170,16 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
         icon={<Megaphone size={22} weight="duotone" />}
         onClick={() => router.navigate("/admin/promo")}
       />
+
+      {/* Палитра магазина: владелец выбирает цветовую схему. Сохраняется сразу
+          при клике (как переключатель напоминания), применяется на лету. */}
+      <SettingsSection
+        title={t("app.admin_settings_screen.palette_title")}
+        hint={t("app.admin_settings_screen.palette_hint")}
+        icon={<Palette size={22} weight="duotone" />}
+      >
+        <PalettePicker current={initial.palette} />
+      </SettingsSection>
 
       {/* Фото шапки — свёрнуто: это редкая настройка, её не нужно показывать
           расправленной на каждом открытии экрана. */}

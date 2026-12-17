@@ -88,3 +88,28 @@ async def test_delivery_options_roundtrip(client):
     assert r.status == 200, await r.text()
     r = await client.get("/api/owner/settings", headers=_hdr(OWNER))
     assert (await r.json())["delivery_options"] == opts
+
+
+async def test_palette_default_is_warm(client):
+    """Без настройки палитра по умолчанию — «тёплая натуральная»."""
+    r = await client.get("/api/owner/settings", headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+    assert (await r.json())["palette"] == "warm"
+
+
+async def test_palette_roundtrip(client):
+    """Выбранная палитра сохраняется и возвращается."""
+    r = await client.patch("/api/owner/settings", json={"palette": "rose"},
+                           headers=_hdr(OWNER))
+    assert r.status == 200, await r.text()
+    r = await client.get("/api/owner/settings", headers=_hdr(OWNER))
+    assert (await r.json())["palette"] == "rose"
+
+
+async def test_palette_rejects_unknown(client):
+    """Неизвестная палитра отвергается с 400."""
+    r = await client.patch("/api/owner/settings", json={"palette": "neon"},
+                           headers=_hdr(OWNER))
+    assert r.status == 400, await r.text()
+    data = await r.json()
+    assert data["error"]["code"] == "bad_request"

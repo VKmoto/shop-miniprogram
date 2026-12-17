@@ -65,6 +65,9 @@ STATUS_KEYS = ["new", "approved", "assembling", "shipped", "completed", "cancell
 # Типы вариантов доставки (docs/DELIVERY.md): text — просто текст; pochta/cdek/
 # fivepost — мини-апп показывает выбор ПВЗ кнопками (сервис shop.services.delivery).
 DELIVERY_KINDS = {"", "text", "pickup", "pochta", "cdek", "fivepost"}
+# Палитры магазина (docs/FEATURES_BACKLOG.md §2): владелец выбирает в настройках.
+# Ключ — идентификатор палитры; значения из src/shop/web/miniapp/src/lib/palettes.ts.
+VALID_PALETTES = {"warm", "lavender", "rose", "silver", "mint"}
 
 # Варианты доставки ПО УМОЛЧАНИЮ. Нужны, пока владелица не правила список в
 # настройках: иначе на оформлении был виден только системный «Другое», и
@@ -2197,6 +2200,7 @@ async def owner_get_settings(request: web.Request) -> web.Response:
             "reminder_unit": val.get("reminder_unit", "hours"),
             "retention_days": val.get("retention_days", config.RETENTION_DAYS),
             "delivery_options": delivery_options_or_default(val.get("delivery_options")),
+            "palette": val.get("palette", "warm"),
         })
 
 
@@ -2221,6 +2225,11 @@ async def owner_patch_settings(request: web.Request) -> web.Response:
             if rv < 1:
                 return _err(400, "bad_request", "reminder_value должен быть 1 или больше")
             val["reminder_value"] = rv
+        if "palette" in body:
+            pal = str(body["palette"] or "").strip().lower()
+            if pal not in VALID_PALETTES:
+                return _err(400, "bad_request", f"неизвестная палитра «{pal}»")
+            val["palette"] = pal
         for k in ("n_days_reminder", "retention_days", "delivery_options"):
             if k in body:
                 if k == "delivery_options":

@@ -332,6 +332,9 @@ export interface DeliveryPoint {
 
 export type ReminderUnit = "hours" | "days";
 
+/** Палитра магазина (docs/FEATURES_BACKLOG.md §2). */
+export type PaletteId = "warm" | "lavender" | "rose" | "silver" | "mint";
+
 export interface OwnerSettings {
   n_days_reminder: number;
   /** Интервал напоминания: число + единица (владелица выбирает часы или дни). */
@@ -339,6 +342,8 @@ export interface OwnerSettings {
   reminder_unit: ReminderUnit;
   retention_days: number;
   delivery_options: DeliveryOption[];
+  /** Палитра магазина: «тёплая натуральная» по умолчанию. */
+  palette: PaletteId;
 }
 
 export interface ApiError {
