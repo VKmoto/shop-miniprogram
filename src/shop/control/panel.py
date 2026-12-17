@@ -533,9 +533,12 @@ async def tenant_action(request: web.Request) -> web.Response:
 
 
 # ------------------------------------------------------------------ боты магазина
-async def _sync_bot_webhooks(tenant, box: SecretBox, platform: str, token: str) -> tuple[str, Optional[str]]:
+async def _sync_bot_webhooks(slug: str, box: SecretBox, platform: str, token: str) -> tuple[str, Optional[str]]:
     """Перерегистрировать вебхук бота после смены токена.
 
+    Вызывать ПОСЛЕ коммита транзакции панели: иначе вторая сессия (NullPool —
+    отдельное соединение) не видит незакоммиченную строку бота, а открытая
+    транзакция держит блокировку строки на время медленного сетевого вызова.
     Возвращает (статус, текст ошибки). Ошибка НЕ откатывает сохранение: токен
     уже записан, а вебхук переустановит watchdog (раз в час) — состояние видно
     в панели и в колонке «Боты».
@@ -546,7 +549,7 @@ async def _sync_bot_webhooks(tenant, box: SecretBox, platform: str, token: str) 
     database = control_database()
     try:
         async with database.session() as session:
-            t = await get_tenant_by_slug(session, str(tenant.slug))
+            t = await get_tenant_by_slug(session, slug)
             if t is None:
                 return "error", "магазин не найден"
             primary_host = await get_tenant_primary_host(session, t.id)
@@ -561,7 +564,7 @@ async def _sync_bot_webhooks(tenant, box: SecretBox, platform: str, token: str) 
     finally:
         await database.dispose()
 
-    url = f"https://{hooks_host()}/t/{tenant.slug}/{platform}"
+    url = f"https://{hooks_host()}/t/{slug}/{platform}"
     adapter = (
         MaxAdapter(token=token) if platform == "max"
         else TelegramAdapter(token=token, webhook_url=f"https://{primary_host}")
@@ -583,7 +586,7 @@ async def _sync_bot_webhooks(tenant, box: SecretBox, platform: str, token: str) 
         async with database.session() as session:
             bot = await session.scalar(
                 select(TenantBot).join(Tenant, Tenant.id == TenantBot.tenant_id).where(
-                    Tenant.slug == str(tenant.slug), TenantBot.platform == platform
+                    Tenant.slug == slug, TenantBot.platform == platform
                 )
             )
             if bot is not None:
@@ -620,6 +623,11 @@ async def tenant_bots_handler(request: web.Request) -> web.Response:
 
     database = control_database()
     box = SecretBox(platform_master_key())
+    # Сетевые вызовы к мессенджерам — ПОСЛЕ коммита: внутренняя сессия не видит
+    # незакоммиченную строку бота, а открытая транзакция на время медленного
+    # вызова (тоннель до Telegram может висеть десятки секунд) держит лок строки.
+    sync_token: Optional[str] = None
+    detach_token: Optional[str] = None
     try:
         async with database.session() as db_session:
             tenant = await get_tenant_by_slug(db_session, slug)
@@ -631,19 +639,17 @@ async def tenant_bots_handler(request: web.Request) -> web.Response:
                     TenantBot.platform == platform,
                 )
             )
-            webhook_error: Optional[str] = None
             if action == "delete":
                 if existing is None:
                     return _redirect(
                         "/admin/?error=" + quote(f"У магазина {slug} нет бота {platform}")
                     )
-                # Снимаем вебхук ДО удаления строки: иначе мессенджер продолжал
-                # слать апдейты на адрес, который уже не обслуживается.
-                old_token = box.decrypt(existing.token_enc)
-                await _detach_webhook(platform, old_token)
+                # Токен читаем до удаления; сам вебхук снимаем после коммита
+                # (best-effort: падение сети не должно мешать удалению).
+                detach_token = box.decrypt(existing.token_enc)
                 await db_session.delete(existing)
                 await db_session.flush()
-                notice = f"Бот {platform} удалён, вебхук снят"
+                notice = f"Бот {platform} удалён"
             elif action == "add":
                 if existing is not None:
                     return _redirect(
@@ -660,10 +666,8 @@ async def tenant_bots_handler(request: web.Request) -> web.Response:
                     enabled=True,
                 ))
                 await db_session.flush()
-                _, webhook_error = await _sync_bot_webhooks(tenant, box, platform, token)
+                sync_token = token
                 notice = f"Бот {platform} добавлен"
-                if webhook_error:
-                    notice += f", но вебхук не зарегистрирован: {webhook_error}"
             else:  # update
                 if existing is None:
                     return _redirect(
@@ -674,22 +678,30 @@ async def tenant_bots_handler(request: web.Request) -> web.Response:
                 if token:
                     existing.token_enc = box.encrypt(token)
                     existing.enabled = True
+                    sync_token = token
                 elif "enabled" in form:
                     existing.enabled = form.get("enabled") == "on"
                 await db_session.flush()
-                if token:
-                    _, webhook_error = await _sync_bot_webhooks(tenant, box, platform, token)
-                    notice = f"Бот {platform} обновлён"
-                    if webhook_error:
-                        notice += f", но вебхук не зарегистрирован: {webhook_error}"
-                else:
-                    notice = f"Бот {platform}: владелец и доступность обновлены"
+                notice = (
+                    f"Бот {platform} обновлён" if token
+                    else f"Бот {platform}: владелец и доступность обновлены"
+                )
             db_session.add(AuditLog(
                 actor=user.login, action=f"tenant.bots.{action}", tenant_id=tenant.id,
                 target=tenant.slug, ip=request.remote,
                 details={"platform": platform, "owner_id": owner_id or None,
                          "token_changed": bool(token)},
             ))
+
+        # Транзакция закоммичена — строка видна другим сессиям.
+        webhook_error: Optional[str] = None
+        if detach_token:
+            await _detach_webhook(platform, detach_token)
+            notice += ", вебхук снят"
+        if sync_token:
+            _, webhook_error = await _sync_bot_webhooks(slug, box, platform, sync_token)
+            if webhook_error:
+                notice += f", но вебхук не зарегистрирован: {webhook_error}"
     except ValueError as exc:
         return _redirect("/admin/?error=" + quote(str(exc)))
     finally:
