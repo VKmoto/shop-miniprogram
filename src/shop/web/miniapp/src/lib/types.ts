@@ -344,6 +344,8 @@ export interface OwnerSettings {
   delivery_options: DeliveryOption[];
   /** Палитра магазина: «тёплая натуральная» по умолчанию. */
   palette: PaletteId;
+  /** Текст приветствия бота (настраивается владелицей; пусто → перевод из ru.json). */
+  greeting_text: string;
 }
 
 export interface ApiError {

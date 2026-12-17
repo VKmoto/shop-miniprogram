@@ -2208,6 +2208,7 @@ async def owner_get_settings(request: web.Request) -> web.Response:
             "retention_days": val.get("retention_days", config.RETENTION_DAYS),
             "delivery_options": delivery_options_or_default(val.get("delivery_options")),
             "palette": val.get("palette", "warm"),
+            "greeting_text": val.get("greeting_text", ""),
         })
 
 
@@ -2237,6 +2238,11 @@ async def owner_patch_settings(request: web.Request) -> web.Response:
             if pal not in VALID_PALETTES:
                 return _err(400, "bad_request", f"неизвестная палитра «{pal}»")
             val["palette"] = pal
+        if "greeting_text" in body:
+            gt = str(body["greeting_text"] or "")
+            if len(gt) > 2000:
+                return _err(400, "bad_request", "Текст приветствия слишком длинный (макс. 2000)")
+            val["greeting_text"] = gt
         for k in ("n_days_reminder", "retention_days", "delivery_options"):
             if k in body:
                 if k == "delivery_options":

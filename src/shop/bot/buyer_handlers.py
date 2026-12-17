@@ -20,6 +20,7 @@ import logging
 
 from shop.bot.owner_handlers import _full_number  # noqa: F401  (переиспользуем хелпер номера)
 from shop.db import account_repo
+from shop.db.models import Setting
 from shop.kit.i18n import status_label, t
 from shop.messengers.base import ButtonSpec
 from shop.tenant_runtime import tenant_cache_key, webhook_url as active_webhook_url
@@ -101,7 +102,7 @@ async def build_greeting_buttons(api) -> list[list[ButtonSpec]]:
     return rows
 
 
-async def _send_greeting(api, upd) -> None:
+async def _send_greeting(api, upd, *, database) -> None:
     # Если мессенджер не передал chat_id (бывает у MAX в bot_started), сообщаем
     # об этом в лог: раньше приветствие уходило в никуда и пользователь видел
     # молчание.
@@ -112,12 +113,31 @@ async def _send_greeting(api, upd) -> None:
         )
         return
     buttons = await build_greeting_buttons(api)
-    await api.send_text(upd.chat_id, t("greeting.text"), buttons)
+    text = await _greeting_text(database)
+    await api.send_text(upd.chat_id, text, buttons)
+
+
+async def _greeting_text(database) -> str:
+    """Текст приветствия: настраиваемый владелицей, с фолбэком на i18n.
+
+    Владелица может изменить его в настройках магазина (админка → Настройки →
+    «Приветствие бота»). Пустой строке — фолбэк на перевод из ru.json.
+    """
+    try:
+        async with database.session() as session:
+            s = await session.get(Setting, "settings")
+            val = (s.value if s else {}) or {}
+            text = str(val.get("greeting_text") or "").strip()
+            if text:
+                return text
+    except Exception:  # noqa: BLE001 — БД недоступна: используем перевод
+        logger.exception("greeting: не удалось прочитать настройку, использую перевод")
+    return t("greeting.text")
 
 
 async def handle_started(api, upd, *, database) -> None:
     """Старт бота (TG my_chat_member / MAX bot_started): приветствие + кнопки."""
-    await _send_greeting(api, upd)
+    await _send_greeting(api, upd, database=database)
 
 
 async def handle_message(api, upd, *, database) -> None:
@@ -125,7 +145,7 @@ async def handle_message(api, upd, *, database) -> None:
 
     Никаких текстовых команд: всё делается кнопками (решение владелицы).
     """
-    await _send_greeting(api, upd)
+    await _send_greeting(api, upd, database=database)
 
 
 def _label(status: str) -> str:

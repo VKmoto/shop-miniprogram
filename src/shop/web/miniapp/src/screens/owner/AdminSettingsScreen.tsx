@@ -11,6 +11,7 @@ import {
   Truck,
   Pencil,
   Palette,
+  ChatCenteredText,
 } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
@@ -65,6 +66,9 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
   const [retention, setRetention] = useState(String(initial.retention_days));
   const [options, setOptions] = useState<DeliveryOption[]>(initial.delivery_options);
   const [busy, setBusy] = useState(false);
+  // Текст приветствия бота: правит владелица, пусто → стандартный перевод из ru.json.
+  const [greeting, setGreeting] = useState(initial.greeting_text ?? "");
+  const [greetingBusy, setGreetingBusy] = useState(false);
 
   // Модалка варианта доставки: editIndex === null — создание нового, иначе правка.
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -73,6 +77,24 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
 
   const remOk = /^\d+$/.test(remValue) && Number(remValue) >= 1;
   const retOk = /^\d+$/.test(retention);
+
+  // Сохранение приветствия — отдельной кнопкой внутри секции: у секции своя
+  // кнопка «Сохранить», общая внизу экрана не подходит (там другие поля).
+  const saveGreeting = async () => {
+    if (greetingBusy) return;
+    setGreetingBusy(true);
+    try {
+      await api.ownerPatchSettings({ greeting_text: greeting });
+      hapticNotify("success");
+      showToast(t("app.admin_settings_screen.greeting_saved"));
+      onSaved();
+    } catch (e) {
+      hapticNotify("error");
+      showToast(e instanceof Error ? e.message : t("app.errors.55"));
+    } finally {
+      setGreetingBusy(false);
+    }
+  };
 
   // Напоминание: владелица сама выбирает единицу — часы или дни.
   // Переключатель «часов/дней» сохраняем СРАЗУ при нажатии: это выключатель, а не
@@ -179,6 +201,28 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
         icon={<Palette size={22} weight="duotone" />}
       >
         <PalettePicker current={initial.palette} />
+      </SettingsSection>
+
+      {/* Приветствие бота: текст, который покупатель видит при первом контакте.
+          Пустое значение = стандартный перевод из ru.json. */}
+      <SettingsSection
+        title={t("app.admin_settings_screen.greeting_title")}
+        hint={t("app.admin_settings_screen.greeting_hint")}
+        icon={<ChatCenteredText size={22} weight="duotone" />}
+        dirty={greeting !== (initial.greeting_text ?? "")}
+      >
+        <Field
+          label={t("app.admin_settings_screen.greeting_title")}
+          value={greeting}
+          onChange={setGreeting}
+          placeholder={t("app.admin_settings_screen.greeting_placeholder")}
+          multiline
+          rows={5}
+          maxLength={2000}
+        />
+        <Button block size="lg" loading={greetingBusy} onClick={() => void saveGreeting()}>
+          {t("app.admin_categories_screen.208")}
+        </Button>
       </SettingsSection>
 
       {/* Фото шапки — свёрнуто: это редкая настройка, её не нужно показывать
