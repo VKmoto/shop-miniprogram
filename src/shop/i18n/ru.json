@@ -562,5 +562,17 @@
   "app.agents_screen.saved": "Сохранено",
   "app.agents_screen.bad_limit": "Введите целое число больше нуля",
   "billing.warning_3d": "Напоминание: оплата хостинга магазина «{name}» ожидается до {date}. После этой даты магазин будет отключён.",
-  "billing.warning_24h": "Срок оплаты хостинга магазина «{name}» истекает {date}. После этого магазин будет отключён."
+  "billing.warning_24h": "Срок оплаты хостинга магазина «{name}» истекает {date}. После этого магазин будет отключён.",
+  "app.admin_settings_screen.section_photo_hint": "Снимок в верхней части каждой страницы магазина",
+  "app.admin_settings_screen.section_delivery_hint": "Как покупатель может получить заказ",
+  "app.admin_settings_screen.delivery_badge": "{0} шт.",
+  "app.admin_settings_screen.delivery_add": "Добавить вариант",
+  "app.admin_settings_screen.delivery_add_title": "Новый вариант доставки",
+  "app.admin_settings_screen.delivery_edit": "Редактировать",
+  "app.admin_settings_screen.delivery_edit_title": "Вариант доставки",
+  "app.admin_settings_screen.delivery_done": "Готово",
+  "app.admin_settings_screen.delivery_saved": "Доставки сохранены",
+  "app.admin_settings_screen.delivery_delete_confirm": "Удалить этот вариант доставки?",
+  "app.admin_settings_screen.delivery_name_fallback": "Без названия",
+  "app.admin_settings_screen.dirty_hint": "Есть несохранённые изменения"
 }

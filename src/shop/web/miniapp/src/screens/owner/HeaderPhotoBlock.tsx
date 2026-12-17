@@ -13,8 +13,10 @@ import { t } from "../../lib/i18n";
     Внутри — превью в том же кадре, что и на экранах, поэтому видно, как
     снимок обрежется. Кнопки: загрузить/заменить и убрать фото; встроенного
     фото по умолчанию нет — без загрузки шапка остаётся без снимка.
-*/
-export function HeaderPhotoBlock() {
+
+    Режим `embedded`: блок стоит внутри секции-гармошки настроек — тогда
+    собственная карточка и заголовок не нужны (их заменяет заголовок секции). */
+export function HeaderPhotoBlock({ embedded = false }: { embedded?: boolean }) {
   const { url, refresh } = useHeaderPhoto();
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -50,16 +52,8 @@ export function HeaderPhotoBlock() {
     }
   };
 
-  return (
-    <div className="card stack" style={{ padding: 14, gap: 10 }}>
-      <div className="row" style={{ gap: 8, alignItems: "center" }}>
-        <Camera size={18} weight="duotone" color="var(--brand-leaf)" />
-        <div className="section-title" style={{ marginBottom: 0 }}>{t("app.header_photo_block.404")}</div>
-      </div>
-      <div className="muted" style={{ fontSize: 13, marginTop: -4 }}>
-        {t("app.header_photo_block.405")}
-      </div>
-
+  const body = (
+    <>
       <div
         style={{
           position: "relative",
@@ -141,6 +135,23 @@ export function HeaderPhotoBlock() {
           if (file) void upload(file);
         }}
       />
+    </>
+  );
+
+  if (embedded) {
+    return <div className="stack" style={{ gap: 10 }}>{body}</div>;
+  }
+
+  return (
+    <div className="card stack" style={{ padding: 14, gap: 10 }}>
+      <div className="row" style={{ gap: 8, alignItems: "center" }}>
+        <Camera size={18} weight="duotone" color="var(--brand-leaf)" />
+        <div className="section-title" style={{ marginBottom: 0 }}>{t("app.header_photo_block.404")}</div>
+      </div>
+      <div className="muted" style={{ fontSize: 13, marginTop: -4 }}>
+        {t("app.header_photo_block.405")}
+      </div>
+      {body}
     </div>
   );
 }

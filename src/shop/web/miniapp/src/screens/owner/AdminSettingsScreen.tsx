@@ -1,14 +1,29 @@
 import { useState } from "react";
-import { Plus, Trash, Bell, Clock, CalendarDots, Megaphone, Robot } from "@phosphor-icons/react";
+import {
+  Plus,
+  Trash,
+  Bell,
+  Clock,
+  CalendarDots,
+  Megaphone,
+  Robot,
+  Camera,
+  Truck,
+  Pencil,
+} from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
 import { hapticNotify } from "../../lib/host";
+import { showToast } from "../../lib/toast";
 import { useRouter } from "../../router";
 import { AdminShell } from "./AdminShell";
 import { Button } from "../../components/Button";
 import { Field } from "../../components/Field";
 import { ScreenState } from "../../components/ScreenState";
 import { SkeletonText } from "../../components/Skeleton";
+import { BottomSheet } from "../../components/BottomSheet";
+import { SettingsSection } from "../../components/SettingsSection";
+import { SettingsNavRow } from "../../components/SettingsNavRow";
 import { HeaderPhotoBlock } from "./HeaderPhotoBlock";
 import type { DeliveryKind, DeliveryOption, OwnerSettings, ReminderUnit } from "../../lib/types";
 import { t } from "../../lib/i18n";
@@ -22,6 +37,10 @@ const KIND_CHOICES: { value: DeliveryKind; label: string; hint: string }[] = [
   { value: "cdek", label: t("app.admin_settings_screen.376"), hint: t("app.admin_settings_screen.377") },
   { value: "fivepost", label: t("app.admin_settings_screen.378"), hint: t("app.admin_settings_screen.377") },
 ];
+
+// kind, у которых покупатель сам выбирает пункт выдачи — для них подписи
+// адреса/телефона не нужны (см. docs/DELIVERY.md).
+const PICKUP_KINDS: DeliveryKind[] = ["pickup", "pochta", "cdek", "fivepost"];
 
 export function AdminSettingsScreen() {
   const { data, loading, error, reload } = useApi(() => api.ownerSettings(), []);
@@ -45,35 +64,17 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
   const [options, setOptions] = useState<DeliveryOption[]>(initial.delivery_options);
   const [busy, setBusy] = useState(false);
 
+  // Модалка варианта доставки: editIndex === null — создание нового, иначе правка.
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [editIndex, setEditIndex] = useState<number | null>(null);
+  const [draft, setDraft] = useState<DeliveryOption | null>(null);
+
   const remOk = /^\d+$/.test(remValue) && Number(remValue) >= 1;
-  const valid = remOk && /^\d+$/.test(retention);
+  const retOk = /^\d+$/.test(retention);
 
-  const save = async () => {
-    if (!valid || busy) return;
-    setBusy(true);
-    try {
-      await api.ownerPatchSettings({
-        reminder_value: Number(remValue),
-        reminder_unit: remUnit,
-        retention_days: Number(retention),
-        delivery_options: options,
-      });
-      hapticNotify("success");
-      onSaved();
-    } catch (e) {
-      hapticNotify("error");
-      alert(e instanceof Error ? e.message : t("app.errors.55"));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const update = (i: number, patch: Partial<DeliveryOption>) =>
-    setOptions((opts) => opts.map((o, j) => (j === i ? { ...o, ...patch } : o)));
-
+  // Напоминание: владелица сама выбирает единицу — часы или дни.
   // Переключатель «часов/дней» сохраняем СРАЗУ при нажатии: это выключатель, а не
-  // поле формы — человек ждёт, что выбор останется. Раньше единица уезжала только
-  // по кнопке «Сохранить», и при следующем открытии настроек снова были «часы».
+  // поле формы — человек ждёт, что выбор останется.
   const changeUnit = async (next: ReminderUnit) => {
     if (next === remUnit) return;
     const prev = remUnit;
@@ -87,61 +88,107 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
     }
   };
 
+  // Кнопка «Сохранить» внизу — для полей напоминания и хранения.
+  const saveReminders = async () => {
+    if (!remOk || !retOk || busy) return;
+    setBusy(true);
+    try {
+      await api.ownerPatchSettings({
+        reminder_value: Number(remValue),
+        reminder_unit: remUnit,
+        retention_days: Number(retention),
+      });
+      hapticNotify("success");
+      onSaved();
+    } catch (e) {
+      hapticNotify("error");
+      alert(e instanceof Error ? e.message : t("app.errors.55"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const patchDelivery = async (next: DeliveryOption[]) => {
+    const prev = options;
+    setOptions(next);
+    try {
+      await api.ownerPatchSettings({ delivery_options: next });
+      hapticNotify("success");
+      showToast(t("app.admin_settings_screen.delivery_saved"));
+    } catch (e) {
+      setOptions(prev);   // сервер не принял — возвращаем список как был
+      hapticNotify("error");
+      showToast(e instanceof Error ? e.message : t("app.errors.55"));
+    }
+  };
+
+  const openAdd = () => {
+    setEditIndex(null);
+    setDraft({ id: `opt-${Date.now()}`, label: "", approx_price: "", note: "", kind: "text" });
+    setSheetOpen(true);
+  };
+
+  const openEdit = (i: number) => {
+    setEditIndex(i);
+    setDraft({ ...options[i] });
+    setSheetOpen(true);
+  };
+
+  const commitDraft = async () => {
+    if (!draft) return;
+    const next =
+      editIndex === null
+        ? [...options, draft]
+        : options.map((o, j) => (j === editIndex ? draft : o));
+    setSheetOpen(false);
+    setDraft(null);
+    await patchDelivery(next);
+  };
+
+  const removeOption = async (i: number) => {
+    if (!window.confirm(t("app.admin_settings_screen.delivery_delete_confirm"))) return;
+    await patchDelivery(options.filter((_, j) => j !== i));
+    setSheetOpen(false);
+    setDraft(null);
+  };
+
   return (
     <div className="stack" style={{ gap: 16 }}>
-      <HeaderPhotoBlock />
-
-      {/* Ассистенты (агенты): внешние ИИ-ассистенты покупателя и владельца. */}
-      <button
-        type="button"
-        className="pressable"
+      {/* Переходы в связанные разделы: агенты и промо — это отдельные экраны,
+          а не поля настроек, поэтому отдельными строками-меню. */}
+      <SettingsNavRow
+        title={t("app.admin_settings_screen.agents_entry")}
+        hint={t("app.admin_settings_screen.agents_entry_hint")}
+        icon={<Robot size={22} weight="duotone" />}
         onClick={() => router.navigate("/admin/agents")}
-        style={{
-          display: "flex", alignItems: "center", gap: 12, width: "100%", padding: 14,
-          borderRadius: "var(--radius)", border: "1px solid var(--border)",
-          background: "var(--surface)", color: "var(--text)", cursor: "pointer", textAlign: "left",
-        }}
-      >
-        <Robot size={24} weight="duotone" color="var(--brand-leaf)" />
-        <span style={{ flex: 1, minWidth: 0 }}>
-          <span style={{ display: "block", fontWeight: 700 }}>{t("app.admin_settings_screen.agents_entry")}</span>
-          <span style={{ display: "block", fontSize: 13, color: "var(--text-muted)", marginTop: 2 }}>
-            {t("app.admin_settings_screen.agents_entry_hint")}
-          </span>
-        </span>
-      </button>
-
-      {/* Промо-рассылка — отделена от настроек, но вход здесь тоже (как договорились). */}
-      <button
-        type="button"
-        className="pressable"
+      />
+      <SettingsNavRow
+        title={t("app.admin_dashboard_screen.224")}
+        hint={t("app.admin_settings_screen.381")}
+        icon={<Megaphone size={22} weight="duotone" />}
         onClick={() => router.navigate("/admin/promo")}
-        style={{
-          display: "flex", alignItems: "center", gap: 12, width: "100%", padding: 14,
-          borderRadius: "var(--radius)", border: "1px solid var(--border)",
-          background: "var(--surface)", color: "var(--text)", cursor: "pointer", textAlign: "left",
-        }}
-      >
-        <Megaphone size={24} weight="duotone" color="var(--brand-leaf)" />
-        <span style={{ flex: 1, minWidth: 0 }}>
-          <span style={{ display: "block", fontWeight: 700 }}>{t("app.admin_dashboard_screen.224")}</span>
-          <span style={{ display: "block", fontSize: 13, color: "var(--text-muted)", marginTop: 2 }}>
-            {t("app.admin_settings_screen.381")}
-          </span>
-        </span>
-      </button>
+      />
 
-      {/* Напоминание: владелица сама выбирает единицу — часы или дни. */}
-      <div className="card stack" style={{ padding: 14, gap: 12 }}>
-        <div className="row" style={{ gap: 8 }}>
-          <Bell size={18} weight="duotone" color="var(--brand-leaf)" />
-          <div className="section-title" style={{ marginBottom: 0 }}>
-            {t("app.admin_settings_screen.382")}
-          </div>
-        </div>
-        <div className="muted" style={{ fontSize: 13, marginTop: -4 }}>
-          {t("app.admin_settings_screen.383")}
-        </div>
+      {/* Фото шапки — свёрнуто: это редкая настройка, её не нужно показывать
+          расправленной на каждом открытии экрана. */}
+      <SettingsSection
+        title={t("app.header_photo_block.404")}
+        hint={t("app.admin_settings_screen.section_photo_hint")}
+        icon={<Camera size={22} weight="duotone" />}
+      >
+        <HeaderPhotoBlock embedded />
+      </SettingsSection>
+
+      {/* Напоминание о неотвеченном заказе + срок хранения заказов. */}
+      <SettingsSection
+        title={t("app.admin_settings_screen.382")}
+        hint={t("app.admin_settings_screen.383")}
+        icon={<Bell size={22} weight="duotone" />}
+        dirty={
+          remValue !== String(initial.reminder_value ?? 4) ||
+          retention !== String(initial.retention_days)
+        }
+      >
         <div className="row" style={{ gap: 10, alignItems: "flex-end" }}>
           <div style={{ flex: 1 }}>
             <Field
@@ -201,72 +248,178 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
           </div>
         </div>
         <Field label={t("app.admin_settings_screen.389")} inputMode="numeric" value={retention} onChange={setRetention} />
-      </div>
+        <Button block size="lg" disabled={!remOk || !retOk || busy} loading={busy} onClick={() => void saveReminders()}>
+          {t("app.admin_categories_screen.208")}
+        </Button>
+      </SettingsSection>
 
-      <div className="card stack" style={{ padding: 14, gap: 10 }}>
-        <div className="row row--between" style={{ marginBottom: 4 }}>
-          <div className="section-title" style={{ marginBottom: 0 }}>{t("app.admin_settings_screen.390")}</div>
-          <Button size="sm" variant="secondary" icon={<Plus size={16} />}
-            onClick={() => setOptions((o) => [...o, { id: `opt-${Date.now()}`, label: "", approx_price: "", note: "", kind: "text" }])}>
-            {t("app.admin_categories_screen.194")}
-          </Button>
-        </div>
-        {options.length === 0 ? <div className="muted" style={{ fontSize: 14 }}>{t("app.admin_settings_screen.391")}</div> : null}
+      {/* Доставки: список вариантов компактный, редактирование — в модалке,
+          чтобы экран не превращался в простыню полей. */}
+      <SettingsSection
+        title={t("app.admin_settings_screen.390")}
+        hint={t("app.admin_settings_screen.section_delivery_hint")}
+        icon={<Truck size={22} weight="duotone" />}
+        badge={t("app.admin_settings_screen.delivery_badge", { "0": options.length })}
+      >
+        {options.length === 0 ? (
+          <div className="muted" style={{ fontSize: 14 }}>{t("app.admin_settings_screen.391")}</div>
+        ) : null}
         {options.map((o, i) => (
-          <div key={o.id} className="card stack" style={{ padding: 12, gap: 8, background: "var(--surface-2)" }}>
-            <Field label={t("app.admin_categories_screen.203")} value={o.label} onChange={(v) => update(i, { label: v })} />
-            {/* Тип = откуда брать точки выдачи (см. KIND_CHOICES и docs/DELIVERY.md) */}
-            <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-muted)" }}>
-                {t("app.admin_settings_screen.392")}
+          <div
+            key={o.id}
+            className="row row--between"
+            style={{
+              gap: 8,
+              padding: "10px 12px",
+              borderRadius: "var(--radius-sm)",
+              background: "var(--surface-2)",
+            }}
+          >
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span style={{ display: "block", fontWeight: 650, fontSize: 14 }}>
+                {o.label || t("app.admin_settings_screen.delivery_name_fallback")}
               </span>
-              <select
-                value={o.kind ?? "text"}
-                onChange={(e) => update(i, { kind: e.target.value as DeliveryKind })}
-                style={{
-                  minHeight: 48, padding: "10px 12px", fontSize: 16,
-                  borderRadius: "var(--radius-sm)", border: "1px solid var(--border)",
-                  background: "var(--surface)", color: "var(--text)",
-                }}
-              >
-                {KIND_CHOICES.map((c) => (
-                  <option key={c.value} value={c.value}>{c.label}</option>
-                ))}
-              </select>
-              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                {KIND_CHOICES.find((c) => c.value === (o.kind ?? "text"))?.hint}
+              <span style={{ display: "block", fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
+                {KIND_CHOICES.find((c) => c.value === (o.kind ?? "text"))?.label}
+                {o.approx_price ? ` · ${o.approx_price}` : ""}
               </span>
-            </label>
-            <Field label={t("app.admin_settings_screen.393")} inputMode="decimal" value={o.approx_price} onChange={(v) => update(i, { approx_price: v })} />
-            <Field label={t("app.admin_settings_screen.394")} value={o.note ?? ""} onChange={(v) => update(i, { note: v })} />
-            {/* Для способов без каталога ПВЗ (Озон, курьер, «Другое»-подобные)
-                спрашиваем адрес и отдельный телефон; подписи полей — свои. */}
-            {!["pickup", "pochta", "cdek", "fivepost"].includes(o.kind ?? "") ? (
-              <>
-                <div className="muted" style={{ fontSize: 12 }}>
-                  {t("app.admin_settings_screen.delivery_labels_hint")}
-                </div>
-                <Field
-                  label={t("app.admin_settings_screen.delivery_address_label")}
-                  value={o.address_label ?? ""}
-                  onChange={(v) => update(i, { address_label: v })}
-                />
-                <Field
-                  label={t("app.admin_settings_screen.delivery_phone_label")}
-                  value={o.phone_label ?? ""}
-                  onChange={(v) => update(i, { phone_label: v })}
-                />
-              </>
-            ) : null}
-            <button type="button" className="pressable" style={{ alignSelf: "flex-start", display: "inline-flex", alignItems: "center", gap: 6, minHeight: 44, padding: "0 10px", border: 0, background: "transparent", color: "var(--danger)", fontWeight: 600, cursor: "pointer" }}
-              onClick={() => setOptions((opts) => opts.filter((_, j) => j !== i))}>
-              <Trash size={16} /> {t("app.admin_payment_details_screen.282")}
+            </span>
+            <button
+              type="button"
+              className="pressable"
+              aria-label={t("app.admin_settings_screen.delivery_edit")}
+              onClick={() => openEdit(i)}
+              style={{
+                display: "inline-flex", alignItems: "center", justifyContent: "center",
+                width: 40, height: 40, border: "1px solid var(--border)",
+                borderRadius: "var(--radius-sm)", background: "var(--surface)",
+                color: "var(--text)", cursor: "pointer", flex: "0 0 auto",
+              }}
+            >
+              <Pencil size={16} weight="bold" />
+            </button>
+            <button
+              type="button"
+              className="pressable"
+              aria-label={t("app.admin_payment_details_screen.282")}
+              onClick={() => void removeOption(i)}
+              style={{
+                display: "inline-flex", alignItems: "center", justifyContent: "center",
+                width: 40, height: 40, border: "1px solid var(--border)",
+                borderRadius: "var(--radius-sm)", background: "var(--surface)",
+                color: "var(--danger)", cursor: "pointer", flex: "0 0 auto",
+              }}
+            >
+              <Trash size={16} weight="bold" />
             </button>
           </div>
         ))}
-      </div>
+        <Button
+          block
+          variant="secondary"
+          icon={<Plus size={16} />}
+          onClick={openAdd}
+        >
+          {t("app.admin_settings_screen.delivery_add")}
+        </Button>
+      </SettingsSection>
 
-      <Button block size="lg" disabled={!valid || busy} loading={busy} onClick={() => void save()}>{t("app.admin_categories_screen.208")}</Button>
+      <DeliverySheet
+        open={sheetOpen}
+        draft={draft}
+        isNew={editIndex === null}
+        onClose={() => { setSheetOpen(false); setDraft(null); }}
+        onChange={(patch) => setDraft((d) => (d ? { ...d, ...patch } : d))}
+        onSave={() => void commitDraft()}
+        onDelete={() => editIndex !== null && void removeOption(editIndex)}
+      />
     </div>
+  );
+}
+
+/** Модалка варианта доставки: все поля правки в одном месте, список остаётся
+    коротким. Кнопка «Готово» сразу сохраняет варианты на сервер. */
+function DeliverySheet({
+  open,
+  draft,
+  isNew,
+  onClose,
+  onChange,
+  onSave,
+  onDelete,
+}: {
+  open: boolean;
+  draft: DeliveryOption | null;
+  isNew: boolean;
+  onClose: () => void;
+  onChange: (patch: Partial<DeliveryOption>) => void;
+  onSave: () => void;
+  onDelete: () => void;
+}) {
+  if (!draft) return null;
+  const showLabels = !PICKUP_KINDS.includes(draft.kind ?? "text");
+  return (
+    <BottomSheet
+      open={open}
+      onClose={onClose}
+      title={isNew
+        ? t("app.admin_settings_screen.delivery_add_title")
+        : t("app.admin_settings_screen.delivery_edit_title")}
+    >
+      <div className="stack" style={{ gap: 12 }}>
+        <Field label={t("app.admin_categories_screen.203")} value={draft.label} onChange={(v) => onChange({ label: v })} />
+        {/* Тип = откуда брать точки выдачи (см. KIND_CHOICES и docs/DELIVERY.md) */}
+        <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-muted)" }}>
+            {t("app.admin_settings_screen.392")}
+          </span>
+          <select
+            value={draft.kind ?? "text"}
+            onChange={(e) => onChange({ kind: e.target.value as DeliveryKind })}
+            style={{
+              minHeight: 48, padding: "10px 12px", fontSize: 16,
+              borderRadius: "var(--radius-sm)", border: "1px solid var(--border)",
+              background: "var(--surface)", color: "var(--text)",
+            }}
+          >
+            {KIND_CHOICES.map((c) => (
+              <option key={c.value} value={c.value}>{c.label}</option>
+            ))}
+          </select>
+          <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+            {KIND_CHOICES.find((c) => c.value === (draft.kind ?? "text"))?.hint}
+          </span>
+        </label>
+        <Field label={t("app.admin_settings_screen.393")} inputMode="decimal" value={draft.approx_price} onChange={(v) => onChange({ approx_price: v })} />
+        <Field label={t("app.admin_settings_screen.394")} value={draft.note ?? ""} onChange={(v) => onChange({ note: v })} />
+        {/* Для способов без каталога ПВЗ (Озон, курьер, «Другое»-подобные)
+            спрашиваем адрес и отдельный телефон; подписи полей — свои. */}
+        {showLabels ? (
+          <>
+            <div className="muted" style={{ fontSize: 12 }}>
+              {t("app.admin_settings_screen.delivery_labels_hint")}
+            </div>
+            <Field
+              label={t("app.admin_settings_screen.delivery_address_label")}
+              value={draft.address_label ?? ""}
+              onChange={(v) => onChange({ address_label: v })}
+            />
+            <Field
+              label={t("app.admin_settings_screen.delivery_phone_label")}
+              value={draft.phone_label ?? ""}
+              onChange={(v) => onChange({ phone_label: v })}
+            />
+          </>
+        ) : null}
+        <div className="row" style={{ gap: 8 }}>
+          <Button block size="lg" onClick={onSave}>{t("app.admin_settings_screen.delivery_done")}</Button>
+          {!isNew ? (
+            <Button variant="ghost" size="lg" onClick={onDelete} style={{ color: "var(--danger)" }}>
+              <Trash size={18} weight="bold" />
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    </BottomSheet>
   );
 }
