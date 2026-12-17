@@ -59,5 +59,7 @@
   "web_login.howto": "1. Tap “Copy code” below — the code goes to your clipboard.\n2. Open {url} on your computer\n3. Paste the code into “Code from the bot” and tap “Log in”.",
   "web_login.copy_button": "Copy code",
   "promo.link_line": "🛍 Open the shop: {link}",
-  "chat.tracking_message": "📦 Your order tracking number: {tracking}"
+  "chat.tracking_message": "📦 Your order tracking number: {tracking}",
+  "billing.warning_3d": "Reminder: hosting payment for shop «{name}» is due by {date}. The shop will be disconnected after that.",
+  "billing.warning_24h": "Hosting payment for shop «{name}» is due {date}. The shop will be disconnected after that."
 }
