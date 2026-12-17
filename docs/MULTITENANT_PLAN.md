@@ -206,6 +206,20 @@ worker с tenant-outbox/scheduler работает. Откат: вернуть
 `MULTITENANT_RUNTIME_ENABLED=false` и перезапустить (магазин вернётся в
 legacy-режим); вебхуки при необходимости вернуть на `shop.aikeybot.ru`.
 
+**Хвосты этапа 7 закрыты (2026-12-17):**
+- per-tenant watchdog: `TenantWatchdogScheduler` ставит `tenant.watchdog`
+  раз в час, consumer проверяет get_me + переустанавливает вебхук каждого
+  бота; при сбое — статус `error` у бота и алерт хостеру (дедуп по часу).
+  Проверено в бою: «watchdog shop: все боты здоровы».
+- пост-миграционный бэкап: CLI `backup-now --key <key> [--slug <slug>]`;
+  бэкап `shop` после переноса успешно выполнен (61 КБ на старом VPS).
+- глобальные tenant-секреты удалены из `.env`
+  (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_ID`, `MAX_BOT_TOKEN`,
+  `MAX_OWNER_ID`, `WEBHOOK_SECRET`; резервная копия —
+  `/root/shop_env_before_secrets_removal`). `config.py` больше не требует
+  хотя бы один глобальный токен: в рантайме они не нужны, legacy-режим
+  остаётся рабочим для стендов.
+
 - `shop.aikeybot.ru` становится tenant №1 (slug `shop`).
 - Перенос текущей базы, токенов, owner ID и настроек.
 - Перевод вебхуков на `hooks.aikeybot.ru/t/shop/...`.
