@@ -219,13 +219,20 @@ async def _telegram_username(request: web.Request) -> str:
         return hit[1]
     username = ""
     try:
-        session = await _get_http_session(request)
-        async with session.get(
-            f"https://api.telegram.org/bot{token}/getMe",
-            timeout=__import__("aiohttp").ClientTimeout(total=10),
-        ) as resp:
-            data = await resp.json(content_type=None)
-        username = str(((data or {}).get("result") or {}).get("username") or "")
+        # Telegram API с российского VPS недоступен напрямую (ТСПУ): весь трафик
+        # к api.telegram.org идёт через тоннель (TELEGRAM_PROXY, см. telegram.py).
+        # Общая сессия _get_http_session прокси не имеет — зовём getMe через
+        # адаптер бота: его сессия aiogram уже создана с socks5-коннектором.
+        from shop.messengers.telegram import TelegramAdapter
+
+        adapter = TelegramAdapter(token=token)
+        try:
+            _, username = await adapter.get_me()
+        finally:
+            try:
+                await adapter.close()
+            except Exception:  # noqa: BLE001 — закрытие не должно ломать ответ
+                pass
     except Exception:  # noqa: BLE001 — вход не должен падать из-за сети
         logger.warning("веб-вход: не удалось получить username бота")
     _bot_username_cache[cache_key] = (time.time(), username)
