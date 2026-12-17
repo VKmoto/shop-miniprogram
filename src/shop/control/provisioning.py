@@ -90,10 +90,121 @@ async def validate_bot(platform: str, token: str) -> tuple[str, str]:
                 pass
 
 
+def _quote_ident(name: str) -> str:
+    """Экранировать идентификатор SQL (Postgres: удвоение двойных кавычек)."""
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _quote_literal(value: str) -> str:
+    """Экранировать строковый литерал SQL (Postgres: удвоение одинарных кавычек)."""
+    return "'" + value.replace("'", "''") + "'"
+
+
+async def _role_is_orphan(conn, db_user: str) -> bool:
+    """Роль «осиротевшая», если ей не принадлежит НИ одна база данных.
+
+    такую роль можно безопасно удалить и пересоздать. Если ролью владеет
+    хотя бы одна база — это живой объект, трогать нельзя.
+    """
+    owner = await conn.fetchval(
+        "SELECT count(*) FROM pg_database WHERE datdba = ("
+        "SELECT oid FROM pg_roles WHERE rolname = $1)",
+        db_user,
+    )
+    return int(owner or 0) == 0
+
+
+async def _ensure_role(conn, db_user: str, password: str) -> bool:
+    """Гарантировать, что роль существует, имеет LOGIN и заданный пароль.
+
+    Возвращает True, если роль была создана этим вызовом (нужно для отката).
+
+    КЛЮЧЕВОЙ момент: CREATE DATABASE ... OWNER <роль> от не-суперюзера
+    (shop_provisioner) требует, чтобы исполнитель был ЧЛЕНОМ целевой роли,
+    иначе Postgres отвечает «must be able to SET ROLE». CREATE ROLE сам по
+    себе членства НЕ даёт, поэтому сразу после создания выдаём
+    GRANT <роль> TO current_user. Без этого база никогда не создаётся, а роль
+    остаётся «осиротевшей» (именно этот баг ломал создание магазина).
+    """
+    admin = await conn.fetchval("SELECT current_user")
+    role_exists = await conn.fetchval(
+        "SELECT 1 FROM pg_roles WHERE rolname = $1", db_user
+    )
+    if not role_exists:
+        logger.info("создаю роль %s", db_user)
+        await conn.execute(
+            f"CREATE ROLE {_quote_ident(db_user)} LOGIN "
+            f"PASSWORD {_quote_literal(password)}"
+        )
+        # Членство: даём админ-соединению право SET ROLE в новую роль —
+        # иначе CREATE DATABASE ... OWNER упадёт с «must be able to SET ROLE».
+        await conn.execute(
+            f"GRANT {_quote_ident(db_user)} TO {_quote_ident(admin)}"
+        )
+        logger.info("роль %s создана, членство выдано %s", db_user, admin)
+        return True
+
+    # Роль уже есть. Проверяем, что она наша (мы её член).
+    is_member = await conn.fetchval(
+        "SELECT pg_has_role($1, $2, 'MEMBER')", admin, db_user
+    )
+    if not is_member:
+        # Чужая роль с этим именем. Если ей не принадлежит ни одна база —
+        # это осиротевший объект от прошлой неудачной попытки: удаляем и
+        # пересоздаём, чтобы provisioning прошёл автоматически.
+        if await _role_is_orphan(conn, db_user):
+            logger.warning(
+                "роль %s существует, но не принадлежит %s и не используется "
+                "ни одной базой — удаляю как осиротевшую и пересоздаю",
+                db_user, admin,
+            )
+            try:
+                await conn.execute(
+                    f"DROP ROLE IF EXISTS {_quote_ident(db_user)}"
+                )
+            except Exception as exc:  # noqa: BLE001
+                raise ProvisioningError(
+                    f"роль {db_user} чужая и осиротевшая, но удалить её не "
+                    f"удалось: {type(exc).__name__}: {exc}"
+                ) from exc
+            await conn.execute(
+                f"CREATE ROLE {_quote_ident(db_user)} LOGIN "
+                f"PASSWORD {_quote_literal(password)}"
+            )
+            await conn.execute(
+                f"GRANT {_quote_ident(db_user)} TO {_quote_ident(admin)}"
+            )
+            logger.info("осиротевшая роль %s пересоздана", db_user)
+            return True
+        # Роль используется живой базой — трогать нельзя.
+        raise ProvisioningError(
+            f"роль {db_user} уже существует, но не принадлежит {admin} "
+            f"(нет членства) и используется базой — это чужой объект; "
+            f"проверьте, не занят ли slug другим магазином"
+        )
+
+    # Наша роль: обновляем пароль и гарантируем LOGIN.
+    logger.info("роль %s уже существует — обновляю пароль", db_user)
+    await conn.execute(
+        f"ALTER ROLE {_quote_ident(db_user)} LOGIN "
+        f"PASSWORD {_quote_literal(password)}"
+    )
+    return False
+
+
 async def ensure_tenant_database(
     tenant_id: uuid.UUID, box: SecretBox
 ) -> tuple[str, str]:
-    """Создать/проверить роль и БД; вернуть (db_name, db_user)."""
+    """Создать/проверить роль и БД; вернуть (db_name, db_user).
+
+    Логика (все шаги идемпотентны):
+    1. Берём/генерируем db_name/db_user/пароль и сохраняем в реестр.
+    2. Роль: создаём с LOGIN+паролём и СРАЗУ выдаём себе членство
+       (иначе CREATE DATABASE ... OWNER падает с «must be able to SET ROLE»).
+    3. База: создаём с OWNER <роль>; при ошибке — откатываем созданную роль,
+       чтобы не оставлять «осиротевших» объектов.
+    4. Финальная проверка: база существует и её владелец == db_user.
+    """
     database = control_database()
     try:
         async with database.session() as session:
@@ -118,18 +229,59 @@ async def ensure_tenant_database(
 
     conn = await asyncpg.connect(_admin_dsn())
     try:
-        role_exists = await conn.fetchval("SELECT 1 FROM pg_roles WHERE rolname = $1", db_user)
-        if not role_exists:
-            await conn.execute(
-                f'CREATE ROLE "{db_user}" LOGIN PASSWORD \'{password.replace(chr(39), chr(39) * 2)}\''
-            )
-        else:
-            await conn.execute(
-                f'ALTER ROLE "{db_user}" PASSWORD \'{password.replace(chr(39), chr(39) * 2)}\''
-            )
-        db_exists = await conn.fetchval("SELECT 1 FROM pg_database WHERE datname = $1", db_name)
+        # 1. Роль.
+        role_created_now = await _ensure_role(conn, db_user, password)
+
+        # 2. База.
+        db_exists = await conn.fetchval(
+            "SELECT 1 FROM pg_database WHERE datname = $1", db_name
+        )
         if not db_exists:
-            await conn.execute(f'CREATE DATABASE "{db_name}" OWNER "{db_user}"')
+            logger.info("создаю базу %s с владельцем %s", db_name, db_user)
+            try:
+                await conn.execute(
+                    f"CREATE DATABASE {_quote_ident(db_name)} "
+                    f"OWNER {_quote_ident(db_user)}"
+                )
+            except Exception as exc:
+                # База не создалась — откатываем только что созданную роль,
+                # чтобы не оставлять «осиротевшую» роль без базы.
+                logger.error(
+                    "не удалось создать базу %s — откатываю роль %s: %s",
+                    db_name, db_user, exc,
+                )
+                if role_created_now:
+                    try:
+                        await conn.execute(
+                            f"DROP ROLE IF EXISTS {_quote_ident(db_user)}"
+                        )
+                        logger.info("роль %s удалена (откат)", db_user)
+                    except Exception as cleanup_exc:  # noqa: BLE001
+                        logger.error(
+                            "не удалось откатить роль %s: %s", db_user, cleanup_exc
+                        )
+                        # Не поднимаем — оригинальная ошибка важнее.
+                raise ProvisioningError(
+                    f"не удалось создать базу {db_name}: {type(exc).__name__}: {exc}"
+                ) from exc
+        else:
+            logger.info("база %s уже существует", db_name)
+
+        # 3. Финальная проверка: владелец базы == db_user.
+        owner = await conn.fetchval(
+            "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = $1",
+            db_name,
+        )
+        if owner != db_user:
+            logger.warning(
+                "владелец базы %s — %s, а не %s — исправляю", db_name, owner, db_user
+            )
+            await conn.execute(
+                f"ALTER DATABASE {_quote_ident(db_name)} "
+                f"OWNER TO {_quote_ident(db_user)}"
+            )
+
+        logger.info("tenant DB готова: %s (роль %s)", db_name, db_user)
     finally:
         await conn.close()
     return db_name, db_user
