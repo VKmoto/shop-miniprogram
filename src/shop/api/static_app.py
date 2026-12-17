@@ -31,6 +31,11 @@ _PALETTE_CACHE: dict[str, tuple[str, float]] = {}  # slug -> (palette, ts)
 _PALETTE_TTL_S = 30.0
 
 
+def invalidate_palette_cache() -> None:
+    """Сбросить кэш палитр (вызывается после смены палитры владельцем)."""
+    _PALETTE_CACHE.clear()
+
+
 # Кэш сжатых ассетов: имя файла содержит хэш сборки, содержимое не меняется.
 _gzip_cache: dict[str, bytes] = {}
 
@@ -71,7 +76,12 @@ async def _get_shop_palette(request: web.Request) -> str:
 
     palette = DEFAULT_PALETTE
     try:
-        database = request.app["db"]
+        # КЛЮЧ AppKey("db"), а не строка "db": app хранит данные по объектах
+        # AppKey, и строковый доступ дал бы KeyError (проглоченный except'ом →
+        # палитра всегда дефолтная, выбор владелицы терялся при перезагрузке).
+        from shop.api.handlers import DB_KEY
+
+        database = request.app[DB_KEY]
         from shop.db.models import Setting
 
         async with database.session() as session:

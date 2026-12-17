@@ -2257,6 +2257,11 @@ async def owner_patch_settings(request: web.Request) -> web.Response:
         else:
             s.value = val
         await session.flush()
+        # Кэш палитры в static_app — иначе index.html до 30 с отдавался бы
+        # со старой палитрой («выбор держится до перезапуска»).
+        from shop.api.static_app import invalidate_palette_cache
+
+        invalidate_palette_cache()
         return web.json_response({"ok": True})
 
 
