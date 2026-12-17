@@ -88,6 +88,7 @@ class ControlOutboxWorker:
                 if event is None:
                     return True
                 event_type, payload = event.event_type, dict(event.payload or {})
+                logger.info("control_outbox: взято событие #%s (%s)", event_id, event_type)
             if event_type == "backup.run":
                 from shop.control.backups import run_backup_event
                 await run_backup_event(event_id)
