@@ -155,3 +155,35 @@ def test_update_key_is_stable():
     assert update_key("telegram", raw) == "update:55"
     max_raw = {"update_type": "message_created", "message": {"body": {"mid": "m1"}}}
     assert update_key("max", max_raw) == "message:m1"
+
+
+async def test_expired_lease_is_reclaimed_after_worker_death(db):
+    """Убитый воркер не теряет задачу: аренда истекает — событие захватывается снова."""
+    async with db.session() as session:
+        event = await outbox_repo.enqueue(session, "test.job", {"x": 1})
+        event_id = event.id
+    # воркер захватил событие и «умер» (аренда 1 секунда, статус processing)
+    async with db.session() as session:
+        claimed = await outbox_repo.claim_batch(session, limit=10, lease_seconds=1)
+        assert [e.id for e in claimed] == [event_id]
+        assert claimed[0].status == "processing"
+    # другой воркер видит занятую задачу и НЕ берёт её (аренда ещё жива)
+    async with db.session() as session:
+        assert await outbox_repo.claim_batch(session, limit=10) == []
+    # аренда истекла — задача возвращается в очередь и обрабатывается заново
+    async with db.session() as session:
+        e = await session.get(OutboxEvent, event_id)
+        e.locked_until = datetime.now(timezone.utc) - timedelta(seconds=1)
+    async with db.session() as session:
+        claimed = await outbox_repo.claim_batch(session, limit=10)
+        assert [e.id for e in claimed] == [event_id]
+        assert claimed[0].attempts == 2
+        assert claimed[0].status == "processing"
+    # после успешной обработки событие закрывается
+    async with db.session() as session:
+        e = await session.get(OutboxEvent, event_id)
+        await outbox_repo.mark_done(session, e)
+    async with db.session() as session:
+        e = await session.get(OutboxEvent, event_id)
+        assert e.status == "done"
+        assert e.locked_until is None
