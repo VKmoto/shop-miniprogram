@@ -58,6 +58,20 @@ def update_key(platform: str, raw: dict) -> str:
     return max_update_key(raw) if platform == "max" else telegram_update_key(raw)
 
 
+# Колонки update_key/dedupe_key — VARCHAR(128). У MAX callback_id длиннее 100
+# символов, и ключ «webhook:max::callback:<id>» не влезал (DataError → вебхук
+# 500 → кнопка «Мои заказы» молчала). Длинный ключ укорачиваем с хвостом-хэшем:
+# префикс сохраняется (читаемость), хэш сохраняет уникальность.
+_KEY_LIMIT = 128
+
+
+def _fit_key(key: str, limit: int = _KEY_LIMIT) -> str:
+    if len(key) <= limit:
+        return key
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+    return f"{key[:limit - 17]}:{digest}"
+
+
 async def ingest_webhook(
     session: AsyncSession,
     platform: str,
@@ -66,7 +80,7 @@ async def ingest_webhook(
     bot_id: str = "",
 ) -> Optional[int]:
     """Сохранить входящее обновление и событие outbox. None — дубль."""
-    key = update_key(platform, raw)
+    key = _fit_key(update_key(platform, raw))
     existing = await session.scalar(
         select(WebhookInbox.id).where(
             WebhookInbox.platform == platform,
@@ -89,7 +103,7 @@ async def ingest_webhook(
         session,
         "webhook.update",
         {"platform": platform, "bot_id": bot_id, "update": raw, "inbox_id": int(inbox.id)},
-        dedupe_key=f"webhook:{platform}:{bot_id}:{key}",
+        dedupe_key=_fit_key(f"webhook:{platform}:{bot_id}:{key}"),
     )
     inbox.outbox_id = int(event.id)
     await session.flush()

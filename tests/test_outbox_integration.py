@@ -157,6 +157,26 @@ def test_update_key_is_stable():
     assert update_key("max", max_raw) == "message:m1"
 
 
+def test_long_max_callback_key_fits_varchar_128():
+    """MAX callback_id длиннее 100 символов — ключ не должен ломать VARCHAR(128).
+
+    Инцидент 2026-12-17: dedupe_key «webhook:max::callback:<id>» не влезал в
+    VARCHAR(128), вставка outbox_events падала с DataError, вебхук отдавал 500,
+    и кнопка «Мои заказы» в MAX молчала.
+    """
+    from shop.outbox.ingest import _fit_key, max_update_key
+
+    long_id = "f" * 120
+    raw = {"update_type": "message_callback", "callback": {"callback_id": long_id}}
+    key = max_update_key(raw)
+    assert key.startswith("callback:")
+    fitted = _fit_key(f"webhook:max::{key}")
+    assert len(fitted) <= 128
+    # разные длинные id дают разные ключи (уникальность сохранена)
+    other = _fit_key(f"webhook:max::callback:{'g' * 120}")
+    assert fitted != other
+
+
 async def test_expired_lease_is_reclaimed_after_worker_death(db):
     """Убитый воркер не теряет задачу: аренда истекает — событие захватывается снова."""
     async with db.session() as session:
