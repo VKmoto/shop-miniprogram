@@ -108,17 +108,15 @@ async def run_tenant_watchdog(event_id: int) -> None:
             bot.webhook_status = status_value
             bot.webhook_last_error = error
         if problems:
-            tenant = await session.get(Tenant, tenant_id)
-            day = utcnow().strftime("%Y-%m-%d-%H")
             await _enqueue_alert(
                 session,
-                subject=f"Watchdog: проблемы с ботами магазина {slug if tenant is None else tenant.slug}",
+                subject=f"Watchdog: проблемы с ботами магазина {slug}",
                 text=(
-                    f"Магазин: {slug if tenant is None else tenant.slug}\n"
+                    f"Магазин: {slug}\n"
                     "Проблемы:\n" + "\n".join(problems) +
                     "\n\nПроверь токен/вебхук в панели: Магазины → Состояние."
                 ),
-                dedupe_key=f"watchdog-alert:{tenant_id}:{day}",
+                dedupe_key=f"watchdog-alert:{tenant_id}:{utcnow().strftime('%Y-%m-%d-%H')}",
                 tenant_id=tenant_id,
             )
             logger.warning("watchdog %s: %s", slug, problems)

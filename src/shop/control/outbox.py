@@ -98,6 +98,7 @@ class ControlOutboxWorker:
                 await run_tenant_watchdog(event_id)
             else:
                 raise RuntimeError(f"неизвестный тип события {event_type}")
+            logger.info("control_outbox: событие %s обработано", event_type)
         except Exception as exc:  # noqa: BLE001
             logger.exception("control_outbox event #%s упал", event_id)
             async with database.session() as session:
