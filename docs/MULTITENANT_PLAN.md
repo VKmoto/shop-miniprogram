@@ -243,9 +243,11 @@ legacy-режим); вебхуки при необходимости верну�
     (`tests/test_stage8_backup_cli.py`: выбор последнего успешного бэкапа,
     `--confirm`, защита slug `shop`, статусы `deleted` + аудит);
   - создание/приостановка/возобновление/повтор provisioning из панели
-    (`tests/test_panel_integration.py::test_panel_suspend_resume_retry`).
+    (`tests/test_panel_integration.py::test_panel_suspend_resume_retry`);
+  - лёгкий нагрузочный тест на 10 магазинов: resolve по Host, active_contexts,
+    scheduler (2 задачи на магазин, дедуп по периоду), outbox-воркер
+    (`tests/test_stage8_load.py`).
 - **Осталось (ручное, на проде):**
-  - нагрузочный тест на 10 магазинов (обсудить объём с владельцем);
   - реальное восстановление одного магазина из бэкапа на VPS
     (CLI-команды готовы, но запускались только на тестовом магазине).
 - **Критерий готовности:** платформа готова к реальным клиентам.
