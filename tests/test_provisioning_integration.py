@@ -195,7 +195,7 @@ async def test_orphan_role_is_recreated(db, admin_conn, cleanup_roles):
     suffix = uuid.uuid4().hex[:12]
     db_user = f"shop_{suffix}_app"
     await admin_conn.execute(
-        f'CREATE ROLE "{db_user}" LOGIN PASSWORD "test-password"'
+        f"CREATE ROLE \"{db_user}\" LOGIN PASSWORD 'test-password'"
     )
     # НЕ выдаём членство — это и есть "осиротевшая" роль.
 
@@ -250,7 +250,7 @@ async def test_role_with_live_database_is_not_deleted(db, admin_conn, cleanup_ro
     db_user = f"shop_{suffix}_app"
     db_name = f"shop_{suffix}"
     await admin_conn.execute(
-        f'CREATE ROLE "{db_user}" LOGIN PASSWORD "test-password"'
+        f"CREATE ROLE \"{db_user}\" LOGIN PASSWORD 'test-password'"
     )
     # НЕ выдаём GRANT — роль не наша, но база есть.
     # Создаём базу от имени суперюзера (в CI shop — суперюзер).
