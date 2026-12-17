@@ -178,21 +178,26 @@ async def test_ensure_tenant_database_idempotent(db, admin_conn, prov_dsn, clean
 
 
 async def test_orphan_role_is_recreated(db, admin_conn, prov_dsn, cleanup_roles):
-    """Осиротевшая роль (нет базы, нет членства) пересоздаётся автоматически."""
-    from shop.control.provisioning import ProvisioningError  # noqa: F401
+    """Осиротевшая роль (нет базы, нет членства) пересоздаётся автоматически.
 
+    На проде осиротевшую роль создавал сам shop_provisioner (в прошлый
+    неудачный запуск), поэтому он имеет право её удалить. Эмулируем ровно
+    это: роль создаёт сам провижнер, но базы нет и членства нет.
+    """
     database, key = db
     box = SecretBox(key)
     tenant_id = await _make_tenant(database, "test-orphan")
 
-    # Осиротевшая роль: создана (кем-то ранее), НО провижнер не её член и
-    # базы нет. Имитируем сбой прошлой попытки.
+    # Осиротевшую роль создаёт САМ провижнер (как на проде), базы нет.
     suffix = uuid.uuid4().hex[:12]
     db_user = f"shop_{suffix}_app"
-    # Создаём роль от имени СУПЕРЮЗЕРА, но членство провижнеру НЕ даём.
-    await admin_conn.execute(
-        f"CREATE ROLE \"{db_user}\" LOGIN PASSWORD 'old-password'"
-    )
+    prov_conn = await asyncpg.connect(prov_dsn)
+    try:
+        await prov_conn.execute(
+            f"CREATE ROLE \"{db_user}\" LOGIN PASSWORD 'old-password'"
+        )
+    finally:
+        await prov_conn.close()
 
     async with database.session() as session:
         tenant = await session.get(Tenant, tenant_id)
