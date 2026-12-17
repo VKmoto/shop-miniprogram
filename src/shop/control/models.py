@@ -278,7 +278,7 @@ class ProvisioningJob(ControlBase):
     available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
-    dedupe_key: Mapped[Optional[str]] = mapped_column(String(128), unique=True)
+    dedupe_key: Mapped[Optional[str]] = mapped_column(String(255), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
@@ -340,7 +340,7 @@ class ControlOutbox(ControlBase):
     )
     event_type: Mapped[str] = mapped_column(String(64))
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
-    dedupe_key: Mapped[Optional[str]] = mapped_column(String(128), unique=True)
+    dedupe_key: Mapped[Optional[str]] = mapped_column(String(255), unique=True)
     status: Mapped[str] = mapped_column(String(20), default="pending")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
