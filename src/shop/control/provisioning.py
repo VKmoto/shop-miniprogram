@@ -119,12 +119,14 @@ async def _ensure_role(conn, db_user: str, password: str) -> bool:
 
     Возвращает True, если роль была создана этим вызовом (нужно для отката).
 
-    КЛЮЧЕВОЙ момент: CREATE DATABASE ... OWNER <роль> от не-суперюзера
-    (shop_provisioner) требует, чтобы исполнитель был ЧЛЕНОМ целевой роли,
-    иначе Postgres отвечает «must be able to SET ROLE». CREATE ROLE сам по
-    себе членства НЕ даёт, поэтому сразу после создания выдаём
-    GRANT <роль> TO current_user. Без этого база никогда не создаётся, а роль
-    остаётся «осиротевшей» (именно этот баг ломал создание магазина).
+    КЛЮЧЕВОЙ момент (проверено эмпирически на PostgreSQL 16): после
+    CREATE ROLE создатель автоматически становится ЧЛЕНОМ роли, но право
+    SET в неё НЕ получает (pg_has_role(...,'SET') = false). А
+    CREATE DATABASE ... OWNER <роль> от не-суперюзера требует именно
+    права SET, иначе ошибка «must be able to SET ROLE». Поэтому после
+    создания (и при пересоздании осиротевшей роли) ВСЕГДА выполняем
+    GRANT <роль> TO current_user — он даёт право SET и база создаётся.
+    Проверяем не MEMBER (он и так true), а именно SET.
     """
     admin = await conn.fetchval("SELECT current_user")
     role_exists = await conn.fetchval(
@@ -136,19 +138,20 @@ async def _ensure_role(conn, db_user: str, password: str) -> bool:
             f"CREATE ROLE {_quote_ident(db_user)} LOGIN "
             f"PASSWORD {_quote_literal(password)}"
         )
-        # Членство: даём админ-соединению право SET ROLE в новую роль —
-        # иначе CREATE DATABASE ... OWNER упадёт с «must be able to SET ROLE».
+        # Право SET: без него CREATE DATABASE ... OWNER упадёт с
+        # «must be able to SET ROLE» (членства создателю мало).
         await conn.execute(
             f"GRANT {_quote_ident(db_user)} TO {_quote_ident(admin)}"
         )
-        logger.info("роль %s создана, членство выдано %s", db_user, admin)
+        logger.info("роль %s создана, право SET выдано %s", db_user, admin)
         return True
 
-    # Роль уже есть. Проверяем, что она наша (мы её член).
-    is_member = await conn.fetchval(
-        "SELECT pg_has_role($1, $2, 'MEMBER')", admin, db_user
+    # Роль уже есть. Проверяем, что она наша: имеем право SET в неё
+    # (MEMBER у создателя и так есть, а вот SET даёт только GRANT).
+    can_set = await conn.fetchval(
+        "SELECT pg_has_role($1, $2, 'SET')", admin, db_user
     )
-    if not is_member:
+    if not can_set:
         # Чужая роль с этим именем. Если ей не принадлежит ни одна база —
         # это осиротевший объект от прошлой неудачной попытки: удаляем и
         # пересоздаём, чтобы provisioning прошёл автоматически.
@@ -171,6 +174,7 @@ async def _ensure_role(conn, db_user: str, password: str) -> bool:
                 f"CREATE ROLE {_quote_ident(db_user)} LOGIN "
                 f"PASSWORD {_quote_literal(password)}"
             )
+            # Право SET для создателя — обязательно (см. докстринг).
             await conn.execute(
                 f"GRANT {_quote_ident(db_user)} TO {_quote_ident(admin)}"
             )
@@ -179,7 +183,7 @@ async def _ensure_role(conn, db_user: str, password: str) -> bool:
         # Роль используется живой базой — трогать нельзя.
         raise ProvisioningError(
             f"роль {db_user} уже существует, но не принадлежит {admin} "
-            f"(нет членства) и используется базой — это чужой объект; "
+            f"(нет права SET) и используется базой — это чужой объект; "
             f"проверьте, не занят ли slug другим магазином"
         )
 

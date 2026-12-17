@@ -215,11 +215,12 @@ async def test_orphan_role_is_recreated(db, admin_conn, prov_dsn, cleanup_roles)
     assert db_exists, f"база {db_name} не создана после пересоздания роли"
 
     # Прямая проверка через админ-соединение: провижнер — член роли.
-    member = await admin_conn.fetchval(
-        "SELECT pg_has_role($1, $2, 'MEMBER')",
+    # Критично именно право SET: без него CREATE DATABASE OWNER не проходит.
+    can_set = await admin_conn.fetchval(
+        "SELECT pg_has_role($1, $2, 'SET')",
         "shop_provisioner_test", db_user_ret,
     )
-    assert member, f"провижнер не стал членом роли {db_user_ret}"
+    assert can_set, f"провижнер не получил право SET на роль {db_user_ret}"
 
 
 async def test_role_with_live_database_is_not_deleted(db, admin_conn, prov_dsn, cleanup_roles):
