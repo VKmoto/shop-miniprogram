@@ -126,6 +126,42 @@ async def test_runtime_rejects_suspended_tenant(db, monkeypatch):
         await legacy.dispose()
 
 
+async def test_runtime_resolves_provisioning_tenant_for_healthcheck(db, monkeypatch):
+    """Магазин в статусе provisioning резолвится — для health-check активации.
+
+    Regression: новый магазин не мог пройти собственный health-check
+    (/app/ с его Host), потому что рантайм резолвил только active, а
+    активация ставит status=active уже ПОСЛЕ проверки — замкнутый круг.
+    """
+    monkeypatch.setenv("PLATFORM_DOMAIN", "aikeybot.ru")
+    key = generate_master_key()
+    async with db.session() as session:
+        await create_tenant(
+            session,
+            slug="freshshop",
+            name="Fresh Shop",
+            bots=_bot_specs(),
+            status="provisioning",
+            master_key=key,
+            **_db_params(),
+        )
+    legacy = Database(TEST_URL)
+    control = Database(TEST_URL)
+    runtime = TenantRuntime(
+        legacy, legacy_slug="shop", control_db=control, master_key=key
+    )
+    try:
+        ctx = await runtime.resolve_host("freshshop.aikeybot.ru")
+        assert ctx is not None, "provisioning-магазин должен резолвиться для health-check"
+        assert ctx.slug == "freshshop"
+        assert ctx.primary_host == "freshshop.aikeybot.ru"
+        # suspended по-прежнему не резолвится (защита от отключённых магазинов).
+        assert await runtime.resolve_host("sleepy.aikeybot.ru") is None
+    finally:
+        await runtime.close()
+        await legacy.dispose()
+
+
 async def test_app_tenant_middleware_serves_known_host_and_404_unknown(db, monkeypatch):
     from aiohttp.test_utils import TestClient, TestServer
 

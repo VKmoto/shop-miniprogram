@@ -146,7 +146,15 @@ class TenantRuntime:
         return out
 
     async def _context_from_tenant(self, session, tenant) -> Optional[TenantContext]:
-        if tenant.status != "active":
+        # Резолвим active И provisioning: магазин в статусе provisioning должен
+        # проходить собственный health-check активации (/app/ с его Host). Без
+        # этого новый магазин получал 404 «unknown shop» и никогда не мог стать
+        # active (замкнутый круг: active ставится только после health-check).
+        # Воркеры/scheduler не затронуты: active_contexts фильтрует по
+        # status == "active" сам, до вызова _context_from_tenant.
+        # Вебхуки защищены отдельно: _activate_tenant регистрирует их только
+        # после успешного health-check и перехода магазина в active.
+        if tenant.status not in ("active", "provisioning"):
             return None
         primary_host = await get_tenant_primary_host(session, tenant.id)
         if not primary_host:
