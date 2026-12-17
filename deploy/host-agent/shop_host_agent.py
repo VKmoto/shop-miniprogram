@@ -361,6 +361,24 @@ def restore_backup(database: str, name: str, confirm: str) -> dict:
         rc, out = _psql_file(database, local)
         if rc != 0:
             return {"ok": False, "error": "psql restore failed", "detail": out}
+        # Дамп налит от суперюзера app — таблицы/последовательности становятся её
+        # владельцами, и рантайм (роль shop) теряет права (инцидент 2026-12-17).
+        # Возвращаем владение владельцу БД поштучно (REASSIGN не работает из-за
+        # системных объектов в схеме pg_toast).
+        fix = (
+            "DO $$ DECLARE r record; BEGIN "
+            "FOR r IN SELECT c.relname, c.relkind FROM pg_class c "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = 'public' AND c.relowner = 'app'::regrole LOOP "
+            f"EXECUTE format('ALTER %s %I OWNER TO \"{owner}\"', "
+            "CASE r.relkind WHEN 'r' THEN 'TABLE' WHEN 'i' THEN 'INDEX' "
+            "WHEN 'S' THEN 'SEQUENCE' WHEN 'v' THEN 'VIEW' "
+            "WHEN 'm' THEN 'MATERIALIZED VIEW' ELSE 'TABLE' END, r.relname); "
+            "END LOOP; END $$;"
+        )
+        rc, out = _psql(database, fix, timeout=600)
+        if rc != 0:
+            return {"ok": False, "error": "ownership restore failed", "detail": out}
         return {"ok": True, "restored": database, "from": name, "safety_backup": safety.get("path")}
     finally:
         try:
