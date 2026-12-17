@@ -46,10 +46,22 @@ async def _enqueue_alert(session, *, subject: str, text: str, dedupe_key: str, t
 
 
 class BackupScheduler:
-    """Раз в сутки ставит в control_outbox backup.run для control DB и каждого магазина."""
+    """Раз в сутки (и по требованию — dedupe-ключ `backup:once:<key>`) ставит
+    в control_outbox backup.run для control DB и каждого магазина."""
 
     def __init__(self, *, poll_interval: float = 3600.0) -> None:
         self.poll_interval = poll_interval
+
+    async def enqueue_once(self, session, key: str, *, scope: str, database: str,
+                           tenant_id=None) -> None:
+        """Одиноразовый бэкап с уникальным ключом (для пост-миграционных бэкапов)."""
+        from shop.control.outbox import enqueue_control_event
+
+        await enqueue_control_event(
+            session, "backup.run",
+            {"database": database, "scope": scope, "tenant_id": str(tenant_id) if tenant_id else None},
+            tenant_id=tenant_id, dedupe_key=f"backup:once:{key}",
+        )
 
     async def tick(self, now: Optional[datetime] = None) -> int:
         now = now or utcnow()

@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+import uuid
 
 from dotenv import load_dotenv
 
@@ -405,6 +406,38 @@ async def _activate_shop(args) -> int:
     return 0
 
 
+async def _backup_now(args) -> int:
+    """Поставить внеплановый бэкап (пост-миграционный и т.п.)."""
+    from shop.control.backups import BackupScheduler
+    from shop.control.db import control_database
+    from shop.control.registry import get_tenant_by_slug
+
+    slug = str(args.slug or "").strip()
+    key = str(args.key or "").strip() or f"manual:{uuid.uuid4().hex[:8]}"
+    database = control_database()
+    try:
+        async with database.session() as session:
+            scheduler = BackupScheduler()
+            if slug:
+                tenant = await get_tenant_by_slug(session, slug)
+                if tenant is None or not tenant.db_name:
+                    print("магазин или его база не найдены", file=sys.stderr)
+                    return 1
+                await scheduler.enqueue_once(
+                    session, key, scope="tenant", database=tenant.db_name, tenant_id=tenant.id,
+                )
+            else:
+                from shop.control.backups import _control_database_name
+
+                await scheduler.enqueue_once(
+                    session, key, scope="control", database=_control_database_name(),
+                )
+    finally:
+        await database.dispose()
+    print(f"бэкап поставлен (ключ: {key})")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     parser = argparse.ArgumentParser(prog="shop.control.cli")
@@ -441,6 +474,9 @@ def main(argv: list[str] | None = None) -> int:
         "activate-shop", help="активировать магазин (Nginx + вебхуки на hooks)"
     )
     activate_parser.add_argument("--slug", required=True)
+    backup_parser = sub.add_parser("backup-now", help="поставить внеплановый бэкап")
+    backup_parser.add_argument("--slug", default="")
+    backup_parser.add_argument("--key", default="")
     args = parser.parse_args(argv)
     try:
         if args.command == "migrate":
@@ -463,6 +499,8 @@ def main(argv: list[str] | None = None) -> int:
             return asyncio.run(_update_bot_info(args))
         if args.command == "activate-shop":
             return asyncio.run(_activate_shop(args))
+        if args.command == "backup-now":
+            return asyncio.run(_backup_now(args))
     except Exception as exc:  # noqa: BLE001 — CLI отдаёт понятную ошибку и код 1
         print(f"Ошибка: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

@@ -51,16 +51,16 @@ def _validate_dsn(name: str, url: str, schemes: tuple, example: str) -> None:
 
 
 # === Мессенджеры ===
+# Глобальные токены/секреты — ТОЛЬКО fallback для legacy single-tenant режима
+# и стендов. В мультитенантном рантайме (MULTITENANT_RUNTIME_ENABLED=true)
+# все секреты берутся из control DB (шифруются мастер-ключом), поэтому здесь
+# жёсткого требования нет: глобальные tenant-секреты удаляются из .env
+# после переноса магазина (этап 7).
 TELEGRAM_BOT_TOKEN = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
 TELEGRAM_OWNER_ID = _env_int("TELEGRAM_OWNER_ID", 0)
 MAX_BOT_TOKEN = (os.getenv("MAX_BOT_TOKEN") or "").strip()
 MAX_OWNER_ID = _env_int("MAX_OWNER_ID", 0)
 MAX_API_BASE = (os.getenv("MAX_API_BASE") or "https://platform-api2.max.ru").strip()
-
-if not TELEGRAM_BOT_TOKEN and not MAX_BOT_TOKEN:
-    raise RuntimeError(
-        "Нужен хотя бы один токен мессенджера: TELEGRAM_BOT_TOKEN или MAX_BOT_TOKEN"
-    )
 
 # === База / кэш ===
 DATABASE_URL = os.getenv("DATABASE_URL")

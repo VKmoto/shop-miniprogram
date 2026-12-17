@@ -1,4 +1,4 @@
-"""Consumer управляющего outbox: backup.run, alert.email (почта хостера)."""
+"""Consumer управляющего outbox: backup.run, alert.email, tenant.watchdog."""
 from __future__ import annotations
 
 import asyncio
@@ -93,6 +93,9 @@ class ControlOutboxWorker:
                 await run_backup_event(event_id)
             elif event_type == "alert.email":
                 await _send_alert(payload)
+            elif event_type == "tenant.watchdog":
+                from shop.control.watchdog import run_tenant_watchdog
+                await run_tenant_watchdog(event_id)
             else:
                 raise RuntimeError(f"неизвестный тип события {event_type}")
         except Exception as exc:  # noqa: BLE001

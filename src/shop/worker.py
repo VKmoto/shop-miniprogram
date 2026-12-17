@@ -34,6 +34,7 @@ async def run_worker() -> None:
     if config.MULTITENANT_RUNTIME_ENABLED:
         from shop.control.billing_worker import BillingWorker
         from shop.control.runtime import TenantRuntime
+        from shop.control.watchdog import TenantWatchdogScheduler
         from shop.outbox.scheduler import TenantScheduler
         from shop.outbox.worker import TenantOutboxWorker
 
@@ -43,6 +44,7 @@ async def run_worker() -> None:
             asyncio.create_task(TenantOutboxWorker(runtime).run_forever(), name="tenant-outbox"),
             asyncio.create_task(TenantScheduler(runtime).run_forever(), name="tenant-scheduler"),
             asyncio.create_task(BillingWorker(runtime).run_forever(), name="billing"),
+            asyncio.create_task(TenantWatchdogScheduler().run_forever(), name="tenant-watchdog"),
         ]
     else:
         logger.info("tenant outbox/scheduler не запущены: MULTITENANT_RUNTIME_ENABLED выключен")
