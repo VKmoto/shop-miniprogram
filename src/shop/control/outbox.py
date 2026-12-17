@@ -53,6 +53,7 @@ class ControlOutboxWorker:
         self.max_attempts = max_attempts
 
     async def tick(self) -> bool:
+        logger.info("control_outbox: тик consumer'а")
         database = control_database()
         event_id = None
         try:
