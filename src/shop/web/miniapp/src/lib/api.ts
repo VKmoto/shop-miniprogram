@@ -573,6 +573,11 @@ export const api = {
     is_active?: boolean;
     cover_media_id?: string | null;
     targets?: PromoTarget[];
+    // товарное промо
+    product_id?: string | null;
+    sections?: string[];
+    excluded_media_ids?: string[];
+    description_override?: string;
   }) => post<PromoMessage>("/api/owner/promo", payload),
   ownerPromoPatch: (
     id: string,
@@ -581,6 +586,10 @@ export const api = {
       code: string;
       is_active: boolean;
       cover_media_id: string | null;
+      product_id: string | null;
+      sections: string[];
+      excluded_media_ids: string[];
+      description_override: string;
     }>,
   ) => patch<PromoMessage>(`/api/owner/promo/${encodeURIComponent(id)}`, payload),
   ownerPromoDelete: (id: string) =>
@@ -628,6 +637,7 @@ export const api = {
       delivery_options: OwnerSettings["delivery_options"];
       palette: OwnerSettings["palette"];
       greeting_text: OwnerSettings["greeting_text"];
+      contact_phone: OwnerSettings["contact_phone"];
     }>,
   ) => patch<{ ok: true }>("/api/owner/settings", payload),
 

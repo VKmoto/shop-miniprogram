@@ -12,6 +12,7 @@ import {
   Pencil,
   Palette,
   ChatCenteredText,
+  Phone,
 } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useApi } from "../../hooks/useApi";
@@ -69,6 +70,9 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
   // Текст приветствия бота: правит владелица, пусто → стандартный перевод из ru.json.
   const [greeting, setGreeting] = useState(initial.greeting_text ?? "");
   const [greetingBusy, setGreetingBusy] = useState(false);
+  // Телефон для связи: подставляется в товарные промо-сообщения.
+  const [phone, setPhone] = useState(initial.contact_phone ?? "");
+  const [phoneBusy, setPhoneBusy] = useState(false);
 
   // Модалка варианта доставки: editIndex === null — создание нового, иначе правка.
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -93,6 +97,23 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
       showToast(e instanceof Error ? e.message : t("app.errors.55"));
     } finally {
       setGreetingBusy(false);
+    }
+  };
+
+  // Сохранение телефона — отдельной кнопкой в своей секции.
+  const savePhone = async () => {
+    if (phoneBusy) return;
+    setPhoneBusy(true);
+    try {
+      await api.ownerPatchSettings({ contact_phone: phone });
+      hapticNotify("success");
+      showToast(t("app.admin_settings_screen.phone_saved"));
+      onSaved();
+    } catch (e) {
+      hapticNotify("error");
+      showToast(e instanceof Error ? e.message : t("app.errors.55"));
+    } finally {
+      setPhoneBusy(false);
     }
   };
 
@@ -221,6 +242,26 @@ function Body({ initial, onSaved }: { initial: OwnerSettings; onSaved: () => voi
           maxLength={2000}
         />
         <Button block size="lg" loading={greetingBusy} onClick={() => void saveGreeting()}>
+          {t("app.admin_categories_screen.208")}
+        </Button>
+      </SettingsSection>
+
+      {/* Телефон для связи: подставляется в товарные промо-сообщения. */}
+      <SettingsSection
+        title={t("app.admin_settings_screen.phone_title")}
+        hint={t("app.admin_settings_screen.phone_hint")}
+        icon={<Phone size={22} weight="duotone" />}
+        dirty={phone !== (initial.contact_phone ?? "")}
+      >
+        <Field
+          label={t("app.admin_settings_screen.phone_title")}
+          value={phone}
+          onChange={setPhone}
+          placeholder={t("app.admin_settings_screen.phone_placeholder")}
+          inputMode="tel"
+          maxLength={64}
+        />
+        <Button block size="lg" loading={phoneBusy} onClick={() => void savePhone()}>
           {t("app.admin_categories_screen.208")}
         </Button>
       </SettingsSection>

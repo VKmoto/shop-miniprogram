@@ -25,6 +25,10 @@ from shop.messengers.max_client import MaxAPI
 
 logger = logging.getLogger("shop.max")
 
+# MAX: разумный потолок вложений в одном сообщении (документация не ограничивает
+# жёстко, но альбом из десятков фото не читается). Берём тот же 10, что у TG.
+MAX_MEDIA_GROUP_LIMIT = 10
+
 
 def extract_message_id(resp) -> Optional[str]:
     """mid из ответа API: {'message': {'body': {'mid': ...}}} и фолбэки (референс)."""
@@ -266,6 +270,30 @@ class MaxAdapter:
         if kb:
             attachments.append(kb)
         return await self._send(chat_id, caption, attachments or None)
+
+    async def send_media_group(self, chat_id: str, media: list[MediaRef],
+                               caption: str = "") -> str:
+        """Альбом: несколько медиа одним сообщением (массив attachments в POST /messages).
+
+        Подпись идёт в text того же сообщения. Если MAX не примет несколько
+        вложений, _send уже умеет откатиться на отправку без вложений; здесь при
+        ошибке дублируем запасной путь — шлём первое медиа с подписью.
+        """
+        attachments: list[dict] = []
+        for m in media[:MAX_MEDIA_GROUP_LIMIT]:
+            if not m.max_token:
+                continue
+            att_type = "image" if m.kind == "photo" else "video"
+            attachments.append({"type": att_type, "payload": {"token": m.max_token}})
+        if not attachments:
+            return ""
+        mid = await self._send(chat_id, caption, attachments)
+        if not mid and attachments:
+            # Запасной путь: первое медиа отдельным сообщением (один альбом MAX
+            # мог не принять — тогда лучше отправить хоть что-то).
+            first = attachments[0]
+            mid = await self._send(chat_id, caption, [first])
+        return mid
 
     async def send_document(self, chat_id: str, filename: str, data: bytes,
                             caption: str = "") -> bool:

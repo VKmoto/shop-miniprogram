@@ -446,7 +446,14 @@ class OrderContact(Base):
 
 
 class PromoMessage(Base):
-    """Промо-материал и цели для MAX-постинга (SPEC §6.6)."""
+    """Промо-материал и цели для MAX-постинга (SPEC §6.6).
+
+    Два вида промо:
+    - классическое: text + обложка (cover_media_id);
+    - товарное («промо с товаром»): привязка к товару (product_id) — медиа,
+      описание и телефон подтягиваются автоматически (см. services.promo).
+      У товарного промо text/cover_media_id не используются.
+    """
 
     __tablename__ = "promo_messages"
 
@@ -458,6 +465,17 @@ class PromoMessage(Base):
     # targets: [{"platform":"max","chat_id":"...","message_id":...,"pinned":true}]
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # ---- товарное промо ----
+    product_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("products.id", ondelete="SET NULL"), index=True
+    )
+    # Включённые блоки: media | description | phone | link (всё по умолчанию).
+    sections: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    # Медиа товара, которые владелица убрала из этого промо (строки ProductMedia
+    # НЕ удаляются — товар не трогаем; храним id, порядок не важен).
+    excluded_media_ids: Mapped[list[int]] = mapped_column(JSONB, default=list)
+    # Описание, поправленное владелицей для этого промо (пусто → описание товара).
+    description_override: Mapped[str] = mapped_column(Text, default="")
 
 
 class MiniAppAttempt(Base):

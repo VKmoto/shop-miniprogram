@@ -346,6 +346,8 @@ export interface OwnerSettings {
   palette: PaletteId;
   /** Текст приветствия бота (настраивается владелицей; пусто → перевод из ru.json). */
   greeting_text: string;
+  /** Телефон для связи владелицы (подставляется в товарные промо; пусто → блок пропускается). */
+  contact_phone: string;
 }
 
 export interface ApiError {
@@ -374,6 +376,15 @@ export interface PromoMessage {
   targets: PromoTarget[];
   is_active: boolean;
   created_at: string;
+  // ---- товарное промо ----
+  /** Товар, к которому привязано промо (null → классическое промо с текстом). */
+  product_id: string | null;
+  /** Включённые блоки: media | description | phone | link. */
+  sections: string[];
+  /** Медиа товара, исключённые из этого промо (товар не трогаем). */
+  excluded_media_ids: string[];
+  /** Описание, поправленное владелицей для этого промо (пусто → описание товара). */
+  description_override: string;
 }
 
 export interface AgentSettings {

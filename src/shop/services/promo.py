@@ -20,6 +20,9 @@ from __future__ import annotations
 import re
 from typing import Any, Optional
 
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+
 from shop.bot.notify import owner_chat_id
 from shop.db import catalog_repo, promo_repo
 from shop.kit.i18n import t
@@ -162,6 +165,117 @@ def build_promo_message(text: str, link: str) -> str:
     return f"{body}\n\n{t('promo.link_line', link=link)}"
 
 
+def build_promo_link_from_username(username: str, code: str, platform: str) -> str:
+    """Ссылка на бота без get_me(): usernameKnown из токена/настроек (см. build_promo_link).
+
+    Нужна сборкам, которые выполняются ВНЕ loop воркера (HTTP-луп), где адаптера нет.
+    Пустой username → пустая строка (ссылка не добавляется), как в build_promo_link.
+    """
+    uname = (username or "").strip().lstrip("@")
+    if not uname:
+        return ""
+    sp = (code or "").strip()
+    base = "https://max.ru" if platform == "max" else "https://t.me"
+    return f"{base}/{uname}?startapp={sp}" if sp else f"{base}/{uname}"
+
+# ------------------------------------------------------------------ товарное промо: блоки
+# Блоки сообщения (всё включено по умолчанию). Владелец может отключить любой:
+# media — фото/видео товара, description — описание, phone — телефон из настроек,
+# link — подпись со ссылкой на магазин.
+PROMO_SECTIONS = ("media", "description", "phone", "link")
+
+# Лимит медиа в одном сообщении: Telegram sendMediaGroup ≤ 10 элементов.
+TG_MEDIA_GROUP_LIMIT = 10
+
+
+def normalize_sections(raw: Any) -> list[str]:
+    """Список включённых блоков → канон: только известные, без дублей, в фикс. порядке."""
+    if not isinstance(raw, list):
+        return list(PROMO_SECTIONS)
+    wanted = {str(x).strip().lower() for x in raw}
+    out = [s for s in PROMO_SECTIONS if s in wanted]
+    return out or list(PROMO_SECTIONS)
+
+
+def _product_gallery(product) -> list:
+    """Галерея товара для промо: фото/видео самого товара (без постеров и фасовок)."""
+    return [
+        m for m in getattr(product, "media", [])
+        if not getattr(m, "is_broken", False)
+        and getattr(m, "variant_id", None) is None
+        and not getattr(m, "is_poster", False)
+    ]
+
+
+def promo_description(promo, product) -> str:
+    """Описание для товарного промо: правка владелицы или описание товара."""
+    override = str(getattr(promo, "description_override", "") or "").strip()
+    if override:
+        return override
+    return str(getattr(product, "description", "") or "").strip()
+
+
+async def _load_product(session, product_id: Optional[int]):
+    """Товар с галереей (или None)."""
+    if product_id is None:
+        return None
+    from shop.db.models import Product
+    stmt = (
+        select(Product)
+        .where(Product.id == int(product_id))
+        .options(selectinload(Product.media))
+    )
+    return (await session.scalars(stmt)).first()
+
+
+async def _contact_phone(session) -> str:
+    """Телефон для связи из настроек магазина (пусто, если не задан)."""
+    from shop.db.models import Setting
+    s = await session.get(Setting, "settings")
+    val = (s.value if s else {}) or {}
+    return str(val.get("contact_phone") or "").strip()
+
+
+async def build_product_promo_parts(session, promo, *, code: str, link: str) -> dict:
+    """Собрать части товарного промо: медиа-список, описание, телефон, подпись.
+
+    Возвращает {"media": [MediaRef...], "text": str} — всё, что нужно оркестратору
+    для отправки. Пустые блоки автоматически пропускаются: нет медиа — не шлём,
+    нет телефона в настройках — строки телефона нет, описание пустое — нет блока.
+    """
+    product = await _load_product(session, getattr(promo, "product_id", None))
+    if product is None:
+        return {"media": [], "text": build_promo_message(promo.text, link)}
+
+    sections = set(normalize_sections(getattr(promo, "sections", None)))
+    excluded = {int(i) for i in (getattr(promo, "excluded_media_ids", None) or [])}
+
+    media: list[MediaRef] = []
+    if "media" in sections:
+        for m in _product_gallery(product):
+            if int(m.id) in excluded:
+                continue
+            media.append(MediaRef(
+                kind=getattr(m, "kind", "photo") or "photo",
+                tg_file_id=getattr(m, "tg_file_id", None),
+                max_token=getattr(m, "max_token", None),
+                messenger_mid=getattr(m, "messenger_mid", None),
+            ))
+
+    lines: list[str] = []
+    if "description" in sections:
+        desc = promo_description(promo, product)
+        if desc:
+            lines.append(f"{product.title}\n{desc}")
+    if "phone" in sections:
+        phone = await _contact_phone(session)
+        if phone:
+            lines.append(t("promo.phone_line", phone=phone))
+    if "link" in sections and link:
+        lines.append(t("promo.shop_link_line", link=link))
+    text = "\n\n".join(lines) if lines else build_promo_text("")
+    return {"media": media, "text": text}
+
 # ------------------------------------------------------------------ медиа-обложка → MediaRef
 async def _load_cover_ref(session, cover_media_id: Optional[int]) -> Optional[MediaRef]:
     """По cover_media_id собрать MediaRef для отправки (или None, если обложки нет).
@@ -191,6 +305,19 @@ def _platform_media(ref: Optional[MediaRef], platform: str) -> Optional[MediaRef
     return ref if ref.tg_file_id else None
 
 
+def _platform_filter(refs: list[MediaRef], platform: str) -> list[MediaRef]:
+    """Отфильтровать список медиа под платформу (для send_media_group)."""
+    out = []
+    for r in refs:
+        if platform == "max":
+            if r.max_token:
+                out.append(r)
+        else:
+            if r.tg_file_id:
+                out.append(r)
+    return out
+
+
 # ------------------------------------------------------------------ оркестратор: отправить мне
 def _platform_enabled(platform: str) -> bool:
     """Включена ли платформа: есть токен и owner-id (иначе некому слать)."""
@@ -202,9 +329,13 @@ def _platform_enabled(platform: str) -> bool:
 async def send_promo_to_owner(dispatcher, database, *, promo_id: int) -> bool:
     """Отправить промо-сообщение владелице на обе включённые платформы (SPEC §6.6 «Отправить мне»).
 
-    Владелица получит готовое сообщение с рабочей web_app-кнопкой и перешлёт/закрепит
-    его где нужно (в TG inline-клавиатура при пересылке сохраняется). Возвращает True,
-    если удалось поставить задачу хотя бы на одну включённую платформу.
+    Владелица получит готовое сообщение и перешлёт/закрепит его где нужно.
+    Возвращает True, если удалось поставить задачу хотя бы на одну включённую платформу.
+
+    Два вида промо:
+    - товарное (product_id задан): блоки собираются в build_product_promo_parts
+      (медиа товара, описание, телефон, подпись со ссылкой) и уходят в loop воркера;
+    - классическое: текст + опциональная обложка (прежнее поведение).
 
     Отправка — ТОЛЬКО через dispatcher.submit_notify (не слать прямо из HTTP-лупа):
     fn(api) исполнится в loop воркера, где живёт адаптер.
@@ -213,26 +344,53 @@ async def send_promo_to_owner(dispatcher, database, *, promo_id: int) -> bool:
         promo = await promo_repo.get(session, promo_id)
         if promo is None:
             return False
-        text = build_promo_text(promo.text)
         code = promo.code
-        cover_ref = await _load_cover_ref(session, promo.cover_media_id)
+        if getattr(promo, "product_id", None) is not None:
+            # Товарное промо: link строим из get_me() внутри fn (там есть адаптер),
+            # поэтому части собираются лениво — в fn(api).
+            product_parts = True
+            text = None
+            cover_ref = None
+        else:
+            product_parts = False
+            text = build_promo_text(promo.text)
+            cover_ref = await _load_cover_ref(session, promo.cover_media_id)
 
     delivered_any = False
     for platform in ("telegram", "max"):
         if not _platform_enabled(platform):
             continue
         chat_id = owner_chat_id(platform)
-        media = _platform_media(cover_ref, platform)
 
-        def _make_fn(chat_id_=chat_id, text_=text, code_=code, media_=media):
-            async def _fn(api):
-                link = await build_promo_link(api, code_)
-                body = build_promo_message(text_, link)
-                if media_ is not None:
-                    mid = await api.send_media(chat_id_, media_, caption=body)
-                    return mid or ""
-                return await api.send_text(chat_id_, body)
-            return _fn
+        if product_parts:
+            def _make_fn(chat_id_=chat_id, code_=code):
+                async def _fn(api):
+                    link = await build_promo_link(api, code_)
+                    # Сборка требует БД (товар, настройки) — открываем сессию здесь.
+                    async with database.session() as session:
+                        promo = await promo_repo.get(session, promo_id)
+                        if promo is None:
+                            return ""
+                        parts = await build_product_promo_parts(
+                            session, promo, code=code_, link=link,
+                        )
+                    refs = _platform_filter(parts["media"], platform)[:TG_MEDIA_GROUP_LIMIT]
+                    if not refs:
+                        return await api.send_text(chat_id_, parts["text"])
+                    return await api.send_media_group(chat_id_, refs, caption=parts["text"])
+                return _fn
+        else:
+            media = _platform_media(cover_ref, platform)
+
+            def _make_fn(chat_id_=chat_id, text_=text, code_=code, media_=media):
+                async def _fn(api):
+                    link = await build_promo_link(api, code_)
+                    body = build_promo_message(text_, link)
+                    if media_ is not None:
+                        mid = await api.send_media(chat_id_, media_, caption=body)
+                        return mid or ""
+                    return await api.send_text(chat_id_, body)
+                return _fn
 
         submit = getattr(dispatcher, "submit_notify", None)
         if not callable(submit):

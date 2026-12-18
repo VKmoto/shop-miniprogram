@@ -29,6 +29,7 @@ class FakeApi:
         self._me = (me_id, me_username)
         self.sent: list[dict] = []
         self.media_sent: list[dict] = []
+        self.group_sent: list[dict] = []
         self.pinned: list[tuple[str, str]] = []
         self._pin_ok = pin_ok
 
@@ -43,6 +44,10 @@ class FakeApi:
         self.media_sent.append({"chat_id": chat_id, "media": media,
                                 "caption": caption, "buttons": buttons})
         return f"md{len(self.media_sent)}"
+
+    async def send_media_group(self, chat_id, media, caption=""):
+        self.group_sent.append({"chat_id": chat_id, "media": media, "caption": caption})
+        return f"mg{len(self.group_sent)}"
 
     async def pin(self, chat_id, message_id):
         self.pinned.append((chat_id, str(message_id)))
@@ -346,3 +351,122 @@ async def test_publish_no_dispatcher(monkeypatch):
 # оборачиваем значение в корутину, чтобы вызов `await promo_repo.get(...)` сработал.
 async def _submit_coro(value):
     return value
+
+
+# ------------------------------------------------------------------ товарное промо
+def _product_promo(**kw):
+    base = dict(
+        id=7, code="promo_prod001", text="", cover_media_id=None,
+        targets=[], is_active=True,
+        created_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        product_id=42, sections=["media", "description", "phone", "link"],
+        excluded_media_ids=[], description_override="",
+    )
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+def _product(media=None, description="Гречишный мёд, 100 г"):
+    return SimpleNamespace(
+        id=42, title="Мёд гречишный", description=description,
+        media=media or [],
+    )
+
+
+def _media(mid, kind="photo", tg="tg1", maxtok="mxtok1"):
+    return SimpleNamespace(
+        id=mid, kind=kind, tg_file_id=tg, max_token=maxtok,
+        messenger_mid=None, is_broken=False, variant_id=None, is_poster=False,
+    )
+
+
+def _patch_product_promo(monkeypatch, promo, product, *, phone=""):
+    """Подменить promo_repo.get и загрузку товара+настроек для товарного промо."""
+    async def _get(session, pid):
+        return promo
+    monkeypatch.setattr(promo_repo, "get", _get)
+
+    async def _load_product(session, product_id):
+        return product
+    monkeypatch.setattr(ps, "_load_product", _load_product)
+
+    async def _contact_phone(session):
+        return phone
+    monkeypatch.setattr(ps, "_contact_phone", _contact_phone)
+
+
+def test_normalize_sections_default_and_canon():
+    # пусто/мусор → все блоки в фиксированном порядке
+    assert ps.normalize_sections(None) == ["media", "description", "phone", "link"]
+    assert ps.normalize_sections("мусор") == ["media", "description", "phone", "link"]
+    # порядок канонический, дубли и неизвестные отбрасываются
+    assert ps.normalize_sections(["link", "media", "link", "xyz"]) == ["media", "link"]
+
+
+async def test_build_product_promo_parts_all_blocks(monkeypatch):
+    _enable_both_platforms(monkeypatch)
+    promo = _product_promo()
+    product = _product(media=[_media(1), _media(2, kind="video")])
+    _patch_product_promo(monkeypatch, promo, product, phone="+7 900 111-22-33")
+
+    async with FakeDatabase().session() as session:
+        parts = await ps.build_product_promo_parts(
+            session, promo, code="promo_prod001",
+            link="https://t.me/shop_bot?startapp=promo_prod001",
+        )
+    assert len(parts["media"]) == 2
+    assert "Мёд гречишный" in parts["text"]
+    assert "Гречишный мёд, 100 г" in parts["text"]
+    assert "+7 900 111-22-33" in parts["text"]
+    assert "https://t.me/shop_bot?startapp=promo_prod001" in parts["text"]
+
+
+async def test_build_product_promo_parts_excluded_and_override(monkeypatch):
+    _enable_both_platforms(monkeypatch)
+    # одно медиа исключено; описание заменено правкой владелицы
+    promo = _product_promo(excluded_media_ids=[2], description_override="Свежий урожай!")
+    product = _product(media=[_media(1), _media(2, kind="video")])
+    _patch_product_promo(monkeypatch, promo, product, phone="+7 900 111-22-33")
+
+    async with FakeDatabase().session() as session:
+        parts = await ps.build_product_promo_parts(
+            session, promo, code="promo_prod001", link="https://t.me/b?startapp=x")
+    assert len(parts["media"]) == 1          # видео-медиа убрано
+    assert "Свежий урожай!" in parts["text"]
+    assert "Гречишный мёд" not in parts["text"]   # дефолтное описание не попало
+
+
+async def test_build_product_promo_parts_phone_block_skipped_when_empty(monkeypatch):
+    _enable_both_platforms(monkeypatch)
+    promo = _product_promo()
+    product = _product(media=[_media(1)])
+    _patch_product_promo(monkeypatch, promo, product, phone="")   # телефон не задан
+
+    async with FakeDatabase().session() as session:
+        parts = await ps.build_product_promo_parts(session, promo, code="promo_x", link="")
+    # телефон и ссылка пропущены (нет данных), описание на месте
+    assert "Для связи" not in parts["text"]
+    assert "моём магазине" not in parts["text"]
+    assert "Мёд гречишный" in parts["text"]
+
+
+async def test_send_product_promo_to_owner_uses_group(monkeypatch):
+    """Товарное промо: send_media_group с медиа товара и подписью из блоков."""
+    _enable_both_platforms(monkeypatch)
+    ps._ME_CACHE.clear()
+    promo = _product_promo()
+    product = _product(media=[_media(1), _media(2, kind="video")])
+    _patch_product_promo(monkeypatch, promo, product, phone="+7 900 111-22-33")
+
+    disp = FakeDispatcher()
+    ok = await ps.send_promo_to_owner(disp, FakeDatabase(), promo_id=7)
+    assert ok is True
+    await disp.drain()
+
+    tg_api = next(a for a in disp.apis if a.platform == "telegram")
+    assert tg_api.group_sent and tg_api.group_sent[0]["chat_id"] == "777"
+    assert len(tg_api.group_sent[0]["media"]) == 2
+    assert "+7 900 111-22-33" in tg_api.group_sent[0]["caption"]
+    max_api = next(a for a in disp.apis if a.platform == "max")
+    assert max_api.group_sent and len(max_api.group_sent[0]["media"]) == 2
+    ps._ME_CACHE.clear()

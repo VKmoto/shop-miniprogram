@@ -63,7 +63,27 @@ def serialize_promo(p) -> dict:
         "targets": list(p.targets or []),
         "is_active": bool(p.is_active),
         "created_at": _iso(p.created_at),
+        # товарное промо (миграция 0020_promo_product)
+        "product_id": None if getattr(p, "product_id", None) is None else str(p.product_id),
+        "sections": list(getattr(p, "sections", None) or []),
+        "excluded_media_ids": [str(i) for i in (getattr(p, "excluded_media_ids", None) or [])],
+        "description_override": str(getattr(p, "description_override", "") or ""),
     }
+
+
+def _normalize_excluded_media(raw: Any) -> list[int]:
+    """Список id медиа, исключённых из промо → канон list[int] без дублей."""
+    if not isinstance(raw, list):
+        return []
+    out: list[int] = []
+    for item in raw:
+        try:
+            v = int(str(item).strip())
+        except (TypeError, ValueError):
+            continue
+        if v > 0 and v not in out:
+            out.append(v)
+    return out
 
 
 def _normalize_targets(raw: Any) -> list[dict]:
@@ -108,29 +128,47 @@ async def promo_list(request: web.Request) -> web.Response:
 
 
 async def promo_create(request: web.Request) -> web.Response:
-    """POST /api/owner/promo — создать {text, cover_media_id?, code?, is_active?, targets?}."""
+    """POST /api/owner/promo — создать промо.
+
+    Два вида:
+    - классическое: {text, cover_media_id?, code?, is_active?, targets?};
+    - товарное: {product_id, sections?, excluded_media_ids?, description_override?,
+      code?, is_active?, targets?} — text не нужен, описание берётся из товара.
+    """
     await _require_owner(request)
     body = await _json_body(request)
     text = str(body.get("text") or "").strip()
-    if not text:
-        return _err(400, "bad_request", "Нужен текст промо-сообщения")
+    product_id = _int(body.get("product_id"))
+    if not text and product_id is None:
+        return _err(400, "bad_request", "Нужен текст промо-сообщения или товар")
     code = promo_svc.normalize_promo_code(body.get("code"))
     cover_media_id = _int(body.get("cover_media_id"))
     is_active = body["is_active"] if "is_active" in body else True
     targets = _normalize_targets(body.get("targets"))
+    sections = promo_svc.normalize_sections(body.get("sections"))
+    excluded = _normalize_excluded_media(body.get("excluded_media_ids"))
+    description_override = str(body.get("description_override") or "").strip()
 
     database = request.app[DB_KEY]
     async with database.session() as session:
+        # Товарное промо: проверяем, что товар существует (FK иначе упал бы позже).
+        if product_id is not None:
+            if await catalog_repo.get_product(session, product_id, with_media=False) is None:
+                return _err(404, "not_found", "Товар не найден")
         # Если код уже занят — аккуратно догенерируем (уникальность в колонке).
         if await promo_repo.get_by_code(session, code) is not None:
             code = promo_repo.generate_code()
         promo = await promo_repo.create(
             session,
             code=code,
-            text=text,
+            text=text or "",
             cover_media_id=cover_media_id,
             targets=targets,
             is_active=bool(is_active),
+            product_id=product_id,
+            sections=sections,
+            excluded_media_ids=excluded,
+            description_override=description_override,
         )
         return web.json_response(serialize_promo(promo))
 
@@ -154,6 +192,15 @@ async def promo_update(request: web.Request) -> web.Response:
     if "code" in body:
         # Код меняем только валидным значением; при пересечении — догенерация ниже.
         fields["code"] = promo_svc.normalize_promo_code(body["code"])
+    # Товарное промо: привязку к товару и блоки можно менять и после создания.
+    if "product_id" in body:
+        fields["product_id"] = _int(body.get("product_id"))
+    if "sections" in body:
+        fields["sections"] = promo_svc.normalize_sections(body.get("sections"))
+    if "excluded_media_ids" in body:
+        fields["excluded_media_ids"] = _normalize_excluded_media(body.get("excluded_media_ids"))
+    if "description_override" in body:
+        fields["description_override"] = str(body.get("description_override") or "").strip()
 
     database = request.app[DB_KEY]
     async with database.session() as session:
@@ -165,6 +212,9 @@ async def promo_update(request: web.Request) -> web.Response:
             clash = await promo_repo.get_by_code(session, fields["code"])
             if clash is not None and clash.id != pid:
                 fields["code"] = promo_repo.generate_code()
+        if fields.get("product_id") is not None:
+            if await catalog_repo.get_product(session, fields["product_id"], with_media=False) is None:
+                return _err(404, "not_found", "Товар не найден")
         if fields:
             await promo_repo.update(session, pid, **fields)
         # Сменили обложку — убираем старую, если она осиротела (была обложкой промо).

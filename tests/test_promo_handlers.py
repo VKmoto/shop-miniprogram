@@ -36,11 +36,18 @@ class Store:
         self.rows: dict[int, SimpleNamespace] = {}
         self.next_id = 1
 
-    def add(self, *, code, text, cover_media_id=None, targets=None, is_active=True):
+    def add(self, *, code, text, cover_media_id=None, targets=None, is_active=True,
+            product_id=None, sections=None, excluded_media_ids=None,
+            description_override=""):
         obj = SimpleNamespace(
             id=self.next_id, code=code, text=text, cover_media_id=cover_media_id,
             targets=list(targets or []), is_active=is_active,
             created_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+            # товарное промо (миграция 0020_promo_product)
+            product_id=product_id,
+            sections=list(sections or []),
+            excluded_media_ids=list(excluded_media_ids or []),
+            description_override=description_override,
         )
         self.rows[self.next_id] = obj
         self.next_id += 1
@@ -86,9 +93,14 @@ def _patch_repo(monkeypatch, store):
     async def _get_by_code(session, code):
         return store.by_code(code) if code else None
 
-    async def _create(session, *, code, text, cover_media_id=None, targets=None, is_active=True):
+    async def _create(session, *, code, text, cover_media_id=None, targets=None,
+                      is_active=True, product_id=None, sections=None,
+                      excluded_media_ids=None, description_override=""):
         return store.add(code=code, text=text, cover_media_id=cover_media_id,
-                         targets=targets, is_active=is_active)
+                         targets=targets, is_active=is_active,
+                         product_id=product_id, sections=sections,
+                         excluded_media_ids=excluded_media_ids,
+                         description_override=description_override)
 
     async def _update(session, pid, **fields):
         o = store.rows.get(pid)
@@ -150,6 +162,10 @@ def app(monkeypatch, store, dispatcher):
     application = web.Application(middlewares=[H.api_middleware_errorhandler_factory()])
     application[DISPATCHER_KEY] = dispatcher
     application[H.DB_KEY] = FakeDatabase()
+    # Товар для проверки «товарное промо»: get_product → простая строка.
+    async def _get_product(session, pid, *, with_media=True):
+        return SimpleNamespace(id=pid, title="Мёд", description="Гречишный")
+    monkeypatch.setattr(catalog_repo, "get_product", _get_product)
     ph.setup_promo_routes(application)
     return application
 
@@ -322,7 +338,9 @@ def test_serialize_promo_shape():
     p = SimpleNamespace(id=3, code="promo_x", text="t", cover_media_id=9,
                         targets=[{"platform": "max", "chat_id": "c"}],
                         is_active=True,
-                        created_at=datetime(2026, 1, 2, 3, 4, tzinfo=timezone.utc))
+                        created_at=datetime(2026, 1, 2, 3, 4, tzinfo=timezone.utc),
+                        product_id=None, sections=None, excluded_media_ids=None,
+                        description_override="")
     d = ph.serialize_promo(p)
     assert d["id"] == "3" and d["cover_media_id"] == "9"
     assert d["is_active"] is True
@@ -331,7 +349,9 @@ def test_serialize_promo_shape():
 
 def test_serialize_promo_none_cover():
     p = SimpleNamespace(id=1, code="promo_a", text="", cover_media_id=None,
-                        targets=None, is_active=False, created_at=None)
+                        targets=None, is_active=False, created_at=None,
+                        product_id=None, sections=None, excluded_media_ids=None,
+                        description_override="")
     d = ph.serialize_promo(p)
     assert d["cover_media_id"] is None and d["targets"] == []
     assert d["created_at"] == "" and d["is_active"] is False

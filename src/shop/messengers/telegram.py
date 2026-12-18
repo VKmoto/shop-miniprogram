@@ -26,6 +26,7 @@ from aiogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     InputMediaPhoto,
+    InputMediaVideo,
     LinkPreviewOptions,
     WebAppInfo,
 )
@@ -38,6 +39,9 @@ from shop.tenant_runtime import (
 )
 
 logger = logging.getLogger("shop.tg")
+
+# Telegram: в альбоме (sendMediaGroup) максимум 10 элементов.
+TG_MEDIA_GROUP_LIMIT = 10
 from shop.messengers.base import (
     ButtonSpec,
     MediaRef,
@@ -119,6 +123,27 @@ class TelegramAdapter:
         else:
             return ""
         return str(msg.message_id)
+
+    async def send_media_group(self, chat_id: str, media: list[MediaRef],
+                               caption: str = "") -> str:
+        """Альбом: до 10 медиа одним сообщением, подпись на первом элементе.
+
+        Telegram ограничивает альбом 10 элементами (InputMediaPhoto/InputMediaVideo);
+        лишние обрезает вызывающий. Возвращает message_id первого элемента (альбом
+        — одно сообщение, все элементы имеют одинаковый message_id).
+        """
+        items = []
+        for m in media[:TG_MEDIA_GROUP_LIMIT]:
+            if m.kind == "photo" and m.tg_file_id:
+                items.append(InputMediaPhoto(media=m.tg_file_id))
+            elif m.kind == "video" and m.tg_file_id:
+                items.append(InputMediaVideo(media=m.tg_file_id))
+        if not items:
+            return ""
+        if caption:
+            items[0].caption = caption
+        msgs = await self.bot.send_media_group(int(chat_id), items)
+        return str(msgs[0].message_id) if msgs else ""
 
     async def send_document(self, chat_id: str, filename: str, data: bytes,
                             caption: str = "") -> bool:

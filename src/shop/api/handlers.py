@@ -2209,6 +2209,7 @@ async def owner_get_settings(request: web.Request) -> web.Response:
             "delivery_options": delivery_options_or_default(val.get("delivery_options")),
             "palette": val.get("palette", "warm"),
             "greeting_text": val.get("greeting_text", ""),
+            "contact_phone": val.get("contact_phone", ""),
         })
 
 
@@ -2243,6 +2244,11 @@ async def owner_patch_settings(request: web.Request) -> web.Response:
             if len(gt) > 2000:
                 return _err(400, "bad_request", "Текст приветствия слишком длинный (макс. 2000)")
             val["greeting_text"] = gt
+        if "contact_phone" in body:
+            ph = str(body["contact_phone"] or "").strip()
+            if len(ph) > 64:
+                return _err(400, "bad_request", "Телефон слишком длинный (макс. 64 символа)")
+            val["contact_phone"] = ph
         for k in ("n_days_reminder", "retention_days", "delivery_options"):
             if k in body:
                 if k == "delivery_options":

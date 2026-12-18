@@ -120,6 +120,10 @@ class MessengerAdapter(Protocol):
         buttons: Optional[list[list[ButtonSpec]]] = None,
     ) -> str: ...
 
+    async def send_media_group(
+        self, chat_id: str, media: list[MediaRef], caption: str = "",
+    ) -> str: ...
+
     async def upload_media(
         self, data: bytes, filename: str, kind: str, owner_chat_id: str
     ) -> MediaRef: ...

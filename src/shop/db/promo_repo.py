@@ -26,7 +26,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from shop.db.models import PromoMessage
 
 # Поля, которые разрешено менять через update — защита от случайного SET мусора.
-_UPDATABLE = {"code", "text", "cover_media_id", "targets", "is_active"}
+_UPDATABLE = {
+    "code", "text", "cover_media_id", "targets", "is_active",
+    # товарное промо (миграция 0020_promo_product)
+    "product_id", "sections", "excluded_media_ids", "description_override",
+}
 
 
 def generate_code() -> str:
@@ -71,12 +75,18 @@ async def create(
     cover_media_id: Optional[int] = None,
     targets: Optional[list[dict[str, Any]]] = None,
     is_active: bool = True,
+    product_id: Optional[int] = None,
+    sections: Optional[list[str]] = None,
+    excluded_media_ids: Optional[list[int]] = None,
+    description_override: str = "",
 ) -> PromoMessage:
     """Создать промо-сообщение.
 
     `targets` — список MAX-чатов вида
         [{"platform":"max","chat_id":"...","message_id":None,"pinned":False}, ...]
     (для TG-чатов здесь быть не должно — TG владелец пересылает сам).
+    Товарное промо дополнительно задаёт product_id (+ блоки/исключения/правка
+    описания); у классического промо эти поля остаются пустыми.
     Flush — чтобы id был доступен сразу (как в media_repo.add_media).
     """
     promo = PromoMessage(
@@ -85,6 +95,10 @@ async def create(
         cover_media_id=cover_media_id,
         targets=list(targets or []),
         is_active=is_active,
+        product_id=product_id,
+        sections=list(sections or []),
+        excluded_media_ids=[int(i) for i in (excluded_media_ids or [])],
+        description_override=description_override or "",
     )
     session.add(promo)
     await session.flush()
