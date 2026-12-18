@@ -34,13 +34,17 @@ jobs:
       - name: Сборка образа
         run: docker build -t shop-miniapp:ci .
 
-      - name: Smoke-запуск app + Postgres (миграции и health)
+      - name: Smoke-запуск app + worker + Postgres (миграции и health)
         run: |
           set -e
           sed -i 's/^TELEGRAM_BOT_TOKEN=.*/TELEGRAM_BOT_TOKEN=test-token/' .env
           sed -i 's/^WEBHOOK_URL=.*/WEBHOOK_URL=/' .env
           sed -i 's/^TELEGRAM_PROXY=.*/TELEGRAM_PROXY=/' .env
-          docker compose up -d --build
+          # app и worker ОБЯЗАНЫ подниматься одним вызовом: прод-баг «настройки
+          # сохраняются, но бот отвечает старым текстом» случился, когда app
+          # пересобрали, а worker (он обрабатывает вебхуки ботов в рантайме)
+          # остался на старом образе. Тест tests/test_deploy_sync.py закрепляет.
+          docker compose --profile tenant up -d --build
           ok=0
           for i in $(seq 1 60); do
             if curl -fsS --max-time 3 http://127.0.0.1:8080/ | grep -qx 'ok'; then
@@ -51,6 +55,7 @@ jobs:
           done
           docker compose ps
           docker compose logs --no-color app | tail -n 80 || true
+          docker compose logs --no-color worker | tail -n 40 || true
           if [ "$ok" != "1" ]; then
             echo "Smoke-запуск не дождался ответа / = ok"
             exit 1
