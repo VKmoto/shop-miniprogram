@@ -59,3 +59,45 @@ def upgrade_database(database_url: str) -> bool:
     except Exception as exc:  # noqa: BLE001
         logger.error("миграции tenant DB не применились: %s: %s", type(exc).__name__, exc)
         return False
+
+
+def upgrade_all_tenants() -> None:
+    """Накатить миграции на ВСЕ активные tenant-базы (и legacy, если есть).
+
+    Вызывается при старте приложения (main), ДО создания app. Все магазины
+    платформы должны получать новые фичи и миграции одновременно — это правило,
+    зафиксированное в AGENTS.md. Ошибки каждой базы логируются отдельно и не
+    валят приложение (как и в upgrade_to_head): бот и вебхуки должны подняться,
+    а проблемный магазин.visible в логе и 503 на своём эндпоинте.
+
+    Работает только при заданном CONTROL_DATABASE_URL (иначе tenant-реестр
+    недоступен — тогда просто выходим, legacy-миграции уже применены выше).
+    """
+    import asyncio
+
+    async def _run() -> None:
+        from shop.control.runtime import TenantRuntime
+        from shop.db.session import Database
+
+        legacy = Database()
+        runtime = TenantRuntime(legacy)
+        try:
+            contexts = await runtime.active_contexts()
+            for ctx in contexts:
+                url = ctx.database.url
+                logger.info("миграции магазина %s…", ctx.slug)
+                ok = await asyncio.to_thread(upgrade_database, url)
+                if not ok:
+                    logger.error(
+                        "миграции магазина %s не применились — проверь логи БД",
+                        ctx.slug,
+                    )
+            logger.info("миграции всех магазинов применены")
+        finally:
+            await runtime.close()
+            await legacy.dispose()
+
+    try:
+        asyncio.run(_run())
+    except Exception as exc:  # noqa: BLE001 — старт не должен падать из-за реестра
+        logger.error("миграции магазинов не применились: %s: %s", type(exc).__name__, exc)
