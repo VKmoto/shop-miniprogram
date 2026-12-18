@@ -1,9 +1,10 @@
 name: build-miniapp
 
 # Собирает React-мини-апп на GitHub (ноутбук заказчика слабый) и коммитит
-# готовый бандл web/miniapp/dist прямо в main. Amvera крутит python-toolchain,
-# npm не запускает, и aiohttp раздаёт dist как есть (src/shop/api/static_app.py),
-# поэтому собранный бандл ОБЯЗАН лежать в git.
+# готовый бандл web/miniapp/dist прямо в ветку (main и feature/agent-api).
+# Amvera крутит python-toolchain, npm не запускает, и aiohttp раздаёт dist
+# как есть (src/shop/api/static_app.py), поэтому собранный бандл ОБЯЗАН
+# лежать в git.
 #
 # Рекурсии нет: коммит делает github-actions[bot], а job пропускается по
 # github.actor — ни этот workflow, ни tests.yml на собственные коммиты не
@@ -11,7 +12,7 @@ name: build-miniapp
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/agent-api]
   workflow_dispatch:
 
 concurrency:
