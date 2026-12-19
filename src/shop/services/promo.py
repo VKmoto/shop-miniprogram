@@ -440,7 +440,9 @@ async def send_promo_to_owner(dispatcher, database, *, promo_id: int) -> bool:
         submit = getattr(dispatcher, "submit_notify", None)
         if not callable(submit):
             continue
-        if bool(submit(platform, _make_fn())):
+        ok = bool(submit(platform, _make_fn()))
+        logger.info("promo send-me: платформа=%s submitted=%s", platform, ok)
+        if ok:
             delivered_any = True
 
     return delivered_any
