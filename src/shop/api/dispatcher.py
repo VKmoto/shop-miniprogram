@@ -175,9 +175,14 @@ class Dispatcher:
         return workers.submit(self._run_notify, fn, tenant)
 
     async def _run_notify(self, api, fn, tenant: Any) -> None:
+        logger.info("notify: задача взята воркером (платформа=%s)", getattr(api, "platform", "?"))
         token = set_current_tenant(tenant)
         try:
             await fn(api)
+            logger.info("notify: задача выполнена (платформа=%s)", getattr(api, "platform", "?"))
+        except Exception:
+            logger.exception("notify: задача упала (платформа=%s)", getattr(api, "platform", "?"))
+            raise
         finally:
             reset_current_tenant(token)
 
