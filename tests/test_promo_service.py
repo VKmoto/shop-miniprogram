@@ -191,6 +191,11 @@ async def test_resolve_promo_source_from_db(monkeypatch):
 
 # ------------------------------------------------------------------ send_promo_to_owner
 async def test_send_promo_to_owner_dispatches_both(monkeypatch):
+    """Классическое промо БЕЗ обложки: задачи ставятся, но НЕ отправляются.
+
+    Проверка «есть ли медиа» выполнена при создании промо; здесь отправка не
+    дублирует её и не подменяет фото текстом — медиа нет, сообщение не уходит.
+    """
     _enable_both_platforms(monkeypatch)
     ps._ME_CACHE.clear()
     monkeypatch.setattr(promo_repo, "get",
@@ -205,17 +210,10 @@ async def test_send_promo_to_owner_dispatches_both(monkeypatch):
     assert ok is True
     await disp.drain()
 
-    # telegram → send_text во «владелица» TG-чат; вместо кнопки — ссылка на бота
-    tg_api = next(a for a in disp.apis if a.platform == "telegram")
-    assert tg_api.sent and tg_api.sent[0]["chat_id"] == "777"
-    assert "Мёд к чаю!" in tg_api.sent[0]["text"]
-    assert "https://t.me/shop_bot?startapp=promo_abcd1234" in tg_api.sent[0]["text"]
-    assert tg_api.sent[0]["buttons"] is None
-    # max → send_text в u:<owner>, ссылка на MAX-бота
-    max_api = next(a for a in disp.apis if a.platform == "max")
-    assert max_api.sent and max_api.sent[0]["chat_id"] == "u:888"
-    assert "https://max.ru/shop_bot?startapp=promo_abcd1234" in max_api.sent[0]["text"]
-    assert max_api.sent[0]["buttons"] is None
+    # ни текст, ни медиа не отправлены — промо без медиа не уходит
+    for api in disp.apis:
+        assert api.sent == []
+        assert api.media_sent == []
     ps._ME_CACHE.clear()
 
 
@@ -248,9 +246,10 @@ async def test_send_promo_to_owner_not_found(monkeypatch):
 
 
 async def test_send_promo_to_owner_uses_cover_media(monkeypatch):
+    """TG-обложка: tg_file_id есть, max_token нет → TG отправит media,
+    MAX — НЕ отправит (нет max_token, промо без медиа не уходит)."""
     _enable_both_platforms(monkeypatch)
     ps._ME_CACHE.clear()
-    # TG-обложка: tg_file_id есть, max_token нет → TG отправит media, MAX — text
     media = SimpleNamespace(is_broken=False, kind="photo",
                             tg_file_id="fid", max_token=None)
     monkeypatch.setattr(promo_repo, "get",
@@ -265,9 +264,8 @@ async def test_send_promo_to_owner_uses_cover_media(monkeypatch):
     assert tg_api.media_sent and tg_api.media_sent[0]["chat_id"] == "777"
     assert "https://t.me/shop_bot?startapp=promo_abcd1234" in tg_api.media_sent[0]["caption"]
     max_api = next(a for a in disp.apis if a.platform == "max")
-    # у обложки нет max_token → MAX откатился на send_text
-    assert max_api.media_sent == [] and max_api.sent
-    assert "https://max.ru/shop_bot?startapp=promo_abcd1234" in max_api.sent[0]["text"]
+    # у обложки нет max_token → MAX НЕ отправляет (промо без медиа запрещено)
+    assert max_api.media_sent == [] and max_api.sent == []
     ps._ME_CACHE.clear()
 
 
@@ -524,7 +522,10 @@ def _ensure_with_fakes(fake_fetch, fake_mirror_tg):
         out = []
         for r in media:
             if platform == "telegram" and not r.tg_file_id and r.max_token:
-                data = await fake_fetch(r, None, kind=r.kind)
+                try:
+                    data = await fake_fetch(r, None, kind=r.kind)
+                except Exception:
+                    data = None
                 if data:
                     mirrored = await fake_mirror_tg(data, "x", r.kind)
                     if mirrored and mirrored.get("tg_file_id"):
@@ -540,7 +541,11 @@ def _ensure_with_fakes(fake_fetch, fake_mirror_tg):
 
 
 async def test_product_promo_no_media_at_all_not_sent(monkeypatch):
-    """У товара вообще нет медиа: промо БЕЗ фото не отправляется (запрет)."""
+    """У товара вообще нет медиа: промо БЕЗ фото НЕ отправляется.
+
+    Отправка не подменяет фото текстом — медиа нет, сообщение не уходит.
+    (Проверка «есть ли медиа» выполнена при создании промо.)
+    """
     _enable_both_platforms(monkeypatch)
     ps._ME_CACHE.clear()
     promo = _product_promo()
@@ -550,15 +555,11 @@ async def test_product_promo_no_media_at_all_not_sent(monkeypatch):
     disp = FakeDispatcher()
     ok = await ps.send_promo_to_owner(disp, FakeDatabase(), promo_id=7)
     assert ok is True   # задачи поставлены, но отправка не удалась
-    # fn падает (нет медиа → RuntimeError) — гасим, чтобы тест не падал
-    import contextlib
-
-    with contextlib.suppress(RuntimeError):
-        await disp.drain()
+    await disp.drain()
 
     for api in disp.apis:
         assert api.group_sent == []
-        assert api.sent == []   # ни текста, ни фото — промо без медиа запрещено
+        assert api.sent == []   # ни текста, ни фото — промо без медиа не уходит
     ps._ME_CACHE.clear()
 
 
@@ -582,13 +583,77 @@ async def test_product_promo_tg_copy_failure_still_no_text(monkeypatch):
 
     disp = FakeDispatcher()
     await ps.send_promo_to_owner(disp, FakeDatabase(), promo_id=7)
-    # fn падает (нет медиа после сбоя досбора → RuntimeError) — гасим
-    import contextlib
-
-    with contextlib.suppress(RuntimeError):
-        await disp.drain()
+    await disp.drain()
 
     tg_api = next(a for a in disp.apis if a.platform == "telegram")
     assert tg_api.group_sent == []
-    assert tg_api.sent == []   # отката на текст нет
+    assert tg_api.sent == []   # текст вместо фото не отправляется
     ps._ME_CACHE.clear()
+
+
+# ------------------------------------------------------------------ promo_has_media
+async def test_promo_has_media_product_with_gallery(monkeypatch):
+    """Товарное промо: в галерее есть unintegrated медиа → True."""
+    product = _product(media=[_media(1), _media(2, kind="video")])
+
+    async def _load(session, pid):
+        return product
+    monkeypatch.setattr(ps, "_load_product", _load)
+    promo = _product_promo()
+    async with FakeDatabase().session() as session:
+        assert await ps.promo_has_media(session, promo) is True
+
+
+async def test_promo_has_media_product_empty_gallery(monkeypatch):
+    """Товарное промо: галерея пуста → False."""
+    product = _product(media=[])
+
+    async def _load(session, pid):
+        return product
+    monkeypatch.setattr(ps, "_load_product", _load)
+    promo = _product_promo()
+    async with FakeDatabase().session() as session:
+        assert await ps.promo_has_media(session, promo) is False
+
+
+async def test_promo_has_media_product_all_excluded(monkeypatch):
+    """Товарное промо: все медиа исключены → False."""
+    product = _product(media=[_media(1)])
+
+    async def _load(session, pid):
+        return product
+    monkeypatch.setattr(ps, "_load_product", _load)
+    promo = _product_promo(excluded_media_ids=[1])
+    async with FakeDatabase().session() as session:
+        assert await ps.promo_has_media(session, promo) is False
+
+
+async def test_promo_has_media_classic_with_cover(monkeypatch):
+    """Классическое промо: обложка есть и не битая → True."""
+    cover = SimpleNamespace(id=42, is_broken=False, kind="photo")
+
+    async def _get_media(session, mid):
+        return cover
+    monkeypatch.setattr(catalog_repo, "get_media", _get_media)
+    promo = _promo(cover=42)
+    async with FakeDatabase().session() as session:
+        assert await ps.promo_has_media(session, promo) is True
+
+
+async def test_promo_has_media_classic_no_cover(monkeypatch):
+    """Классическое промо: обложки нет → False."""
+    promo = _promo(cover=None)
+    async with FakeDatabase().session() as session:
+        assert await ps.promo_has_media(session, promo) is False
+
+
+async def test_promo_has_media_classic_broken_cover(monkeypatch):
+    """Классическое промо: обложка битая → False."""
+    cover = SimpleNamespace(id=42, is_broken=True, kind="photo")
+
+    async def _get_media(session, mid):
+        return cover
+    monkeypatch.setattr(catalog_repo, "get_media", _get_media)
+    promo = _promo(cover=42)
+    async with FakeDatabase().session() as session:
+        assert await ps.promo_has_media(session, promo) is False

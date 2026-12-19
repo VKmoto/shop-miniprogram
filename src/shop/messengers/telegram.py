@@ -133,15 +133,17 @@ class TelegramAdapter:
         — одно сообщение, все элементы имеют одинаковый message_id).
         """
         items = []
-        for m in media[:TG_MEDIA_GROUP_LIMIT]:
+        for i, m in enumerate(media[:TG_MEDIA_GROUP_LIMIT]):
+            # caption задаём В КОНСТРУКТОРЕ: у aiogram 3 InputMedia* frozen
+            # (immutable), присваивание .caption после создания падает с
+            # "Instance is frozen". Подпись — на первом элементе альбома.
+            cap = caption if (caption and i == 0) else None
             if m.kind == "photo" and m.tg_file_id:
-                items.append(InputMediaPhoto(media=m.tg_file_id))
+                items.append(InputMediaPhoto(media=m.tg_file_id, caption=cap))
             elif m.kind == "video" and m.tg_file_id:
-                items.append(InputMediaVideo(media=m.tg_file_id))
+                items.append(InputMediaVideo(media=m.tg_file_id, caption=cap))
         if not items:
             return ""
-        if caption:
-            items[0].caption = caption
         msgs = await self.bot.send_media_group(int(chat_id), items)
         return str(msgs[0].message_id) if msgs else ""
 

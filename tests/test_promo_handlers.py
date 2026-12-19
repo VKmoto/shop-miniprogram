@@ -166,6 +166,12 @@ def app(monkeypatch, store, dispatcher):
     async def _get_product(session, pid, *, with_media=True):
         return SimpleNamespace(id=pid, title="Мёд", description="Гречишный")
     monkeypatch.setattr(catalog_repo, "get_product", _get_product)
+    # Проверка «есть ли медиа» в promo_handlers — отдельная логика (юнит-тесты
+    # promo_has_media ниже). В CRUD-тестах не мешаем: подменяем на always-True,
+    # чтобы фикстура не требовала реальных медиа в фейковой сессии.
+    async def _has_media_true(session, promo):
+        return True
+    monkeypatch.setattr(ph.promo_svc, "promo_has_media", _has_media_true)
     ph.setup_promo_routes(application)
     return application
 
@@ -294,6 +300,25 @@ async def test_send_me_uses_dispatcher(client, dispatcher):
     assert body["ok"] is True and body["delivered"] is True
     # диспетчер получил заявки (платформы зависят от env; в conftest MAX пусто → tg)
     assert dispatcher.calls
+
+
+async def test_send_me_no_media_warns(client, store, monkeypatch):
+    """Промо без медиа: «Отправить мне» отказывает с понятным напоминанием."""
+    # Создаём промо при always-True (фикстура), потом подменяем на False
+    # только для проверки send_me.
+    r = await client.post("/api/owner/promo", json={"text": "t"})
+    assert r.status == 200, await r.text()
+    pid = (await r.json())["id"]
+
+    async def _has_media_false(session, promo):
+        return False
+    monkeypatch.setattr(ph.promo_svc, "promo_has_media", _has_media_false)
+
+    r = await client.post(f"/api/owner/promo/{pid}/send-me")
+    assert r.status == 400
+    body = await r.json()
+    assert body["error"]["code"] == "no_media"
+    assert "медиа" in body["error"]["message"]
 
 
 async def test_send_me_not_found(client):

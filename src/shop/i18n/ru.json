@@ -523,6 +523,7 @@
   "promo.link_line": "🛍 Открыть магазин: {link}",
   "promo.phone_line": "📞 Для связи: {phone}",
   "promo.shop_link_line": "Другие мои товары вы можете посмотреть в моём магазине: {link}",
+  "promo.no_media_warning": "Промо-сообщения неэффективны без медиа, добавьте хотя бы одно фото или видео.",
   "app.admin_product_edit_screen.choose_category": "Выберите раздел",
   "app.admin_product_create.no_categories": "Сначала создайте раздел в «Разделах» — без раздела товар не сохранится.",
   "app.checkout_screen.delivery_phone": "Телефон для доставки",

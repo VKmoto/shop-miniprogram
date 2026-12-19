@@ -12,6 +12,7 @@ _err / _int / DB_KEY; авторизация и ошибка-хендлер — 
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any, Optional
 
 from aiohttp import web
@@ -26,6 +27,7 @@ from shop.api.handlers import (
     _require_owner,
 )
 from shop.db import catalog_repo, media_repo
+from shop.kit.i18n import t
 from shop.services import promo as promo_svc
 
 
@@ -155,6 +157,14 @@ async def promo_create(request: web.Request) -> web.Response:
         if product_id is not None:
             if await catalog_repo.get_product(session, product_id, with_media=False) is None:
                 return _err(404, "not_found", "Товар не найден")
+        # Промо без медиа неэффективны: не даём создать/оставить без фото/видео.
+        # Проверка здесь, при создании — отправка медиа не перепроверяет.
+        candidate = SimpleNamespace(
+            product_id=product_id, cover_media_id=cover_media_id,
+            sections=sections, excluded_media_ids=excluded,
+        )
+        if not await promo_svc.promo_has_media(session, candidate):
+            return _err(400, "no_media", t("promo.no_media_warning"))
         # Если код уже занят — аккуратно догенерируем (уникальность в колонке).
         if await promo_repo.get_by_code(session, code) is not None:
             code = promo_repo.generate_code()
@@ -215,6 +225,19 @@ async def promo_update(request: web.Request) -> web.Response:
         if fields.get("product_id") is not None:
             if await catalog_repo.get_product(session, fields["product_id"], with_media=False) is None:
                 return _err(404, "not_found", "Товар не найден")
+        # Промо без медиа неэффективны: проверяем ИТОГОВОЕ состояние после правки.
+        # Берём текущее промо, накладываем изменения из body — и если медиа не
+        # осталось, отказываем с напоминанием.
+        merged_product_id = fields.get("product_id", promo.product_id)
+        merged_cover_id = fields.get("cover_media_id", promo.cover_media_id)
+        merged_sections = fields.get("sections", promo.sections)
+        merged_excluded = fields.get("excluded_media_ids", promo.excluded_media_ids)
+        candidate = SimpleNamespace(
+            product_id=merged_product_id, cover_media_id=merged_cover_id,
+            sections=merged_sections, excluded_media_ids=merged_excluded,
+        )
+        if not await promo_svc.promo_has_media(session, candidate):
+            return _err(400, "no_media", t("promo.no_media_warning"))
         if fields:
             await promo_repo.update(session, pid, **fields)
         # Сменили обложку — убираем старую, если она осиротела (была обложкой промо).
@@ -285,8 +308,14 @@ async def promo_send_me(request: web.Request) -> web.Response:
     pid = _int(request.match_info["id"])
     database = request.app[DB_KEY]
     async with database.session() as session:
-        if await promo_repo.get(session, pid) is None:
+        promo = await promo_repo.get(session, pid)
+        if promo is None:
             return _err(404, "not_found", "Промо-сообщение не найдено")
+        # Промо без медиа неэффективны: проверяем СИНХРОННО до постановки задачи
+        # в воркер, чтобы владелица сразу увидела всплывающее сообщение о том,
+        # что не так (а не «отправлено», но молча пустое).
+        if not await promo_svc.promo_has_media(session, promo):
+            return _err(400, "no_media", t("promo.no_media_warning"))
     dispatcher = request.app[DISPATCHER_KEY]
     delivered = await promo_svc.send_promo_to_owner(dispatcher, database, promo_id=pid)
     if not delivered:

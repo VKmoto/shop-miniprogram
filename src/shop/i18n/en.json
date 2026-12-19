@@ -61,6 +61,7 @@
   "promo.link_line": "🛍 Open the shop: {link}",
   "promo.phone_line": "📞 Contact: {phone}",
   "promo.shop_link_line": "See my other products in my shop: {link}",
+  "promo.no_media_warning": "Promo messages are ineffective without media, add at least one photo or video.",
   "chat.tracking_message": "📦 Your order tracking number: {tracking}",
   "billing.warning_3d": "Reminder: hosting payment for shop «{name}» is due by {date}. The shop will be disconnected after that.",
   "billing.warning_24h": "Hosting payment for shop «{name}» is due {date}. The shop will be disconnected after that."

@@ -279,6 +279,38 @@ async def build_product_promo_parts(session, promo, *, code: str, link: str) -> 
     text = "\n\n".join(lines) if lines else build_promo_text("")
     return {"media": media, "text": text}
 
+
+async def promo_has_media(session, promo) -> bool:
+    """Есть ли у промо хотя бы одно медиа (для проверки перед созданием/отправкой).
+
+    Правило: промо-сообщения без медиа неэффективны и НЕ отправляются.
+    - товарное промо (product_id задан): в галерее товара есть unintegrated
+      медиа (с учётом sections и excluded_media_ids);
+    - классическое промо: задан cover_media_id и обложка не битая.
+    Возвращает True, если медиа есть.
+    """
+    product_id = getattr(promo, "product_id", None)
+    if product_id is not None:
+        product = await _load_product(session, product_id)
+        if product is None:
+            return False
+        sections = set(normalize_sections(getattr(promo, "sections", None)))
+        excluded = {int(i) for i in (getattr(promo, "excluded_media_ids", None) or [])}
+        if "media" not in sections:
+            return False
+        return any(
+            int(m.id) not in excluded
+            for m in _product_gallery(product)
+        )
+    cover_id = getattr(promo, "cover_media_id", None)
+    if cover_id is None:
+        return False
+    cover = await catalog_repo.get_media(session, cover_id)
+    if cover is None or getattr(cover, "is_broken", False):
+        return False
+    return True
+
+
 # ------------------------------------------------------------------ медиа-обложка → MediaRef
 async def _load_cover_ref(session, cover_media_id: Optional[int]) -> Optional[MediaRef]:
     """По cover_media_id собрать MediaRef для отправки (или None, если обложки нет).
@@ -447,14 +479,13 @@ async def send_promo_to_owner(dispatcher, database, *, promo_id: int) -> bool:
                                 session, promo, code=code_, link=link,
                             )
                     except Exception:  # noqa: BLE001
-                        logger.exception("promo: сборка частей упала (%s) — шлю текст промо", platform_)
-                        text = build_promo_text("")
-                        body = build_promo_message(text, link)
-                        try:
-                            return await api.send_text(chat_id_, body)
-                        except Exception:  # noqa: BLE001
-                            logger.exception("promo: send_text упал (%s)", platform_)
-                            return ""
+                        # Сборка частей упала: НЕ шлём текст вместо фото — это
+                        # было бы промо без медиа. Логируем сбой.
+                        logger.exception(
+                            "promo: сборка частей упала (%s) — сообщение НЕ отправлено",
+                            platform_,
+                        )
+                        return ""
                     # Доснять копии медиа, которых нет на этой платформе (MAX↔TG
                     # через сервер), прежде чем фильтровать под платформу.
                     parts["media"] = await _ensure_platform_media(
@@ -462,31 +493,29 @@ async def send_promo_to_owner(dispatcher, database, *, promo_id: int) -> bool:
                     )
                     refs = _platform_filter(parts["media"], platform_)[:TG_MEDIA_GROUP_LIMIT]
                     if not refs:
-                        # ПРОМО БЕЗ МЕДИА ЗАПРЕЩЕНО: не шлём текст вместо фото.
-                        # Если у платформы нет идентификатора ни у одного медиа —
-                        # отправка не удалась, пишем причину в лог.
+                        # Медиа на этой платформе нет: НЕ шлём текст вместо фото.
+                        # (Проверка «есть ли медиа» выполнена при создании промо;
+                        # если до сюда дошло — это авария, сообщаем о ней.)
                         logger.error(
-                            "promo: для %s не нашлось ни одного медиа — сообщение НЕ отправлено",
+                            "promo: для %s не прикрепилось ни одного медиа — "
+                            "сообщение НЕ отправлено (промо без медиа неэффективно)",
                             platform_,
                         )
-                        raise RuntimeError("нет медиа для отправки промо")
+                        return ""
                     try:
                         mid = await api.send_media_group(chat_id_, refs, caption=parts["text"])
                         if not mid:
-                            # Адаптер молча не отправил альбом (пустой список на
-                            # его стороне) — это НЕ успех: поднимаем ошибку, чтобы
-                            # воркер записал сбой, а не «выполнено без ошибки».
+                            # Адаптер молча не отправил альбом — это НЕ успех:
+                            # поднимаем ошибку, чтобы воркер записал сбой.
                             raise RuntimeError("send_media_group не отправил альбом")
                         return mid
-                    except Exception:  # noqa: BLE001 — альбом не ушёл: падаем на текст
+                    except Exception:  # noqa: BLE001 — альбом не ушёл
+                        # Альбом не ушёл: НЕ подменяем текстом. Логируем сбой.
                         logger.exception(
-                            "promo: send_media_group упал для %s, шлю текст", platform_
+                            "promo: send_media_group упал для %s — сообщение НЕ отправлено",
+                            platform_,
                         )
-                        try:
-                            return await api.send_text(chat_id_, parts["text"])
-                        except Exception:  # noqa: BLE001
-                            logger.exception("promo: send_text упал (%s)", platform_)
-                            return ""
+                        return ""
                 return _fn
         else:
             media = _platform_media(cover_ref, platform)
@@ -499,20 +528,26 @@ async def send_promo_to_owner(dispatcher, database, *, promo_id: int) -> bool:
                         logger.exception("promo: build_promo_link упал (%s) — без ссылки", platform_)
                         link = ""
                     body = build_promo_message(text_, link)
-                    if media_ is not None:
-                        try:
-                            mid = await api.send_media(chat_id_, media_, caption=body)
-                            if mid:
-                                return mid
-                        except Exception:  # noqa: BLE001 — обложка не ушла: шлём текст
-                            logger.exception(
-                                "promo: send_media упал для %s, шлю текст", platform_
-                            )
-                    try:
-                        return await api.send_text(chat_id_, body)
-                    except Exception:  # noqa: BLE001
-                        logger.exception("promo: send_text упал (%s)", platform_)
+                    # Классическое промо: обложка обязательна (проверка при
+                    # создании). Если обложки нет или она не ушла — НЕ шлём текст,
+                    # логируем сбой.
+                    if media_ is None:
+                        logger.error(
+                            "promo: для %s нет обложки — сообщение НЕ отправлено "
+                            "(промо без медиа неэффективно)",
+                            platform_,
+                        )
                         return ""
+                    try:
+                        mid = await api.send_media(chat_id_, media_, caption=body)
+                        if mid:
+                            return mid
+                    except Exception:  # noqa: BLE001 — обложка не ушла
+                        logger.exception(
+                            "promo: send_media упал для %s — сообщение НЕ отправлено",
+                            platform_,
+                        )
+                    return ""
                 return _fn
 
         submit = getattr(dispatcher, "submit_notify", None)
