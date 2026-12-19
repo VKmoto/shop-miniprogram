@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any, Optional
 
@@ -38,6 +39,8 @@ from shop.tenant_runtime import (
 # Ленивый кэш (id, username) по платформе — get_me() не дёргаем на каждую сборку
 # (тот же приём, что в buyer_handlers._ME_CACHE).
 _ME_CACHE: dict[str, tuple[str, str]] = {}
+
+logger = logging.getLogger("shop.promo")
 
 PROMO_SOURCE_PREFIX = "promo_"
 
@@ -365,31 +368,73 @@ async def send_promo_to_owner(dispatcher, database, *, promo_id: int) -> bool:
         if product_parts:
             def _make_fn(chat_id_=chat_id, code_=code):
                 async def _fn(api):
-                    link = await build_promo_link(api, code_)
-                    # Сборка требует БД (товар, настройки) — открываем сессию здесь.
-                    async with database.session() as session:
-                        promo = await promo_repo.get(session, promo_id)
-                        if promo is None:
+                    # Каждый шаг — под своим except: одна упавшая часть (ссылка,
+                    # БД, альбом медиа) НЕ должна убивать всю отправку на платформу.
+                    # Прод-баг: «отправить мне» до Max доходит, в Telegram — нет,
+                    # причём без единой записи в логе (ошибка гасилась воркером).
+                    try:
+                        link = await build_promo_link(api, code_)
+                    except Exception:  # noqa: BLE001
+                        logger.exception("promo: build_promo_link упал (%s) — без ссылки", platform)
+                        link = ""
+                    try:
+                        # Сборка требует БД (товар, настройки) — открываем сессию здесь.
+                        async with database.session() as session:
+                            promo = await promo_repo.get(session, promo_id)
+                            if promo is None:
+                                return ""
+                            parts = await build_product_promo_parts(
+                                session, promo, code=code_, link=link,
+                            )
+                    except Exception:  # noqa: BLE001
+                        logger.exception("promo: сборка частей упала (%s) — шлю текст промо", platform)
+                        text = build_promo_text("")
+                        body = build_promo_message(text, link)
+                        try:
+                            return await api.send_text(chat_id_, body)
+                        except Exception:  # noqa: BLE001
+                            logger.exception("promo: send_text упал (%s)", platform)
                             return ""
-                        parts = await build_product_promo_parts(
-                            session, promo, code=code_, link=link,
-                        )
                     refs = _platform_filter(parts["media"], platform)[:TG_MEDIA_GROUP_LIMIT]
                     if not refs:
                         return await api.send_text(chat_id_, parts["text"])
-                    return await api.send_media_group(chat_id_, refs, caption=parts["text"])
+                    try:
+                        return await api.send_media_group(chat_id_, refs, caption=parts["text"])
+                    except Exception:  # noqa: BLE001 — альбом не ушёл: падаем на текст
+                        logger.exception(
+                            "promo: send_media_group упал для %s, шлю текст", platform
+                        )
+                        try:
+                            return await api.send_text(chat_id_, parts["text"])
+                        except Exception:  # noqa: BLE001
+                            logger.exception("promo: send_text упал (%s)", platform)
+                            return ""
                 return _fn
         else:
             media = _platform_media(cover_ref, platform)
 
             def _make_fn(chat_id_=chat_id, text_=text, code_=code, media_=media):
                 async def _fn(api):
-                    link = await build_promo_link(api, code_)
+                    try:
+                        link = await build_promo_link(api, code_)
+                    except Exception:  # noqa: BLE001
+                        logger.exception("promo: build_promo_link упал (%s) — без ссылки", platform)
+                        link = ""
                     body = build_promo_message(text_, link)
                     if media_ is not None:
-                        mid = await api.send_media(chat_id_, media_, caption=body)
-                        return mid or ""
-                    return await api.send_text(chat_id_, body)
+                        try:
+                            mid = await api.send_media(chat_id_, media_, caption=body)
+                            if mid:
+                                return mid
+                        except Exception:  # noqa: BLE001 — обложка не ушла: шлём текст
+                            logger.exception(
+                                "promo: send_media упал для %s, шлю текст", platform
+                            )
+                    try:
+                        return await api.send_text(chat_id_, body)
+                    except Exception:  # noqa: BLE001
+                        logger.exception("promo: send_text упал (%s)", platform)
+                        return ""
                 return _fn
 
         submit = getattr(dispatcher, "submit_notify", None)
