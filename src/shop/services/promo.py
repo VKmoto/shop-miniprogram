@@ -346,6 +346,7 @@ async def send_promo_to_owner(dispatcher, database, *, promo_id: int) -> bool:
     async with database.session() as session:
         promo = await promo_repo.get(session, promo_id)
         if promo is None:
+            logger.warning("promo send-me: промо id=%s НЕ найдено в БД", promo_id)
             return False
         code = promo.code
         if getattr(promo, "product_id", None) is not None:
@@ -362,6 +363,7 @@ async def send_promo_to_owner(dispatcher, database, *, promo_id: int) -> bool:
     delivered_any = False
     for platform in ("telegram", "max"):
         if not _platform_enabled(platform):
+            logger.info("promo send-me: платформа=%s отключена (нет токена/owner-id)", platform)
             continue
         chat_id = owner_chat_id(platform)
 
@@ -439,6 +441,7 @@ async def send_promo_to_owner(dispatcher, database, *, promo_id: int) -> bool:
 
         submit = getattr(dispatcher, "submit_notify", None)
         if not callable(submit):
+            logger.warning("promo send-me: у диспетчера нет submit_notify (%s)", platform)
             continue
         ok = bool(submit(platform, _make_fn()))
         logger.info("promo send-me: платформа=%s submitted=%s", platform, ok)
