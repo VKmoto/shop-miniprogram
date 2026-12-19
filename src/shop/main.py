@@ -7,7 +7,6 @@ from __future__ import annotations
 import asyncio
 
 from aiohttp import web
-from aiohttp.web import AppKey
 
 from shop import config
 from shop.api.dispatcher import Dispatcher, DISPATCHER_KEY
@@ -24,12 +23,10 @@ from shop.bot import setup_bot
 from shop.db.session import Database
 from shop.media.lazy import LazyTGDownload
 from shop.media.limits import MAX_REQUEST_BODY_BYTES
-from shop.media.proxy import MediaDeps
+from shop.media.proxy import MEDIA_DEPS_KEY, MediaDeps
 from shop.tenant_runtime import TENANT_RUNTIME_KEY, TenantDatabaseRouter
 
 logger = config.logger
-
-MEDIA_DEPS_KEY: AppKey[MediaDeps] = AppKey("media_deps", MediaDeps)
 
 
 @web.middleware
@@ -139,6 +136,9 @@ def create_app(dispatcher: Dispatcher | None = None,
         max_photos_task = _app.get("max_photos_task")
         if max_photos_task is not None and not max_photos_task.done():
             max_photos_task.cancel()
+        tg_copies_task = _app.get("tg_copies_task")
+        if tg_copies_task is not None and not tg_copies_task.done():
+            tg_copies_task.cancel()
         if runtime is not None:
             await runtime.close()
         # dispatcher.stop() синхронный (джойнит потоки воркеров) — не await!
@@ -209,6 +209,41 @@ async def _start_media_background_tasks(_app):
             config.logger.exception("перенос фото в MAX не удался")
 
     _app["max_photos_task"] = asyncio.create_task(_max_photos())
+
+    # Обратный перенос: медиа, загруженные только в MAX, доснимаем в Telegram
+    # (иначе «Отправить мне» в Telegram теряет фото — Telegram не принимает
+    # MAX-токены как медиа). Работает через runtime-контекст каждого магазина.
+    async def _tg_copies():
+        try:
+            from shop.control.runtime import TenantRuntime
+            from shop.media.upload import backfill_tg_copies
+            from shop.tenant_runtime import set_current_tenant
+
+            runtime = _app.get(TENANT_RUNTIME_KEY)
+            if not isinstance(runtime, TenantRuntime):
+                return
+            contexts = await runtime.active_contexts()
+            for ctx in contexts:
+                token = set_current_tenant(ctx)
+                try:
+                    deps = runtime.get_media_deps(ctx)
+                    while True:
+                        made = await backfill_tg_copies(deps, limit=5)
+                        if not made:
+                            break
+                        await asyncio.sleep(2.0)
+                except Exception:  # noqa: BLE001 — один магазин не валит остальные
+                    config.logger.exception(
+                        "бэкфилл TG-копий не удался для магазина %s", ctx.slug
+                    )
+                finally:
+                    from shop.tenant_runtime import reset_current_tenant
+
+                    reset_current_tenant(token)
+        except Exception:  # noqa: BLE001
+            config.logger.exception("бэкфилл TG-копий не удался")
+
+    _app["tg_copies_task"] = asyncio.create_task(_tg_copies())
 
 
 def main() -> None:

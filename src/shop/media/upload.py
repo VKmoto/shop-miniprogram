@@ -258,6 +258,106 @@ def _max_owner_chat_int() -> int:
     return int(value) if value.isdigit() else 0
 
 
+async def _mirror_to_max(data: bytes, filename: str) -> Optional[dict]:
+    """Дублировать фото/видео в MAX (если он включён): {"max_token","messenger_mid"}.
+
+    Ошибка зеркалирования не ломает основную загрузку — возвращаем None.
+    """
+    from shop.messengers.max import MaxAdapter
+
+    if not max_bot_token() or not max_owner_id():
+        return None
+    adapter = MaxAdapter()
+    try:
+        from shop.bot.notify import owner_chat_id
+
+        ref = await adapter.upload_media(data, filename, "photo", owner_chat_id("max"))
+    except Exception:  # noqa: BLE001 — зеркалирование не критично
+        logger.warning("MAX-копия %s не создалась", filename, exc_info=True)
+        return None
+    finally:
+        try:
+            await adapter.close()
+        except Exception:  # noqa: BLE001
+            pass
+    token = getattr(ref, "max_token", None)
+    if not token:
+        return None
+    return {"max_token": token, "messenger_mid": getattr(ref, "messenger_mid", None)}
+
+
+async def _mirror_to_tg(data: bytes, filename: str, kind: str = "photo") -> Optional[dict]:
+    """Дублировать медиа в Telegram (если он включён): {"tg_file_id"}.
+
+    Нужно для медиа, загруженного только в MAX: без TG-копии «Отправить мне» в
+    Telegram не пройдёт (Telegram не принимает MAX-токены как медиа).
+    Ошибка зеркалирования не ломает основную загрузку — возвращаем None.
+    """
+    if not telegram_bot_token() or not telegram_owner_id():
+        return None
+    from shop.bot.notify import owner_chat_id
+    from shop.messengers.telegram import TelegramAdapter
+
+    adapter = TelegramAdapter()
+    try:
+        ref = await adapter.upload_media(data, filename, kind, owner_chat_id("telegram"))
+    except Exception:  # noqa: BLE001 — зеркалирование не критично
+        logger.warning("TG-копия %s не создалась", filename, exc_info=True)
+        return None
+    finally:
+        try:
+            await adapter.close()
+        except Exception:  # noqa: BLE001
+            pass
+    file_id = getattr(ref, "tg_file_id", None)
+    if not file_id:
+        return None
+    return {"tg_file_id": file_id}
+
+
+async def _fetch_media_bytes(
+    ref: Any, client: Any = None, *, kind: str = "photo"
+) -> Optional[bytes]:
+    """Скачать байты медиа из MAX: фото — по messenger_mid, видео — по токену.
+
+    Нужен, чтобы доснять копию в Telegram (или в обратную сторону) по строке,
+    у которой есть только идентификатор MAX. client=None → создаём MaxAPI сами.
+    """
+    from shop.media.proxy import fetch_max_url, fetch_remote_bytes
+
+    owns_client = client is None
+    if client is None:
+        if not max_bot_token():
+            return None
+        from shop.messengers.max_client import MaxAPI
+
+        client = MaxAPI(max_bot_token())
+    try:
+        mid = getattr(ref, "messenger_mid", None)
+        if kind == "photo":
+            if not mid:
+                return None
+            url = await fetch_max_url(client, getattr(ref, "max_token", None) or "",
+                                      message_ids=[str(mid)], kind="photo")
+        else:
+            token = getattr(ref, "max_token", None)
+            if not token:
+                return None
+            url = await fetch_max_url(client, token, message_ids=([str(mid)] if mid else None),
+                                      kind="video")
+        if not url:
+            return None
+        return await fetch_remote_bytes(url)
+    finally:
+        if owns_client:
+            close = getattr(client, "close", None)
+            if callable(close):
+                try:
+                    await close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+
 async def mirror_photo_to_max(
     data: bytes, filename: str, *, client: Any = None
 ) -> Optional[dict]:
@@ -368,6 +468,75 @@ async def backfill_max_photos(deps: Any, limit: int = 10) -> int:
         logger.info("фото: перенесено в MAX %s из %s (порция)", made, len(targets))
     return made
 
+
+async def backfill_tg_copies(deps: Any, limit: int = 10) -> int:
+    """Досоздать Telegram-копии медиа, загруженных только в MAX (по одной строке).
+
+    Зачем: Telegram не принимает MAX-токены как медиа — без tg_file_id промо и
+    другие отправки в Telegram теряют медиа целиком. Скачиваем байты из MAX
+    (фото — по messenger_mid через GET /messages, видео — по токену через
+    GET /videos/{token}) и заливаем в Telegram через upload_media. Идемпотентно:
+    выбираются только строки без tg_file_id. Возвращает число скопий за вызов.
+    """
+    import asyncio
+
+    from sqlalchemy import select
+
+    from shop.db.models import ProductMedia
+
+    client = getattr(deps, "max_client", None)
+    if client is None:
+        return 0
+
+    async with deps.database.session() as session:
+        rows = (await session.scalars(
+            select(ProductMedia)
+            .where(
+                ProductMedia.is_broken.is_(False),
+                ProductMedia.tg_file_id.is_(None),
+                ProductMedia.max_token.is_not(None),
+            )
+            .order_by(ProductMedia.id)
+            .limit(limit)
+        )).all()
+        targets = [
+            (int(m.id), str(m.kind), m.messenger_mid and str(m.messenger_mid),
+             str(m.max_token))
+            for m in rows
+        ]
+
+    made = 0
+    for media_id, kind, mid, token in targets:
+        from types import SimpleNamespace
+
+        ref = SimpleNamespace(kind=kind, messenger_mid=mid, max_token=token)
+        try:
+            data = await _fetch_media_bytes(ref, client, kind=kind)
+        except Exception:  # noqa: BLE001 — файл мог протухнуть в MAX
+            logger.warning("бэкфилл TG: не скачалось медиа %s из MAX", media_id)
+            continue
+        if not data:
+            logger.warning("бэкфилл TG: MAX не отдал байты медиа %s", media_id)
+            continue
+        try:
+            mirrored = await _mirror_to_tg(data, f"media{media_id}.{kind}", kind)
+        except Exception:  # noqa: BLE001
+            logger.warning("бэкфилл TG: не залилось в Telegram медиа %s", media_id)
+            continue
+        file_id = (mirrored or {}).get("tg_file_id")
+        if not file_id:
+            continue
+        async with deps.database.session() as session:
+            row = await session.get(ProductMedia, media_id)
+            if row is not None:
+                row.tg_file_id = file_id
+        made += 1
+        await asyncio.sleep(0.7)
+    if made:
+        logger.info("TG-копии: создано %s из %s (порция)", made, len(targets))
+    return made
+
+
 async def save_product_media(
     database: Any,
     *,
@@ -418,13 +587,19 @@ async def save_product_media(
         poster_tg = getattr(ref, "poster_tg_file_id", None)
         if not tg_file_id and not max_token:
             raise MediaUploadError("мессенджер не вернул идентификатор файла")
-        # Фото, загруженное из Telegram, дублируем в MAX: покупателю оно
-        # отдаётся прямой CDN-ссылкой (быстрее), Telegram остаётся запасным путём.
-        if platform != "max" and kind == "photo" and not max_token:
-            mirrored = await mirror_photo_to_max(data, filename)
+        # Дублируем байты во ВСЕ включённые платформы (фото и видео): у каждой
+        # платформы должен быть свой файл, иначе при отправке в «другую» платформу
+        # медиа молча пропадает (Telegram не принимает MAX-токены как медиа).
+        # Ошибка зеркалирования не ломает основную загрузку.
+        if not max_token:
+            mirrored = await _mirror_to_max(data, filename)
             if mirrored:
                 max_token = mirrored.get("max_token")
                 messenger_mid = mirrored.get("messenger_mid")
+        if not tg_file_id:
+            mirrored = await _mirror_to_tg(data, filename, kind)
+            if mirrored:
+                tg_file_id = mirrored.get("tg_file_id")
 
         # Постер видео: отдельная строка-фото с первым кадром.
         poster: Optional[dict] = None

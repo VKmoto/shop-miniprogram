@@ -26,11 +26,18 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, Sequence, Union
 
+from aiohttp.web import AppKey
+
 from shop.db import catalog_repo
 from shop.media.limits import detect_content_type
 from shop.tenant_runtime import tenant_cache_key
 
 logger = logging.getLogger("shop.media.proxy")
+
+# Ключ приложения для MediaDeps. Живёт здесь (а не в main/handlers), чтобы
+# handlers.py и main.py использовали ОДИН и тот же объект ключа: AppKey
+# сравнивается по идентичности, два разных AppKey("media_deps") — разные ключи.
+MEDIA_DEPS_KEY = AppKey("media_deps")
 
 
 def _media_key(media_id: int) -> str:

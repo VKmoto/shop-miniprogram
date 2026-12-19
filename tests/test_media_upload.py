@@ -13,6 +13,9 @@ import pytest
 from shop.db.models import Product, ProductMedia
 from shop.media.upload import (
     MediaUploadError,
+    _mirror_to_max,
+    _mirror_to_tg,
+    backfill_tg_copies,
     delete_media,
     mark_broken,
     replace_media,
@@ -87,6 +90,8 @@ class FakeDatabase:
 # --------------------------- save_product_media ------------------------
 
 async def test_save_photo_tg_stores_media_row():
+    """Фото из TG: tg_file_id есть, MAX-копия не нужна (max_token уже пуст —
+    но зеркалирование в MAX всё равно происходит, если он включён)."""
     db = FakeDatabase()
     adapter = FakeAdapter("telegram")
     result = await save_product_media(
@@ -97,6 +102,7 @@ async def test_save_photo_tg_stores_media_row():
     assert result["kind"] == "photo"
     assert result["product_id"] == 7
     assert result["tg_file_id"] == "tg-file-123"
+    # MAX-копия не создавалась (нет токена/owner-id в тестах) → max_token пуст
     assert result["max_token"] is None
     # строка реально добавлена в «БД»
     stored = db.media_rows[result["id"]]
@@ -450,3 +456,214 @@ async def test_save_promo_cover_default_owner_chat_ids():
     )
     assert ("telegram", owner_chat_id("telegram")) in seen
     assert ("max", owner_chat_id("max")) in seen
+
+
+# --------------------------- двустороннее зеркалирование ----------------
+
+class FakeMaxClient:
+    """Фейк MaxAPI для _fetch_media_bytes: отдаёт ссылку на фото/видео."""
+
+    def __init__(self, *, photo_url="https://max.example/photo.jpg",
+                 video_url="https://max.example/video.mp4"):
+        self.photo_url = photo_url
+        self.video_url = video_url
+        self.calls: list[tuple] = []
+
+    async def get_messages(self, message_ids):
+        self.calls.append(("messages", list(message_ids)))
+        return [{"body": {"attachments": [
+            {"type": "image", "payload": {"token": "t", "url": self.photo_url}}
+        ]}}]
+
+    async def _request(self, method, path, **kwargs):
+        # GET /videos/{token} — ссылка на видео (вложенный объект urls)
+        self.calls.append(("request", path))
+        return {"data": {"urls": {"mp4_720": self.video_url}}}
+
+
+class FakeTgBot:
+    """Фейк aiogram Bot: get_file/download_file для fetch_tg_bytes."""
+
+    def __init__(self, data: bytes):
+        self.data = data
+        self.calls: list[str] = []
+
+    async def get_file(self, file_id):
+        self.calls.append(file_id)
+        return SimpleNamespace(file_path="photos/file_1.jpg")
+
+    async def download_file(self, file_path):
+        from io import BytesIO
+
+        self.calls.append(file_path)
+        return BytesIO(self.data)
+
+
+async def test_mirror_to_tg_uploads_when_enabled(monkeypatch):
+    """_mirror_to_tg зальёт байты в Telegram и вернёт tg_file_id."""
+    from shop.media import upload as up
+
+    monkeypatch.setattr(up, "telegram_bot_token", lambda: "tg-token")
+    monkeypatch.setattr(up, "telegram_owner_id", lambda: 777)
+    # owner_chat_id резолвится из tenant-контекста — подмените его напрямую
+    import shop.bot.notify as notify
+    monkeypatch.setattr(notify, "owner_chat_id", lambda platform: "777")
+
+    seen: list[tuple] = []
+
+    class FakeTgAdapter:
+        async def upload_media(self, data, filename, kind, owner_chat_id):
+            seen.append((data, filename, kind, owner_chat_id))
+            return MediaRef(kind=kind, tg_file_id="tg-mirror-1")
+
+        async def close(self):
+            pass
+
+    # _mirror_to_tg создаёт TelegramAdapter импортом внутри функции — подмените его
+    import shop.messengers.telegram as tg_mod
+    monkeypatch.setattr(tg_mod, "TelegramAdapter", FakeTgAdapter)
+
+    result = await up._mirror_to_tg(JPEG, "photo.jpg", "photo")
+    assert result == {"tg_file_id": "tg-mirror-1"}
+    assert seen == [(JPEG, "photo.jpg", "photo", "777")]
+
+
+async def test_mirror_to_tg_disabled_returns_none(monkeypatch):
+    """Выключенный Telegram (нет токена) — зеркалирование пропускается."""
+    from shop.media import upload as up
+
+    monkeypatch.setattr(up, "telegram_bot_token", lambda: "")
+    assert await up._mirror_to_tg(JPEG, "photo.jpg", "photo") is None
+
+
+async def test_mirror_to_max_uses_upload_media(monkeypatch):
+    """_mirror_to_max зальёт байты в MAX через upload_media (с mid сообщения)."""
+    from shop.media import upload as up
+
+    monkeypatch.setattr(up, "max_bot_token", lambda: "max-token")
+    monkeypatch.setattr(up, "max_owner_id", lambda: 123)
+
+    seen: list[tuple] = []
+
+    class FakeMaxAdapter:
+        async def upload_media(self, data, filename, kind, owner_chat_id):
+            seen.append((data, filename, kind, owner_chat_id))
+            return MediaRef(kind=kind, max_token="mx-1", messenger_mid="m5")
+
+        async def close(self):
+            pass
+
+    import shop.messengers.max as max_mod
+    monkeypatch.setattr(max_mod, "MaxAdapter", FakeMaxAdapter)
+
+    result = await up._mirror_to_max(JPEG, "photo.jpg")
+    assert result == {"max_token": "mx-1", "messenger_mid": "m5"}
+    assert seen[0][0] == JPEG
+
+
+async def test_fetch_media_bytes_photo_via_mid(monkeypatch):
+    """Байты фото достаются из MAX по messenger_mid (GET /messages)."""
+    from shop.media import upload as up
+
+    client = FakeMaxClient()
+    ref = SimpleNamespace(kind="photo", messenger_mid="m1", max_token="tok")
+    monkeypatch.setattr(
+        "shop.media.proxy.fetch_remote_bytes",
+        lambda url: _coro(b"jpeg-bytes"),
+    )
+    data = await up._fetch_media_bytes(ref, client, kind="photo")
+    assert data == b"jpeg-bytes"
+    assert client.calls == [("messages", ["m1"])]
+
+
+async def test_fetch_media_bytes_video_via_token(monkeypatch):
+    """Байты видео достаются из MAX по токену (GET /videos/{token})."""
+    from shop.media import upload as up
+
+    client = FakeMaxClient()
+    ref = SimpleNamespace(kind="video", messenger_mid=None, max_token="vtok")
+    monkeypatch.setattr(
+        "shop.media.proxy.fetch_remote_bytes",
+        lambda url: _coro(b"mp4-bytes"),
+    )
+    data = await up._fetch_media_bytes(ref, client, kind="video")
+    assert data == b"mp4-bytes"
+    assert ("request", "/videos/vtok") in client.calls
+
+
+async def _coro(value):
+    return value
+
+
+async def test_backfill_tg_copies_creates_tg_file_id(monkeypatch):
+    """Бэкфилл: строка с max_token и без tg_file_id получает tg_file_id."""
+    from shop.media import upload as up
+
+    row = SimpleNamespace(
+        id=5, kind="photo", tg_file_id=None, max_token="tok5",
+        messenger_mid="m5", is_broken=False,
+    )
+
+    class FakeScalars:
+        def all(self):
+            return [row]
+
+    class FakeSession:
+        async def scalars(self, stmt):
+            return FakeScalars()
+
+        async def get(self, model, pk):
+            return row
+
+    class FakeDb:
+        @asynccontextmanager
+        async def session(self):
+            yield FakeSession()
+
+    deps = SimpleNamespace(max_client=FakeMaxClient(), database=FakeDb())
+
+    async def fake_fetch(ref, client, kind="photo"):
+        return JPEG
+
+    async def fake_mirror(data, filename, kind="photo"):
+        return {"tg_file_id": "tg-backfill-5"}
+
+    monkeypatch.setattr(up, "_fetch_media_bytes", fake_fetch)
+    monkeypatch.setattr(up, "_mirror_to_tg", fake_mirror)
+    monkeypatch.setattr(up.asyncio, "sleep", _noop_async)
+
+    made = await up.backfill_tg_copies(deps, limit=10)
+    assert made == 1
+    assert row.tg_file_id == "tg-backfill-5"
+
+
+async def test_backfill_tg_copies_idempotent(monkeypatch):
+    """Строка УЖЕ с tg_file_id — бэкфилл её не трогает (запрос не вернёт строк)."""
+    from shop.media import upload as up
+
+    row = SimpleNamespace(
+        id=6, kind="photo", tg_file_id="existing", max_token="tok6",
+        messenger_mid="m6", is_broken=False,
+    )
+
+    class FakeScalars:
+        def all(self):
+            return []   # запрос по tg_file_id IS NULL не находит эту строку
+
+    class FakeSession:
+        async def scalars(self, stmt):
+            return FakeScalars()
+
+    class FakeDb:
+        @asynccontextmanager
+        async def session(self):
+            yield FakeSession()
+
+    deps = SimpleNamespace(max_client=FakeMaxClient(), database=FakeDb())
+    made = await up.backfill_tg_copies(deps, limit=10)
+    assert made == 0
+    assert row.tg_file_id == "existing"
+
+
+async def _noop_async(*args, **kwargs):
+    return None

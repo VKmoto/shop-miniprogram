@@ -2045,6 +2045,27 @@ async def owner_delete_media(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
+async def owner_backfill_tg_copies(request: web.Request) -> web.Response:
+    """POST /api/owner/media/backfill-tg — досоздать Telegram-копии медиа из MAX.
+
+    Нужен, чтобы медиа, загруженные только в MAX, получили tg_file_id: без него
+    «Отправить мне» в Telegram теряет фото (Telegram не принимает MAX-токены).
+    Работает порциями (по одной строке за раз), идемпотентно.
+    """
+    from shop.media.upload import backfill_tg_copies
+
+    await _require_owner(request)
+    from shop.media.proxy import MEDIA_DEPS_KEY
+
+    deps = request.app[MEDIA_DEPS_KEY]
+    try:
+        made = await backfill_tg_copies(deps, limit=20)
+    except Exception as exc:  # noqa: BLE001 — владелица должна видеть причину
+        logger.exception("бэкфилл TG-копий не удался")
+        return _err(500, "backfill", f"Не удалось досоздать TG-копии: {exc}")
+    return web.json_response({"ok": True, "made": made})
+
+
 # ---- owner: categories
 async def owner_categories(request: web.Request) -> web.Response:
     await _require_owner(request)
@@ -2363,6 +2384,7 @@ def setup_api_routes(app: web.Application) -> None:
     add("POST", "/api/owner/uploads/{id}/finish", owner_upload_finish)
     add("DELETE", "/api/owner/uploads/{id}", owner_upload_cancel)
     add("DELETE", "/api/owner/media/{id}", owner_delete_media)
+    add("POST", "/api/owner/media/backfill-tg", owner_backfill_tg_copies)
     add("POST", "/api/owner/products/{id}/media/reorder", owner_reorder_media)
     add("GET", "/media/{id}", media)
 

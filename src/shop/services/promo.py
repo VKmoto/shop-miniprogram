@@ -321,6 +321,64 @@ def _platform_filter(refs: list[MediaRef], platform: str) -> list[MediaRef]:
     return out
 
 
+# ------------------------------------------------------------------ досбор медиа для платформы
+async def _ensure_platform_media(
+    media: list[MediaRef], platform: str
+) -> list[MediaRef]:
+    """Гарантировать, что у каждого медиа есть идентификатор платформы.
+
+    Для «чужих» медиа (например у Telegram-отправки есть только max_token, а
+    tg_file_id пуст — файл загружен только в MAX) скачиваем байты из одного
+    мессенджера и заливаем в другой через сервер. Telegram НЕ принимает MAX-
+    токены как медиа — без этого шага промо в Telegram теряло фото целиком.
+    Иммутабельные MediaRef не меняем: возвращаем НОВЫЙ список с дополненными
+    полями. Ошибку скачивания/загрузки гасим: медиа остаётся без идентификатора
+    платформы и будет пропущено фильтром (никогда не шлём текст вместо фото).
+    """
+    from shop.media.upload import _fetch_media_bytes, _mirror_to_max, _mirror_to_tg
+
+    out: list[MediaRef] = []
+    for r in media:
+        if platform == "telegram" and not r.tg_file_id and r.max_token:
+            try:
+                data = await _fetch_media_bytes(r, None, kind=r.kind)
+                if data:
+                    mirrored = await _mirror_to_tg(data, f"promo{r.max_token[:12]}", r.kind)
+                    if mirrored and mirrored.get("tg_file_id"):
+                        out.append(MediaRef(
+                            kind=r.kind, tg_file_id=mirrored["tg_file_id"],
+                            max_token=r.max_token, messenger_mid=r.messenger_mid,
+                        ))
+                        continue
+            except Exception:  # noqa: BLE001 — досбор не критичен, медиа просто пропустим
+                logger.warning("promo: не удалось доснять TG-копию медиа (max_token)",
+                               exc_info=True)
+        elif platform == "max" and not r.max_token and r.tg_file_id:
+            try:
+                from shop.media.proxy import fetch_tg_bytes
+                from shop.messengers.telegram import TelegramAdapter
+
+                adapter = TelegramAdapter()
+                try:
+                    data = await fetch_tg_bytes(adapter.bot, r.tg_file_id)
+                finally:
+                    await adapter.close()
+                if data:
+                    mirrored = await _mirror_to_max(data, f"promo{r.tg_file_id[:12]}")
+                    if mirrored and mirrored.get("max_token"):
+                        out.append(MediaRef(
+                            kind=r.kind, tg_file_id=r.tg_file_id,
+                            max_token=mirrored["max_token"],
+                            messenger_mid=mirrored.get("messenger_mid"),
+                        ))
+                        continue
+            except Exception:  # noqa: BLE001
+                logger.warning("promo: не удалось доснять MAX-копию медиа (tg_file_id)",
+                               exc_info=True)
+        out.append(r)
+    return out
+
+
 # ------------------------------------------------------------------ оркестратор: отправить мне
 def _platform_enabled(platform: str) -> bool:
     """Включена ли платформа: есть токен и owner-id (иначе некому слать)."""
@@ -368,7 +426,7 @@ async def send_promo_to_owner(dispatcher, database, *, promo_id: int) -> bool:
         chat_id = owner_chat_id(platform)
 
         if product_parts:
-            def _make_fn(chat_id_=chat_id, code_=code):
+            def _make_fn(chat_id_=chat_id, code_=code, platform_=platform):
                 async def _fn(api):
                     # Каждый шаг — под своим except: одна упавшая часть (ссылка,
                     # БД, альбом медиа) НЕ должна убивать всю отправку на платформу.
@@ -377,7 +435,7 @@ async def send_promo_to_owner(dispatcher, database, *, promo_id: int) -> bool:
                     try:
                         link = await build_promo_link(api, code_)
                     except Exception:  # noqa: BLE001
-                        logger.exception("promo: build_promo_link упал (%s) — без ссылки", platform)
+                        logger.exception("promo: build_promo_link упал (%s) — без ссылки", platform_)
                         link = ""
                     try:
                         # Сборка требует БД (товар, настройки) — открываем сессию здесь.
@@ -389,38 +447,56 @@ async def send_promo_to_owner(dispatcher, database, *, promo_id: int) -> bool:
                                 session, promo, code=code_, link=link,
                             )
                     except Exception:  # noqa: BLE001
-                        logger.exception("promo: сборка частей упала (%s) — шлю текст промо", platform)
+                        logger.exception("promo: сборка частей упала (%s) — шлю текст промо", platform_)
                         text = build_promo_text("")
                         body = build_promo_message(text, link)
                         try:
                             return await api.send_text(chat_id_, body)
                         except Exception:  # noqa: BLE001
-                            logger.exception("promo: send_text упал (%s)", platform)
+                            logger.exception("promo: send_text упал (%s)", platform_)
                             return ""
-                    refs = _platform_filter(parts["media"], platform)[:TG_MEDIA_GROUP_LIMIT]
+                    # Доснять копии медиа, которых нет на этой платформе (MAX↔TG
+                    # через сервер), прежде чем фильтровать под платформу.
+                    parts["media"] = await _ensure_platform_media(
+                        parts["media"], platform_
+                    )
+                    refs = _platform_filter(parts["media"], platform_)[:TG_MEDIA_GROUP_LIMIT]
                     if not refs:
-                        return await api.send_text(chat_id_, parts["text"])
+                        # ПРОМО БЕЗ МЕДИА ЗАПРЕЩЕНО: не шлём текст вместо фото.
+                        # Если у платформы нет идентификатора ни у одного медиа —
+                        # отправка не удалась, пишем причину в лог.
+                        logger.error(
+                            "promo: для %s не нашлось ни одного медиа — сообщение НЕ отправлено",
+                            platform_,
+                        )
+                        raise RuntimeError("нет медиа для отправки промо")
                     try:
-                        return await api.send_media_group(chat_id_, refs, caption=parts["text"])
+                        mid = await api.send_media_group(chat_id_, refs, caption=parts["text"])
+                        if not mid:
+                            # Адаптер молча не отправил альбом (пустой список на
+                            # его стороне) — это НЕ успех: поднимаем ошибку, чтобы
+                            # воркер записал сбой, а не «выполнено без ошибки».
+                            raise RuntimeError("send_media_group не отправил альбом")
+                        return mid
                     except Exception:  # noqa: BLE001 — альбом не ушёл: падаем на текст
                         logger.exception(
-                            "promo: send_media_group упал для %s, шлю текст", platform
+                            "promo: send_media_group упал для %s, шлю текст", platform_
                         )
                         try:
                             return await api.send_text(chat_id_, parts["text"])
                         except Exception:  # noqa: BLE001
-                            logger.exception("promo: send_text упал (%s)", platform)
+                            logger.exception("promo: send_text упал (%s)", platform_)
                             return ""
                 return _fn
         else:
             media = _platform_media(cover_ref, platform)
 
-            def _make_fn(chat_id_=chat_id, text_=text, code_=code, media_=media):
+            def _make_fn(chat_id_=chat_id, text_=text, code_=code, media_=media, platform_=platform):
                 async def _fn(api):
                     try:
                         link = await build_promo_link(api, code_)
                     except Exception:  # noqa: BLE001
-                        logger.exception("promo: build_promo_link упал (%s) — без ссылки", platform)
+                        logger.exception("promo: build_promo_link упал (%s) — без ссылки", platform_)
                         link = ""
                     body = build_promo_message(text_, link)
                     if media_ is not None:
@@ -430,12 +506,12 @@ async def send_promo_to_owner(dispatcher, database, *, promo_id: int) -> bool:
                                 return mid
                         except Exception:  # noqa: BLE001 — обложка не ушла: шлём текст
                             logger.exception(
-                                "promo: send_media упал для %s, шлю текст", platform
+                                "promo: send_media упал для %s, шлю текст", platform_
                             )
                     try:
                         return await api.send_text(chat_id_, body)
                     except Exception:  # noqa: BLE001
-                        logger.exception("promo: send_text упал (%s)", platform)
+                        logger.exception("promo: send_text упал (%s)", platform_)
                         return ""
                 return _fn
 

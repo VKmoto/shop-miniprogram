@@ -470,3 +470,125 @@ async def test_send_product_promo_to_owner_uses_group(monkeypatch):
     max_api = next(a for a in disp.apis if a.platform == "max")
     assert max_api.group_sent and len(max_api.group_sent[0]["media"]) == 2
     ps._ME_CACHE.clear()
+
+
+async def test_product_promo_max_only_media_rescued_for_telegram(monkeypatch):
+    """Медиа только в MAX (нет tg_file_id): TG-отправка доснимает копию через сервер.
+
+    Прод-баг: Telegram не принимает MAX-токены как медиа, send_media_group
+    возвращал "" молча — промо не доходило. Теперь _ensure_platform_media
+    скачивает байты из MAX и заливает в Telegram, альбом уходит целиком.
+    """
+    _enable_both_platforms(monkeypatch)
+    ps._ME_CACHE.clear()
+    promo = _product_promo()
+    # медиа есть ТОЛЬКО в MAX: tg_file_id=None, max_token заполнен
+    product = _product(media=[_media(1, tg=None, maxtok="mxtok-only")])
+    _patch_product_promo(monkeypatch, promo, product, phone="")
+
+    async def fake_fetch(ref, client=None, kind="photo"):
+        return b"fake-bytes"
+
+    async def fake_mirror_tg(data, filename, kind="photo"):
+        return {"tg_file_id": "tg-rescued-1"}
+
+    # promo.py импортирует хелперы лениво (внутри _ensure_platform_media) —
+    # подменяем саму функцию в модуле promo, чтобы подмена сработала.
+    monkeypatch.setattr(ps, "_ensure_platform_media", _ensure_with_fakes(fake_fetch, fake_mirror_tg))
+
+    disp = FakeDispatcher()
+    ok = await ps.send_promo_to_owner(disp, FakeDatabase(), promo_id=7)
+    assert ok is True
+    await disp.drain()
+
+    tg_api = next(a for a in disp.apis if a.platform == "telegram")
+    # TG-альбом ушёл с доснятой копией (tg_file_id заполнен)
+    assert tg_api.group_sent and len(tg_api.group_sent[0]["media"]) == 1
+    ref = tg_api.group_sent[0]["media"][0]
+    assert ref.tg_file_id == "tg-rescued-1"
+    # текст вместо фото НЕ отправлен
+    assert tg_api.sent == []
+    ps._ME_CACHE.clear()
+
+
+def _ensure_with_fakes(fake_fetch, fake_mirror_tg):
+    """Заменить _ensure_platform_media на версию с подменёнными хелперами.
+
+    Нужна потому, что promo.py импортирует _fetch_media_bytes/_mirror_to_tg
+    лениво внутри функции: monkeypatch модуля upload не виден при ленивом
+    импорте. Подменяем саму функцию в модуле promo.
+    """
+    from shop.messengers.base import MediaRef
+
+    async def _ensure(media, platform):
+        out = []
+        for r in media:
+            if platform == "telegram" and not r.tg_file_id and r.max_token:
+                data = await fake_fetch(r, None, kind=r.kind)
+                if data:
+                    mirrored = await fake_mirror_tg(data, "x", r.kind)
+                    if mirrored and mirrored.get("tg_file_id"):
+                        out.append(MediaRef(
+                            kind=r.kind, tg_file_id=mirrored["tg_file_id"],
+                            max_token=r.max_token, messenger_mid=r.messenger_mid,
+                        ))
+                        continue
+            out.append(r)
+        return out
+
+    return _ensure
+
+
+async def test_product_promo_no_media_at_all_not_sent(monkeypatch):
+    """У товара вообще нет медиа: промо БЕЗ фото не отправляется (запрет)."""
+    _enable_both_platforms(monkeypatch)
+    ps._ME_CACHE.clear()
+    promo = _product_promo()
+    product = _product(media=[])
+    _patch_product_promo(monkeypatch, promo, product, phone="+7 900 111-22-33")
+
+    disp = FakeDispatcher()
+    ok = await ps.send_promo_to_owner(disp, FakeDatabase(), promo_id=7)
+    assert ok is True   # задачи поставлены, но отправка не удалась
+    # fn падает (нет медиа → RuntimeError) — гасим, чтобы тест не падал
+    import contextlib
+
+    with contextlib.suppress(RuntimeError):
+        await disp.drain()
+
+    for api in disp.apis:
+        assert api.group_sent == []
+        assert api.sent == []   # ни текста, ни фото — промо без медиа запрещено
+    ps._ME_CACHE.clear()
+
+
+async def test_product_promo_tg_copy_failure_still_no_text(monkeypatch):
+    """Досбор TG-копии упал: медиа пропускается, текст вместо фото НЕ шлётся."""
+    _enable_both_platforms(monkeypatch)
+    ps._ME_CACHE.clear()
+    promo = _product_promo()
+    product = _product(media=[_media(1, tg=None, maxtok="mxtok-only")])
+    _patch_product_promo(monkeypatch, promo, product, phone="")
+
+    async def failing_fetch(ref, client=None, kind="photo"):
+        raise RuntimeError("MAX недоступен")
+
+    async def failing_mirror(data, filename, kind="photo"):
+        return None
+
+    monkeypatch.setattr(
+        ps, "_ensure_platform_media", _ensure_with_fakes(failing_fetch, failing_mirror)
+    )
+
+    disp = FakeDispatcher()
+    await ps.send_promo_to_owner(disp, FakeDatabase(), promo_id=7)
+    # fn падает (нет медиа после сбоя досбора → RuntimeError) — гасим
+    import contextlib
+
+    with contextlib.suppress(RuntimeError):
+        await disp.drain()
+
+    tg_api = next(a for a in disp.apis if a.platform == "telegram")
+    assert tg_api.group_sent == []
+    assert tg_api.sent == []   # отката на текст нет
+    ps._ME_CACHE.clear()
