@@ -58,9 +58,10 @@ services:
     networks:
       - internal
       - proxy
-    # Диагностика только с самого VPS; публичный вход — через NPM.
+    # 0.0.0.0 — старый VPS (hooks.aikeybot.ru) ходит к бэкенду по приватной
+    # сети, а не через NPM. Публичный вход всё равно только через NPM.
     ports:
-      - "127.0.0.1:${APP_PORT:-8080}:8080"
+      - "0.0.0.0:${APP_PORT:-8080}:8080"
     # Telegram с российского VPS недоступен напрямую; tg-tunnel слушает :18888.
     extra_hosts:
       - "host.docker.internal:host-gateway"
