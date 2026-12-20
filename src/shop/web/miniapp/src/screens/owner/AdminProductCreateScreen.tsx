@@ -132,7 +132,10 @@ export function AdminProductCreateScreen() {
 
       hapticNotify("success");
       showToast(t("app.admin_product_create.created"));
-      router.navigate(`/admin/product/${encodeURIComponent(pid)}`, { replace: true });
+      // Всё сохранено при создании: закрываем экран и возвращаемся в список
+      // товаров. Не в карточку — там кнопка «Сохранить» дублировала бы уже
+      // выполненное действие.
+      router.navigate("/admin/products");
     } catch (e) {
       hapticNotify("error");
       // Товар мог успеть создаться: не теряем его — открываем редактор.
